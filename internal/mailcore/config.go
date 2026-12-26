@@ -10,6 +10,8 @@ import (
 	"net/mail"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zalando/go-keyring"
@@ -32,20 +34,26 @@ func (e Endpoint) Validate() error {
 	if e.Security != "TLS" && e.Security != "STARTTLS" {
 		return errors.New("TLS or STARTTLS is required")
 	}
-	if _, err := net.LookupPort("tcp", e.Port); err != nil {
-		return fmt.Errorf("invalid port: %w", err)
+	if p, err := strconv.ParseUint(e.Port, 10, 16); err != nil || p == 0 {
+		return fmt.Errorf("invalid port: %q", e.Port)
 	}
 	return nil
 }
 
 type Account struct {
+	Credential      string
 	ID, Name, Email string
 	Incoming        Endpoint
 }
+
 type Identity struct {
+	Credential                 string
+	SentFolder                 string
+	ServerSaves                bool
 	ID, AccountID, Name, Email string
 	Outgoing                   Endpoint
 }
+
 type Config struct {
 	Accounts   []Account
 	Identities []Identity
@@ -54,9 +62,12 @@ type Config struct {
 type SecretStore interface {
 	Get(string) (string, error)
 	Set(string, string) error
+	Delete(string) error
 }
+
 type Keyring struct{}
 
+func (Keyring) Delete(id string) error        { return keyring.Delete(service, id) }
 func (Keyring) Get(id string) (string, error) { return keyring.Get(service, id) }
 func (Keyring) Set(id, secret string) error   { return keyring.Set(service, id, secret) }
 func AccountSecret(id string) string          { return "imap:" + id }
@@ -81,6 +92,7 @@ func DefaultStore() (Store, error) {
 	}
 	return Store{filepath.Join(dir, service, "accounts.json"), Keyring{}}, nil
 }
+
 func (s Store) Load() (Config, error) {
 	var c Config
 	b, err := os.ReadFile(s.Path)
@@ -93,6 +105,7 @@ func (s Store) Load() (Config, error) {
 	err = json.Unmarshal(b, &c)
 	return c, err
 }
+
 func (s Store) Save(c Config) error {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
@@ -120,6 +133,7 @@ func (s Store) Save(c Config) error {
 	}
 	return os.Rename(f.Name(), s.Path)
 }
+
 func validateEmail(email string) error {
 	a, err := mail.ParseAddress(email)
 	if err != nil || a.Address != email {
@@ -127,7 +141,50 @@ func validateEmail(email string) error {
 	}
 	return nil
 }
+
+func (a Account) secretKey() string {
+	if a.Credential != "" {
+		return AccountSecret(a.Credential)
+	}
+	return AccountSecret(a.ID)
+}
+
+func (i Identity) secretKey() string {
+	if i.Credential != "" {
+		return IdentitySecret(i.Credential)
+	}
+	return IdentitySecret(i.ID)
+}
+
+// Rotate into a fresh key before committing. The previous config and
+// credential stay usable until the atomic file replacement succeeds.
+func (s Store) commit(before, next Config, key, old, secret string) (Config, error) {
+	if err := s.Secrets.Set(key, secret); err != nil {
+		return before, err
+	}
+	if err := s.Save(next); err != nil {
+		return before, errors.Join(err, s.Secrets.Delete(key))
+	}
+	if old != "" {
+		if err := s.Secrets.Delete(old); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			return next, &CleanupError{err}
+		}
+	}
+	return next, nil
+}
+
+type CleanupError struct{ Err error }
+
+func (e *CleanupError) Error() string {
+	return "配置已保存，旧凭证清理失败: " + e.Err.Error()
+}
+
 func (s Store) AddAccount(c Config, a Account, secret string) (Config, error) {
+	a.ID = ""
+	return s.PutAccount(c, a, secret)
+}
+
+func (s Store) PutAccount(c Config, a Account, secret string) (Config, error) {
 	if err := validateEmail(a.Email); err != nil {
 		return c, err
 	}
@@ -135,19 +192,36 @@ func (s Store) AddAccount(c Config, a Account, secret string) (Config, error) {
 		return c, err
 	}
 	if secret == "" {
-		return c, errors.New("password or app authorization code required")
+		return c, errors.New("请填写密码或授权码")
 	}
-	a.ID = NewID()
 	if a.Name == "" {
 		a.Name = a.Email
 	}
-	if err := s.Secrets.Set(AccountSecret(a.ID), secret); err != nil {
-		return c, err
+	next := c
+	next.Accounts = slices.Clone(c.Accounts)
+	old := ""
+	if a.ID == "" {
+		a.ID = NewID()
+		a.Credential = ""
+		next.Accounts = append(next.Accounts, a)
+	} else {
+		j := slices.IndexFunc(c.Accounts, func(v Account) bool { return a.ID == v.ID })
+		if j < 0 {
+			return c, errors.New("unknown mailbox")
+		}
+		old = c.Accounts[j].secretKey()
+		a.Credential = NewID()
+		next.Accounts[j] = a
 	}
-	c.Accounts = append(append([]Account(nil), c.Accounts...), a)
-	return c, s.Save(c)
+	return s.commit(c, next, a.secretKey(), old, secret)
 }
+
 func (s Store) AddIdentity(c Config, i Identity, secret string) (Config, error) {
+	i.ID = ""
+	return s.PutIdentity(c, i, secret)
+}
+
+func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) {
 	if err := validateEmail(i.Email); err != nil {
 		return c, err
 	}
@@ -155,21 +229,26 @@ func (s Store) AddIdentity(c Config, i Identity, secret string) (Config, error) 
 		return c, err
 	}
 	if secret == "" {
-		return c, errors.New("SMTP password required")
+		return c, errors.New("请填写 SMTP 密码或授权码")
 	}
-	found := false
-	for _, a := range c.Accounts {
-		if a.ID == i.AccountID {
-			found = true
-		}
-	}
-	if !found {
+	if !slices.ContainsFunc(c.Accounts, func(a Account) bool { return i.AccountID == a.ID }) {
 		return c, errors.New("choose an existing mailbox")
 	}
-	i.ID = NewID()
-	if err := s.Secrets.Set(IdentitySecret(i.ID), secret); err != nil {
-		return c, err
+	next := c
+	next.Identities = slices.Clone(c.Identities)
+	old := ""
+	if i.ID == "" {
+		i.ID = NewID()
+		i.Credential = ""
+		next.Identities = append(next.Identities, i)
+	} else {
+		j := slices.IndexFunc(c.Identities, func(v Identity) bool { return i.ID == v.ID && i.AccountID == v.AccountID })
+		if j < 0 {
+			return c, errors.New("unknown identity")
+		}
+		old = c.Identities[j].secretKey()
+		i.Credential = NewID()
+		next.Identities[j] = i
 	}
-	c.Identities = append(append([]Identity(nil), c.Identities...), i)
-	return c, s.Save(c)
+	return s.commit(c, next, i.secretKey(), old, secret)
 }

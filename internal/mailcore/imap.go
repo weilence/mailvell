@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -21,30 +22,36 @@ import (
 )
 
 type Folder struct {
-	Name       string
-	Selectable bool
-	Sent       bool
+	Name                 string
+	Selectable           bool
+	Sent, Archive, Trash bool
 }
+
 type Summary struct {
-	UID                               imap.UID
-	Validity                          uint32
-	Subject, From, ReplyTo, MessageID string
-	Date                              time.Time
-	Seen                              bool
-	Size                              int64
+	UID                                               imap.UID
+	Validity                                          uint32
+	Parent, To, Cc, Subject, From, ReplyTo, MessageID string
+	Date                                              time.Time
+	Seen                                              bool
+	Size                                              int64
 }
+
 type Message struct {
 	Summary     Summary
 	Body        string
-	Attachments []string
+	Attachments []Attachment
 }
-type Client struct{ Secrets SecretStore }
+
+type Client struct {
+	Secrets SecretStore
+	Roots   *x509.CertPool
+}
 
 func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, error) {
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}
-	secret, err := c.Secrets.Get(AccountSecret(a.ID))
+	secret, err := c.Secrets.Get(a.secretKey())
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +60,8 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 	if err != nil {
 		return nil, err
 	}
-	opts := &imapclient.Options{TLSConfig: &tls.Config{ServerName: ep.Host, MinVersion: tls.VersionTLS12}}
+	conn = guard(ctx, conn)
+	opts := &imapclient.Options{TLSConfig: &tls.Config{RootCAs: c.Roots, ServerName: ep.Host, MinVersion: tls.VersionTLS12}}
 	var cl *imapclient.Client
 	if ep.Security == "TLS" {
 		tc := tls.Client(conn, opts.TLSConfig)
@@ -71,8 +79,12 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 		cl.Close()
 		return nil, err
 	}
+	if cl.Caps().Has(imap.CapID) {
+		_, _ = cl.ID(&imap.IDData{Name: "Mailvell", Version: "0.1.0"}).Wait()
+	}
 	return cl, nil
 }
+
 func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
 	cl, err := c.connect(ctx, a)
 	if err != nil {
@@ -94,6 +106,14 @@ func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
 				v.Sent = true
 			}
 		}
+		for _, attr := range f.Attrs {
+			switch strings.ToLower(string(attr)) {
+			case "\\archive":
+				v.Archive = true
+			case "\\trash":
+				v.Trash = true
+			}
+		}
 		if v.Selectable {
 			out = append(out, v)
 		}
@@ -109,6 +129,7 @@ func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
 	})
 	return out, nil
 }
+
 func firstAddress(as []imap.Address) string {
 	if len(as) == 0 {
 		return ""
@@ -119,6 +140,7 @@ func firstAddress(as []imap.Address) string {
 	}
 	return (&mail.Address{Name: a.Name, Address: a.Mailbox + "@" + a.Host}).String()
 }
+
 func (c Client) List(ctx context.Context, a Account, folder string, offset, limit uint32) ([]Summary, error) {
 	if limit == 0 || limit > 200 {
 		limit = 100
@@ -150,6 +172,11 @@ func (c Client) List(ctx context.Context, a Account, folder string, offset, limi
 	for _, m := range data {
 		v := Summary{UID: m.UID, Validity: sel.UIDValidity, Date: m.InternalDate, Size: m.RFC822Size}
 		if m.Envelope != nil {
+			v.To = addresses(m.Envelope.To)
+			v.Cc = addresses(m.Envelope.Cc)
+			if ids := m.Envelope.InReplyTo; len(ids) > 0 {
+				v.Parent = ids[len(ids)-1]
+			}
 			v.Subject = m.Envelope.Subject
 			v.From = firstAddress(m.Envelope.From)
 			v.ReplyTo = firstAddress(m.Envelope.ReplyTo)
@@ -188,7 +215,7 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 	if err != nil {
 		return v, err
 	}
-	if sel.UIDValidity != s.Validity {
+	if s.UID == 0 || s.Validity == 0 || sel.UIDValidity != s.Validity {
 		return v, errors.New("mailbox changed; refresh the message list")
 	}
 	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: maxMessageSize + 1}}
@@ -196,7 +223,7 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 	if err != nil {
 		return v, err
 	}
-	if len(ms) != 1 {
+	if len(ms) != 1 || ms[0].UID != s.UID {
 		return v, errors.New("message no longer exists")
 	}
 	raw := ms[0].FindBodySection(section)
@@ -215,14 +242,15 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 	v.Summary.Seen = true
 	return v, nil
 }
-func parseBody(raw []byte) (string, []string, error) {
+
+func parseBody(raw []byte) (string, []Attachment, error) {
 	r, err := messagemail.CreateReader(bytes.NewReader(raw))
 	if err != nil {
 		return "", nil, err
 	}
 	defer r.Close()
 	var plain, rich []string
-	var attachments []string
+	var attachments []Attachment
 	for {
 		part, e := r.NextPart()
 		if errors.Is(e, io.EOF) {
@@ -247,9 +275,15 @@ func parseBody(raw []byte) (string, []string, error) {
 				rich = append(rich, HTMLText(string(b)))
 			}
 		case *messagemail.AttachmentHeader:
-			if n, e := h.Filename(); e == nil && n != "" {
-				attachments = append(attachments, n)
+			n, _ := h.Filename()
+			if n == "" {
+				n = "attachment.bin"
 			}
+			data, e := io.ReadAll(io.LimitReader(part.Body, maxMessageSize))
+			if e != nil {
+				return "", nil, e
+			}
+			attachments = append(attachments, Attachment{n, data})
 		}
 	}
 	if len(plain) > 0 {
@@ -286,4 +320,84 @@ func HTMLText(src string) string {
 			}
 		}
 	}
+}
+
+func addresses(list []imap.Address) string {
+	var names []string
+	for _, a := range list {
+		if v := firstAddress([]imap.Address{a}); v != "" {
+			names = append(names, v)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// The IMAP library manages its own deadlines. Closing the transport also
+// interrupts greeting, STARTTLS and commands blocked waiting for a reply.
+type guarded struct {
+	net.Conn
+	cancel context.CancelFunc
+	stop   func() bool
+}
+
+func (g *guarded) Close() error { g.stop(); g.cancel(); return g.Conn.Close() }
+func guard(ctx context.Context, c net.Conn) net.Conn {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	return &guarded{c, cancel, context.AfterFunc(ctx, func() { c.Close() })}
+}
+
+func (c Client) Change(ctx context.Context, a Account, folder string, s Summary, dest string) error {
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, nil).Wait()
+	if err != nil {
+		return err
+	}
+	if s.Validity == 0 || s.UID == 0 || sel.UIDValidity != s.Validity {
+		return errors.New("mailbox changed; refresh first")
+	}
+	set := imap.UIDSetNum(s.UID)
+	if dest != "" {
+		if dest == folder {
+			return errors.New("choose another folder")
+		}
+		if !cl.Caps().Has(imap.CapMove) && !cl.Caps().Has(imap.CapUIDPlus) {
+			return errors.New("server lacks safe MOVE or UIDPLUS")
+		}
+		if cl.Caps().Has(imap.CapMove) {
+			_, err = cl.Move(set, dest).Wait()
+			return err
+		}
+		if _, err = cl.Copy(set, dest).Wait(); err != nil {
+			return err
+		}
+		if err = cl.Store(set, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted}, Silent: true}, nil).Close(); err != nil {
+			return fmt.Errorf("copy saved, delete failed: %w", err)
+		}
+		return cl.UIDExpunge(set).Close()
+	}
+	op := imap.StoreFlagsAdd
+	if s.Seen {
+		op = imap.StoreFlagsDel
+	}
+	return cl.Store(set, &imap.StoreFlags{Op: op, Flags: []imap.Flag{imap.FlagSeen}, Silent: true}, nil).Close()
+}
+
+func Special(fs []Folder, role string) string {
+	for _, f := range fs {
+		if role == "sent" && f.Sent || role == "archive" && f.Archive || role == "trash" && f.Trash {
+			return f.Name
+		}
+	}
+	for _, f := range fs {
+		for _, n := range map[string][]string{"sent": {"sent", "sent items", "sent messages", "已发送", "已发送邮件"}, "archive": {"archive", "archives", "归档"}, "trash": {"trash", "deleted items", "已删除", "废纸篓"}}[role] {
+			if strings.EqualFold(f.Name, n) {
+				return f.Name
+			}
+		}
+	}
+	return ""
 }

@@ -50,6 +50,7 @@ func TestIndependentIdentities(t *testing.T) {
 		t.Fatal("credential separation invalid")
 	}
 }
+
 func TestBuildMessage(t *testing.T) {
 	i := Identity{Name: "Wei", Email: "me@example.net"}
 	d := Draft{To: "alice@example.org", Cc: "Bob <bob@example.org>", Bcc: "private@example.net", Subject: "测试", Body: "Hello", InReplyTo: "original@example.net"}
@@ -69,9 +70,12 @@ func TestBuildMessage(t *testing.T) {
 		t.Fatal("header injection accepted")
 	}
 }
+
 func TestHTMLText(t *testing.T) {
 	got := HTMLText("<html><head><title>Invisible</title></head><body><p>Hello</p><script>danger</script><img src='https://example.net/pixel'><p>World</p></body></html>")
 	if strings.Contains(got, "danger") || strings.Contains(got, "Invisible") || !strings.Contains(got, "Hello") || !strings.Contains(got, "World") {
 		t.Fatalf("unexpected preview %q", got)
 	}
 }
+
+func (s memorySecrets) Delete(id string) error { delete(s, id); return nil }

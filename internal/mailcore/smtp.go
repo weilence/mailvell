@@ -4,18 +4,31 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
+
+	"github.com/emersion/go-imap/v2"
 )
 
-type Draft struct{ To, Cc, Bcc, Subject, Body, InReplyTo string }
+type Attachment struct {
+	Name string
+	Data []byte
+}
+
+type Draft struct {
+	Attachments                           []Attachment
+	To, Cc, Bcc, Subject, Body, InReplyTo string
+}
 
 func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
 	if err := validateEmail(i.Email); err != nil {
@@ -25,11 +38,11 @@ func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "From: %s\r\n", (&mail.Address{Name: i.Name, Address: i.Email}).String())
 	for _, field := range []struct{ name, value string }{{"To", d.To}, {"Cc", d.Cc}, {"Bcc", d.Bcc}} {
-		if strings.TrimSpace(field.value) == "" {
-			continue
-		}
 		if strings.ContainsAny(field.value, "\r\n") {
 			return nil, nil, errors.New("invalid recipient header")
+		}
+		if strings.TrimSpace(field.value) == "" {
+			continue
 		}
 		as, err := mail.ParseAddressList(field.value)
 		if err != nil {
@@ -50,7 +63,7 @@ func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
 	if strings.ContainsAny(d.Subject, "\r\n") {
 		return nil, nil, errors.New("invalid subject")
 	}
-	domain := strings.SplitN(i.Email, "@", 2)[1]
+	domain := i.Email[strings.LastIndexByte(i.Email, '@')+1:]
 	fmt.Fprintf(&b, "Subject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\n", mime.QEncoding.Encode("UTF-8", d.Subject), time.Now().Format(time.RFC1123Z), NewID(), domain)
 	if d.InReplyTo != "" {
 		id := strings.Trim(d.InReplyTo, "<>")
@@ -59,26 +72,58 @@ func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
 		}
 		fmt.Fprintf(&b, "In-Reply-To: <%s>\r\nReferences: <%s>\r\n", id, id)
 	}
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
-	q := quotedprintable.NewWriter(&b)
+	b.WriteString("MIME-Version: 1.0\r\n")
+	var multi *multipart.Writer
+	var body bytes.Buffer
+	if len(d.Attachments) > 0 {
+		multi = multipart.NewWriter(&b)
+		fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n", multi.Boundary())
+	} else {
+		b.WriteString("Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+	}
+	q := quotedprintable.NewWriter(&body)
 	if _, err := q.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(d.Body, "\r\n", "\n"), "\n", "\r\n"))); err != nil {
 		return nil, nil, err
 	}
 	if err := q.Close(); err != nil {
 		return nil, nil, err
 	}
+	if multi == nil {
+		b.Write(body.Bytes())
+	} else {
+		p, err := multi.CreatePart(textproto.MIMEHeader{"Content-Type": {"text/plain; charset=UTF-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
+		if err != nil {
+			return nil, nil, err
+		}
+		p.Write(body.Bytes())
+		for _, a := range d.Attachments {
+			if strings.ContainsAny(a.Name, "\r\n") {
+				return nil, nil, errors.New("invalid filename")
+			}
+			p, err = multi.CreatePart(textproto.MIMEHeader{"Content-Type": {"application/octet-stream"}, "Content-Disposition": {mime.FormatMediaType("attachment", map[string]string{"filename": a.Name})}, "Content-Transfer-Encoding": {"base64"}})
+			if err != nil {
+				return nil, nil, err
+			}
+			for data := a.Data; len(data) > 0; {
+				n := min(57, len(data))
+				fmt.Fprintf(p, "%s\r\n", base64.StdEncoding.EncodeToString(data[:n]))
+				data = data[n:]
+			}
+		}
+		multi.Close()
+	}
+	if b.Len() > maxMessageSize {
+		return nil, nil, errors.New("encoded message exceeds 25 MiB")
+	}
 	return b.Bytes(), recipients, nil
 }
-func (c Client) Send(ctx context.Context, i Identity, d Draft) error {
+
+func (c Client) submit(ctx context.Context, i Identity, data []byte, to []string) error {
 	ep := i.Outgoing
 	if err := ep.Validate(); err != nil {
 		return err
 	}
-	data, to, err := BuildMessage(i, d)
-	if err != nil {
-		return err
-	}
-	secret, err := c.Secrets.Get(IdentitySecret(i.ID))
+	secret, err := c.Secrets.Get(i.secretKey())
 	if err != nil {
 		return err
 	}
@@ -86,9 +131,10 @@ func (c Client) Send(ctx context.Context, i Identity, d Draft) error {
 	if err != nil {
 		return err
 	}
+	conn = guard(ctx, conn)
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(90 * time.Second))
-	tlsCfg := &tls.Config{ServerName: ep.Host, MinVersion: tls.VersionTLS12}
+	tlsCfg := &tls.Config{RootCAs: c.Roots, ServerName: ep.Host, MinVersion: tls.VersionTLS12}
 	if ep.Security == "TLS" {
 		tc := tls.Client(conn, tlsCfg)
 		if err = tc.HandshakeContext(ctx); err != nil {
@@ -126,8 +172,95 @@ func (c Client) Send(ctx context.Context, i Identity, d Draft) error {
 		return err
 	}
 	if err = w.Close(); err != nil {
+		var reject *textproto.Error
+		if !errors.As(err, &reject) {
+			return fmt.Errorf("SMTP 接受状态未知，请核对后再重试: %w", err)
+		}
 		return err
 	}
 	_ = sc.Quit() // DATA success is acceptance; don't report failure if QUIT fails.
 	return nil
+}
+
+type Delivery struct {
+	Accepted bool
+	Raw      []byte
+}
+
+func (c Client) Send(ctx context.Context, a Account, i Identity, d Draft) (Delivery, error) {
+	if a.ID == "" || i.AccountID != a.ID {
+		return Delivery{}, errors.New("identity mailbox mismatch")
+	}
+	raw, to, err := BuildMessage(i, d)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if err = c.submit(ctx, i, raw, to); err != nil {
+		return Delivery{}, err
+	}
+	if i.ServerSaves {
+		return Delivery{Accepted: true}, nil
+	}
+	if d.Bcc != "" {
+		raw = append([]byte("Bcc: "+d.Bcc+"\r\n"), raw...)
+	}
+	return Delivery{true, raw}, c.appendSent(ctx, a, i, raw, false)
+}
+
+// SaveSent retries only the archive step. A lost APPEND response may
+// mean the first copy already exists.
+func (c Client) SaveSent(ctx context.Context, a Account, i Identity, raw []byte) error {
+	return c.appendSent(ctx, a, i, raw, true)
+}
+func (c Client) appendSent(ctx context.Context, a Account, i Identity, raw []byte, retry bool) error {
+	if a.ID == "" || i.AccountID != a.ID {
+		return errors.New("identity mailbox mismatch")
+	}
+	folder := i.SentFolder
+	if folder == "" {
+		fs, err := c.Folders(ctx, a)
+		if err != nil {
+			return err
+		}
+		folder = Special(fs, "sent")
+		if folder == "" {
+			return errors.New("找不到已发送文件夹")
+		}
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return err
+	}
+	defer cl.Close()
+	if retry {
+		msg, err := mail.ReadMessage(bytes.NewReader(raw))
+		if err != nil {
+			return err
+		}
+		id := msg.Header.Get("Message-ID")
+		if id == "" {
+			return errors.New("missing sent message ID")
+		}
+		if _, err = cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+			return err
+		}
+		matches, err := cl.UIDSearch(&imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: "Message-ID", Value: id}}}, nil).Wait()
+		if err != nil {
+			return err
+		}
+		if len(matches.AllUIDs()) > 0 {
+			return nil
+		}
+	}
+	cmd := cl.Append(folder, int64(len(raw)), &imap.AppendOptions{Flags: []imap.Flag{imap.FlagSeen}})
+	_, err = cmd.Write(raw)
+	closeErr := cmd.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	_, err = cmd.Wait()
+	return err
 }

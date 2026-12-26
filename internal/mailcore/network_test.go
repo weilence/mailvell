@@ -1,0 +1,252 @@
+package mailcore
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"net/textproto"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+)
+
+func listen(t *testing.T, user string) (net.Listener, Endpoint) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	host, port, _ := net.SplitHostPort(l.Addr().String())
+	return l, Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
+}
+
+func smtpSink(t *testing.T, cfg *tls.Config, start bool) (Endpoint, <-chan string) {
+	l, ep := listen(t, "relay")
+	if start {
+		ep.Security = "STARTTLS"
+	} else {
+		l = tls.NewListener(l, cfg)
+	}
+	got := make(chan string, 1)
+	go func() {
+		defer close(got)
+		c, e := l.Accept()
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		r := textproto.NewReader(bufio.NewReader(c))
+		fmt.Fprint(c, "220 localhost\r\n")
+		for {
+			line, e := r.ReadLine()
+			if e != nil {
+				return
+			}
+			if start {
+				switch {
+				case strings.HasPrefix(line, "EHLO"):
+					fmt.Fprint(c, "250-localhost\r\n250 STARTTLS\r\n")
+				case line == "STARTTLS":
+					fmt.Fprint(c, "220 ready\r\n")
+					c = tls.Server(c, cfg)
+					r = textproto.NewReader(bufio.NewReader(c))
+					start = false
+				default:
+					return
+				}
+				continue
+			}
+			switch {
+			case strings.HasPrefix(line, "EHLO"):
+				fmt.Fprint(c, "250-localhost\r\n250 AUTH PLAIN\r\n")
+			case line == "AUTH PLAIN "+base64.StdEncoding.EncodeToString([]byte("\x00relay\x00out")):
+				fmt.Fprint(c, "235 OK\r\n")
+			case strings.HasPrefix(line, "MAIL FROM:<alias@example.net>"), strings.HasPrefix(line, "RCPT TO:"):
+				fmt.Fprint(c, "250 OK\r\n")
+			case line == "DATA":
+				fmt.Fprint(c, "354 go\r\n")
+				raw, e := r.ReadDotBytes()
+				if e != nil {
+					return
+				}
+				got <- string(raw)
+				fmt.Fprint(c, "250 accepted\r\n")
+				return // close before QUIT
+			default:
+				fmt.Fprint(c, "550 unexpected\r\n")
+				return
+			}
+		}
+	}()
+	return ep, got
+}
+
+func TestLocalDelivery(t *testing.T) {
+	t.Run("TLS", func(t *testing.T) { localDelivery(t, false) })
+	t.Run("STARTTLS", func(t *testing.T) { localDelivery(t, true) })
+}
+
+func localDelivery(t *testing.T, start bool) {
+	cap := imap.CapMove
+	if start {
+		cap = imap.CapUIDPlus
+	}
+	cert := httptest.NewTLSServer(nil)
+	cert.Close()
+	cfg := &tls.Config{Certificates: cert.TLS.Certificates}
+	roots := x509.NewCertPool()
+	roots.AddCert(cert.Certificate())
+	mem := imapmemserver.New()
+	u := imapmemserver.NewUser("inbox", "in")
+	for _, name := range []string{"INBOX", "Sent", "Archive", "Trash"} {
+		if err := u.Create(name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.AddUser(u)
+	server := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+		return mem.NewSession(), nil, nil
+	}, TLSConfig: cfg, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, cap: {}}})
+	l, ep := listen(t, "inbox")
+	defer server.Close()
+	if start {
+		ep.Security = "STARTTLS"
+	} else {
+		l = tls.NewListener(l, cfg)
+	}
+	go server.Serve(l)
+	a := Account{ID: "a", Email: "inbox@example.org", Incoming: ep}
+	i := Identity{ID: "b", AccountID: a.ID, Email: "alias@example.net"}
+	c := Client{Secrets: memorySecrets{IdentitySecret(i.ID): "out", AccountSecret(a.ID): "in"}, Roots: roots}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	d := Draft{To: "one@example.org", Bcc: "private@example.org", Subject: "测试", Body: "example", Attachments: []Attachment{{"文件.dat", bytes.Repeat([]byte{42}, 123)}}}
+	for _, folder := range []string{"", "missing"} {
+		out, got := smtpSink(t, cfg, start)
+		i.Outgoing = out
+		i.SentFolder = folder
+		res, err := c.Send(ctx, a, i, d)
+		if !res.Accepted || (err != nil) != (folder != "") {
+			t.Fatalf("folder %q accepted=%v err=%v", folder, res.Accepted, err)
+		}
+		wire := <-got
+		if strings.Contains(wire, "private@") || !strings.Contains(wire, "alias@example.net") || !bytes.Contains(res.Raw, []byte("Bcc: private@")) {
+			t.Fatal("incorrect SMTP or archive headers")
+		}
+		if folder == "" {
+			if err = c.SaveSent(ctx, a, i, res.Raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if folder != "" {
+			i.SentFolder = "Sent"
+			if err = c.SaveSent(ctx, a, i, res.Raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list, err := c.List(ctx, a, "Sent", 0, 100)
+	if err != nil || len(list) != 2 || !list[0].Seen {
+		t.Fatal(list, err)
+	}
+	s := list[0]
+	bad := s
+	bad.Validity++
+	if _, err = c.Read(ctx, a, "Sent", bad); err == nil {
+		t.Fatal("stale read")
+	}
+	if err = c.Change(ctx, a, "Sent", bad, "Trash"); err == nil {
+		t.Fatal("stale move")
+	}
+	if err = c.Change(ctx, a, "Sent", s, ""); err != nil {
+		t.Fatal(err)
+	}
+	list, err = c.List(ctx, a, "Sent", 0, 1)
+	if err != nil || len(list) != 1 || list[0].Seen {
+		t.Fatal(list, err)
+	}
+	m, err := c.Read(ctx, a, "Sent", list[0])
+	if err != nil || m.Body != "example" || len(m.Attachments) != 1 || m.Attachments[0].Name != "文件.dat" || !bytes.Equal(m.Attachments[0].Data, d.Attachments[0].Data) {
+		t.Fatal(m, err)
+	}
+	if err = c.Change(ctx, a, "Sent", s, "Archive"); err != nil {
+		t.Fatal(err)
+	}
+	list, err = c.List(ctx, a, "Archive", 0, 1)
+	if err != nil || len(list) != 1 || !list[0].Seen {
+		t.Fatal(list, err)
+	}
+}
+
+func TestCancelGreeting(t *testing.T) {
+	l, ep := listen(t, "u")
+	ep.Security = "STARTTLS"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := (Client{Secrets: memorySecrets{}}).Folders(ctx, Account{Incoming: ep}); done <- err }()
+	conn, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected cancellation")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked waiting for greeting")
+	}
+}
+
+func TestCredentialRollback(t *testing.T) {
+	sec := memorySecrets{}
+	st := Store{Path: filepath.Join(t.TempDir(), "existing"), Secrets: sec}
+	st.Path = filepath.Dir(st.Path)
+	ep := Endpoint{"localhost", "993", "user", "TLS"}
+	cfg, err := st.AddAccount(Config{}, Account{Email: "me@example.org", Incoming: ep}, "password")
+	if err == nil || len(cfg.Accounts) != 0 || len(sec) != 0 {
+		t.Fatal("account rollback failed")
+	}
+	cfg.Accounts = []Account{{ID: "one"}}
+	cfg, err = st.AddIdentity(cfg, Identity{AccountID: "one", Email: "me@example.net", Outgoing: ep}, "password")
+	if err == nil || len(cfg.Identities) != 0 || len(sec) != 0 {
+		t.Fatal("identity rollback failed")
+	}
+}
+
+func TestRotate(t *testing.T) {
+	sec := memorySecrets{}
+	dir := t.TempDir()
+	st := Store{Path: filepath.Join(dir, "accounts.json"), Secrets: sec}
+	ep := Endpoint{"localhost", "993", "user", "TLS"}
+	cfg, err := st.AddAccount(Config{}, Account{Email: "me@example.org", Incoming: ep}, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ac := cfg.Accounts[0]
+	st.Path = dir
+	if _, err = st.PutAccount(cfg, ac, "new"); err == nil || sec[ac.secretKey()] != "old" || len(sec) != 1 {
+		t.Fatal("old secret lost")
+	}
+	st.Path = filepath.Join(dir, "accounts.json")
+	next, err := st.PutAccount(cfg, ac, "new")
+	if err != nil || next.Accounts[0].ID != ac.ID || len(sec) != 1 || sec[next.Accounts[0].secretKey()] != "new" {
+		t.Fatal("rotation failed", err)
+	}
+}
