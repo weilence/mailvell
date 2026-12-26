@@ -55,7 +55,9 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 	if err != nil {
 		return nil, err
 	}
-	ep := a.Incoming
+	return c.loginIMAP(ctx, a.Incoming, secret)
+}
+func (c Client) loginIMAP(ctx context.Context, ep Endpoint, secret string) (*imapclient.Client, error) {
 	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
 	if err != nil {
 		return nil, err
@@ -66,7 +68,15 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 	if ep.Security == "TLS" {
 		tc := tls.Client(conn, opts.TLSConfig)
 		if err = tc.HandshakeContext(ctx); err == nil {
-			cl = imapclient.New(tc, opts)
+			var stream net.Conn = tc
+			if needsIMAPID(ep.Host) {
+				stream, err = identifyNetEase(tc)
+				if err != nil {
+					conn.Close()
+					return nil, err
+				}
+			}
+			cl = imapclient.New(stream, opts)
 		}
 	} else {
 		cl, err = imapclient.NewStartTLS(conn, opts)
@@ -78,9 +88,6 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 	if err = cl.Login(ep.Username, secret).Wait(); err != nil {
 		cl.Close()
 		return nil, err
-	}
-	if cl.Caps().Has(imap.CapID) {
-		_, _ = cl.ID(&imap.IDData{Name: "Mailvell", Version: "0.1.0"}).Wait()
 	}
 	return cl, nil
 }

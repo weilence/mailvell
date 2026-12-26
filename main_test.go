@@ -26,7 +26,33 @@ func TestView(t *testing.T) {
 	if err := tt.Click("设置收件箱"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	if !tt.HasText("IMAP 服务器") {
+	if tt.HasText("IMAP 服务器") || !tt.HasText("验证并添加") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("邮件地址"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("test@163.com")
+	if !tt.HasText("已识别 · 网易邮箱") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("查看服务器设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "smtp.163.com:465") {
+		t.Fatal(tt.Texts())
+	}
+	capture(t, tt, "quick")
+	if err := tt.Click("同时添加发件身份"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(tt.Texts(), " "), "smtp.163.com") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("手动设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("IMAP 服务器") || !tt.HasText("imap.163.com") {
 		t.Fatal(tt.Texts())
 	}
 	if err := tt.Click("取消"); err != nil {
@@ -162,6 +188,37 @@ func TestInboxThroughView(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("Project")
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+func TestQuickSetupDuplicate(t *testing.T) {
+	// Only exercise the local duplicate check. No network should be necessary.
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "existing", Email: "test@163.com", Name: "Test"}}})
+	tt := ui.NewTester(a.view, 1080, 700)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("添加邮箱")
+	click("邮件地址")
+	tt.Type("test@163.com")
+	click("密码 / 授权码")
+	tt.Type("synthetic")
+	tt.SetDark(true)
+	capture(t, tt, "quick-dark")
+	click("验证并添加")
+	deadline := time.Now().Add(2 * time.Second)
+	for a.locked.Peek() && time.Now().Before(deadline) {
+		runtime.Gosched()
+		tt.Frame()
+	}
+	if !strings.Contains(a.status.Peek(), "此邮箱已添加") || len(a.config.Peek().Accounts) != 1 || a.mode.Peek() != "添加邮箱" {
+		t.Fatal(tt.Texts())
+	}
+	click("取消")
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}

@@ -32,7 +32,7 @@ func listen(t *testing.T, user string) (net.Listener, Endpoint) {
 	return l, Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
 }
 
-func smtpSink(t *testing.T, cfg *tls.Config, start bool) (Endpoint, <-chan string) {
+func smtpSink(t *testing.T, cfg *tls.Config, start bool, password string) (Endpoint, <-chan string) {
 	l, ep := listen(t, "relay")
 	if start {
 		ep.Security = "STARTTLS"
@@ -72,7 +72,7 @@ func smtpSink(t *testing.T, cfg *tls.Config, start bool) (Endpoint, <-chan strin
 			switch {
 			case strings.HasPrefix(line, "EHLO"):
 				fmt.Fprint(c, "250-localhost\r\n250 AUTH PLAIN\r\n")
-			case line == "AUTH PLAIN "+base64.StdEncoding.EncodeToString([]byte("\x00relay\x00out")):
+			case line == "AUTH PLAIN "+base64.StdEncoding.EncodeToString([]byte("\x00relay\x00"+password)):
 				fmt.Fprint(c, "235 OK\r\n")
 			case strings.HasPrefix(line, "MAIL FROM:<alias@example.net>"), strings.HasPrefix(line, "RCPT TO:"):
 				fmt.Fprint(c, "250 OK\r\n")
@@ -133,9 +133,25 @@ func localDelivery(t *testing.T, start bool) {
 	c := Client{Secrets: memorySecrets{IdentitySecret(i.ID): "out", AccountSecret(a.ID): "in"}, Roots: roots}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	probe, transmitted := smtpSink(t, cfg, start, "in")
+	p := Preset{Incoming: ep, Outgoing: probe}
+	if err := c.VerifyPreset(ctx, p, "in", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := <-transmitted; sent {
+		t.Fatal("login probe sent a message")
+	}
+	if err := c.VerifyPreset(ctx, Preset{Incoming: ep}, "in", false); err != nil {
+		t.Fatal(err)
+	}
+	badSMTP, _ := smtpSink(t, cfg, start, "other")
+	p.Outgoing = badSMTP
+	if err := c.VerifyPreset(ctx, p, "in", true); err == nil || !strings.Contains(err.Error(), "发信登录失败") {
+		t.Fatal("expected SMTP failure", err)
+	}
 	d := Draft{To: "one@example.org", Bcc: "private@example.org", Subject: "测试", Body: "example", Attachments: []Attachment{{"文件.dat", bytes.Repeat([]byte{42}, 123)}}}
 	for _, folder := range []string{"", "missing"} {
-		out, got := smtpSink(t, cfg, start)
+		out, got := smtpSink(t, cfg, start, "out")
 		i.Outgoing = out
 		i.SentFolder = folder
 		res, err := c.Send(ctx, a, i, d)

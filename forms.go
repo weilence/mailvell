@@ -37,7 +37,7 @@ func (a *app) form(label string, fn func()) {
 	})
 }
 
-func (a *app) setup(label string) {
+func (a *app) setup(label, initialEmail, initialName string) {
 	smtp := strings.HasSuffix(label, "发件身份")
 	edit := ""
 	if strings.HasPrefix(label, "编辑") {
@@ -46,13 +46,21 @@ func (a *app) setup(label string) {
 	ac := a.box.Peek().Account
 	cfg := *a.config.Peek()
 	a.form(label, func() {
-		port, email, protocol := "993", "", "IMAP"
+		port, email, protocol := "993", initialEmail, "IMAP"
 		if smtp {
 			port, email, protocol = "465", ac.Email, "SMTP"
 			ui.Text("关联邮箱 · " + email + "     此身份只发信，不重复收信。").Style(muted)
 		}
 		endpoint := mc.Endpoint{Port: port, Security: "TLS"}
-		display, sentName, serverSaves := "", "", false
+		display, sentName, serverSaves := initialName, "", false
+		if !smtp && edit == "" {
+			if p, ok := mc.LookupPreset(email); ok {
+				endpoint = p.Incoming
+				if endpoint.Username == p.Outgoing.Username {
+					endpoint.Username = ""
+				}
+			}
+		}
 		if edit != "" {
 			if smtp {
 				for _, i := range cfg.Identities {

@@ -127,34 +127,11 @@ func (c Client) submit(ctx context.Context, i Identity, data []byte, to []string
 	if err != nil {
 		return err
 	}
-	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
-	if err != nil {
-		return err
-	}
-	conn = guard(ctx, conn)
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(90 * time.Second))
-	tlsCfg := &tls.Config{RootCAs: c.Roots, ServerName: ep.Host, MinVersion: tls.VersionTLS12}
-	if ep.Security == "TLS" {
-		tc := tls.Client(conn, tlsCfg)
-		if err = tc.HandshakeContext(ctx); err != nil {
-			return err
-		}
-		conn = tc
-	}
-	sc, err := smtp.NewClient(conn, ep.Host)
+	sc, err := c.loginSMTP(ctx, ep, secret)
 	if err != nil {
 		return err
 	}
 	defer sc.Close()
-	if ep.Security == "STARTTLS" {
-		if err = sc.StartTLS(tlsCfg); err != nil {
-			return fmt.Errorf("STARTTLS: %w", err)
-		}
-	}
-	if err = sc.Auth(smtp.PlainAuth("", ep.Username, secret, ep.Host)); err != nil {
-		return err
-	}
 	if err = sc.Mail(i.Email); err != nil {
 		return err
 	}
@@ -263,4 +240,76 @@ func (c Client) appendSent(ctx context.Context, a Account, i Identity, raw []byt
 	}
 	_, err = cmd.Wait()
 	return err
+}
+
+func (c Client) loginSMTP(ctx context.Context, ep Endpoint, secret string) (*smtp.Client, error) {
+	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
+	if err != nil {
+		return nil, err
+	}
+	conn = guard(ctx, conn)
+	ok := false
+	defer func() {
+		if !ok {
+			conn.Close()
+		}
+	}()
+	conn.SetDeadline(time.Now().Add(90 * time.Second))
+	tlsCfg := &tls.Config{RootCAs: c.Roots, ServerName: ep.Host, MinVersion: tls.VersionTLS12}
+	if ep.Security == "TLS" {
+		tc := tls.Client(conn, tlsCfg)
+		if err = tc.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+		conn = tc
+	}
+	sc, err := smtp.NewClient(conn, ep.Host)
+	if err != nil {
+		return nil, err
+	}
+
+	if ep.Security == "STARTTLS" {
+		if err = sc.StartTLS(tlsCfg); err != nil {
+			return nil, fmt.Errorf("STARTTLS: %w", err)
+		}
+	}
+	var auth smtp.Auth = smtp.PlainAuth("", ep.Username, secret, ep.Host)
+	_, methods := sc.Extension("AUTH")
+	methods = " " + strings.ToUpper(methods) + " "
+	if !strings.Contains(methods, " PLAIN ") && strings.Contains(methods, " LOGIN ") {
+		auth = &loginAuth{user: ep.Username, password: secret}
+	}
+	if err = sc.Auth(auth); err != nil {
+		return nil, err
+	}
+
+	ok = true
+	return sc, nil
+}
+
+// Some submission servers offer LOGIN only. Never send credentials
+// before TLS, or more than the username and password challenges.
+type loginAuth struct {
+	user, password string
+	step           int
+}
+
+func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS {
+		return "", nil, errors.New("SMTP LOGIN requires TLS")
+	}
+	return "LOGIN", nil, nil
+}
+func (a *loginAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	a.step++
+	switch a.step {
+	case 1:
+		return []byte(a.user), nil
+	case 2:
+		return []byte(a.password), nil
+	}
+	return nil, errors.New("unexpected SMTP LOGIN challenge")
 }

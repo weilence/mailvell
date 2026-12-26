@@ -75,8 +75,10 @@ func (a *app) view() {
 				a.inbox()
 			case "账户设置":
 				a.settings()
-			case "添加邮箱", "添加发件身份", "编辑邮箱", "编辑发件身份":
-				a.setup(v)
+			case "添加邮箱":
+				a.addMailbox()
+			case "添加发件身份", "编辑邮箱", "编辑发件身份":
+				a.setup(v, "", "")
 			default:
 				a.compose(v)
 			}
@@ -169,7 +171,7 @@ func (a *app) inbox() {
 			ui.Dynamic(func() {
 				if len(a.config.Get().Accounts) == 0 {
 					ui.Text("欢迎使用 Mailvell").Style(heading)
-					ui.Text("先添加 IMAP 邮箱，再为它关联一个或多个 SMTP 发件身份。").Style(muted, wide)
+					ui.Text("输入邮箱地址即可自动匹配收发设置。你也可以单独添加其他发件身份。").Style(muted, wide)
 					ui.PrimaryButton("设置收件箱").OnClick(func() { a.switchMode("添加邮箱") })
 					return
 				}
