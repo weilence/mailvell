@@ -1,0 +1,289 @@
+package mailcore
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/mail"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	_ "github.com/emersion/go-message/charset"
+	messagemail "github.com/emersion/go-message/mail"
+	"golang.org/x/net/html"
+)
+
+type Folder struct {
+	Name       string
+	Selectable bool
+	Sent       bool
+}
+type Summary struct {
+	UID                               imap.UID
+	Validity                          uint32
+	Subject, From, ReplyTo, MessageID string
+	Date                              time.Time
+	Seen                              bool
+	Size                              int64
+}
+type Message struct {
+	Summary     Summary
+	Body        string
+	Attachments []string
+}
+type Client struct{ Secrets SecretStore }
+
+func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, error) {
+	if err := a.Incoming.Validate(); err != nil {
+		return nil, err
+	}
+	secret, err := c.Secrets.Get(AccountSecret(a.ID))
+	if err != nil {
+		return nil, err
+	}
+	ep := a.Incoming
+	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
+	if err != nil {
+		return nil, err
+	}
+	opts := &imapclient.Options{TLSConfig: &tls.Config{ServerName: ep.Host, MinVersion: tls.VersionTLS12}}
+	var cl *imapclient.Client
+	if ep.Security == "TLS" {
+		tc := tls.Client(conn, opts.TLSConfig)
+		if err = tc.HandshakeContext(ctx); err == nil {
+			cl = imapclient.New(tc, opts)
+		}
+	} else {
+		cl, err = imapclient.NewStartTLS(conn, opts)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err = cl.Login(ep.Username, secret).Wait(); err != nil {
+		cl.Close()
+		return nil, err
+	}
+	return cl, nil
+}
+func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	defer cl.Close()
+	data, err := cl.List("", "*", nil).Collect()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Folder, 0, len(data))
+	for _, f := range data {
+		v := Folder{Name: f.Mailbox, Selectable: true}
+		for _, attr := range f.Attrs {
+			if strings.EqualFold(string(attr), "\\Noselect") {
+				v.Selectable = false
+			}
+			if strings.EqualFold(string(attr), "\\Sent") {
+				v.Sent = true
+			}
+		}
+		if v.Selectable {
+			out = append(out, v)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if strings.EqualFold(out[i].Name, "INBOX") {
+			return !strings.EqualFold(out[j].Name, "INBOX")
+		}
+		if strings.EqualFold(out[j].Name, "INBOX") {
+			return false
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+func firstAddress(as []imap.Address) string {
+	if len(as) == 0 {
+		return ""
+	}
+	a := as[0]
+	if a.Host == "" {
+		return ""
+	}
+	return (&mail.Address{Name: a.Name, Address: a.Mailbox + "@" + a.Host}).String()
+}
+func (c Client) List(ctx context.Context, a Account, folder string, offset, limit uint32) ([]Summary, error) {
+	if limit == 0 || limit > 200 {
+		limit = 100
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return nil, err
+	}
+	if offset >= sel.NumMessages {
+		return nil, nil
+	}
+	end := sel.NumMessages - offset
+	start := uint32(1)
+	if end > limit {
+		start = end - limit + 1
+	}
+	var set imap.SeqSet
+	set.AddRange(start, end)
+	data, err := cl.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Summary, 0, len(data))
+	for _, m := range data {
+		v := Summary{UID: m.UID, Validity: sel.UIDValidity, Date: m.InternalDate, Size: m.RFC822Size}
+		if m.Envelope != nil {
+			v.Subject = m.Envelope.Subject
+			v.From = firstAddress(m.Envelope.From)
+			v.ReplyTo = firstAddress(m.Envelope.ReplyTo)
+			if v.ReplyTo == "" {
+				v.ReplyTo = v.From
+			}
+			v.MessageID = m.Envelope.MessageID
+			if !m.Envelope.Date.IsZero() {
+				v.Date = m.Envelope.Date
+			}
+		}
+		for _, f := range m.Flags {
+			if f == imap.FlagSeen {
+				v.Seen = true
+			}
+		}
+		out = append(out, v)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UID > out[j].UID })
+	return out, nil
+}
+
+const maxMessageSize = 25 << 20
+
+func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (Message, error) {
+	v := Message{Summary: s}
+	if s.Size > maxMessageSize {
+		return v, errors.New("message exceeds the 25 MiB preview limit")
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return v, err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, nil).Wait()
+	if err != nil {
+		return v, err
+	}
+	if sel.UIDValidity != s.Validity {
+		return v, errors.New("mailbox changed; refresh the message list")
+	}
+	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: maxMessageSize + 1}}
+	ms, err := cl.Fetch(imap.UIDSetNum(s.UID), &imap.FetchOptions{BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+	if err != nil {
+		return v, err
+	}
+	if len(ms) != 1 {
+		return v, errors.New("message no longer exists")
+	}
+	raw := ms[0].FindBodySection(section)
+	if len(raw) > maxMessageSize {
+		return v, errors.New("message exceeds preview limit")
+	}
+	v.Body, v.Attachments, err = parseBody(raw)
+	if err != nil {
+		return v, err
+	}
+	if !s.Seen {
+		if err = cl.Store(imap.UIDSetNum(s.UID), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen}, Silent: true}, nil).Close(); err != nil {
+			return v, fmt.Errorf("mark as read: %w", err)
+		}
+	}
+	v.Summary.Seen = true
+	return v, nil
+}
+func parseBody(raw []byte) (string, []string, error) {
+	r, err := messagemail.CreateReader(bytes.NewReader(raw))
+	if err != nil {
+		return "", nil, err
+	}
+	defer r.Close()
+	var plain, rich []string
+	var attachments []string
+	for {
+		part, e := r.NextPart()
+		if errors.Is(e, io.EOF) {
+			break
+		}
+		if e != nil {
+			return "", nil, e
+		}
+		switch h := part.Header.(type) {
+		case *messagemail.InlineHeader:
+			typ, _, _ := h.ContentType()
+			if typ != "text/plain" && typ != "text/html" {
+				continue
+			}
+			b, e := io.ReadAll(io.LimitReader(part.Body, maxMessageSize))
+			if e != nil {
+				return "", nil, e
+			}
+			if typ == "text/plain" {
+				plain = append(plain, string(b))
+			} else {
+				rich = append(rich, HTMLText(string(b)))
+			}
+		case *messagemail.AttachmentHeader:
+			if n, e := h.Filename(); e == nil && n != "" {
+				attachments = append(attachments, n)
+			}
+		}
+	}
+	if len(plain) > 0 {
+		return strings.Join(plain, "\n\n"), attachments, nil
+	}
+	return strings.Join(rich, "\n\n"), attachments, nil
+}
+
+// HTMLText extracts a safe plain-text preview. It never executes or loads anything.
+func HTMLText(src string) string {
+	z := html.NewTokenizer(strings.NewReader(src))
+	var out strings.Builder
+	skip := 0
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return strings.TrimSpace(out.String())
+		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
+			t := z.Token()
+			tag := strings.ToLower(t.Data)
+			if tag == "script" || tag == "style" || tag == "head" {
+				if t.Type == html.StartTagToken {
+					skip++
+				} else if t.Type == html.EndTagToken && skip > 0 {
+					skip--
+				}
+			}
+			if skip == 0 && (tag == "p" || tag == "br" || tag == "div" || tag == "li" || tag == "tr") {
+				out.WriteString("\n")
+			}
+		case html.TextToken:
+			if skip == 0 {
+				out.WriteString(z.Token().Data)
+			}
+		}
+	}
+}

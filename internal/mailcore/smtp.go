@@ -1,0 +1,133 @@
+package mailcore
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
+	"net/smtp"
+	"strings"
+	"time"
+)
+
+type Draft struct{ To, Cc, Bcc, Subject, Body, InReplyTo string }
+
+func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
+	if err := validateEmail(i.Email); err != nil {
+		return nil, nil, err
+	}
+	var recipients []string
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "From: %s\r\n", (&mail.Address{Name: i.Name, Address: i.Email}).String())
+	for _, field := range []struct{ name, value string }{{"To", d.To}, {"Cc", d.Cc}, {"Bcc", d.Bcc}} {
+		if strings.TrimSpace(field.value) == "" {
+			continue
+		}
+		if strings.ContainsAny(field.value, "\r\n") {
+			return nil, nil, errors.New("invalid recipient header")
+		}
+		as, err := mail.ParseAddressList(field.value)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", field.name, err)
+		}
+		var display []string
+		for _, a := range as {
+			recipients = append(recipients, a.Address)
+			display = append(display, a.String())
+		}
+		if field.name != "Bcc" {
+			fmt.Fprintf(&b, "%s: %s\r\n", field.name, strings.Join(display, ", "))
+		}
+	}
+	if len(recipients) == 0 {
+		return nil, nil, errors.New("at least one recipient required")
+	}
+	if strings.ContainsAny(d.Subject, "\r\n") {
+		return nil, nil, errors.New("invalid subject")
+	}
+	domain := strings.SplitN(i.Email, "@", 2)[1]
+	fmt.Fprintf(&b, "Subject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\n", mime.QEncoding.Encode("UTF-8", d.Subject), time.Now().Format(time.RFC1123Z), NewID(), domain)
+	if d.InReplyTo != "" {
+		id := strings.Trim(d.InReplyTo, "<>")
+		if strings.ContainsAny(id, "<>\r\n \t") {
+			return nil, nil, errors.New("invalid reply reference")
+		}
+		fmt.Fprintf(&b, "In-Reply-To: <%s>\r\nReferences: <%s>\r\n", id, id)
+	}
+	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+	q := quotedprintable.NewWriter(&b)
+	if _, err := q.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(d.Body, "\r\n", "\n"), "\n", "\r\n"))); err != nil {
+		return nil, nil, err
+	}
+	if err := q.Close(); err != nil {
+		return nil, nil, err
+	}
+	return b.Bytes(), recipients, nil
+}
+func (c Client) Send(ctx context.Context, i Identity, d Draft) error {
+	ep := i.Outgoing
+	if err := ep.Validate(); err != nil {
+		return err
+	}
+	data, to, err := BuildMessage(i, d)
+	if err != nil {
+		return err
+	}
+	secret, err := c.Secrets.Get(IdentitySecret(i.ID))
+	if err != nil {
+		return err
+	}
+	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(90 * time.Second))
+	tlsCfg := &tls.Config{ServerName: ep.Host, MinVersion: tls.VersionTLS12}
+	if ep.Security == "TLS" {
+		tc := tls.Client(conn, tlsCfg)
+		if err = tc.HandshakeContext(ctx); err != nil {
+			return err
+		}
+		conn = tc
+	}
+	sc, err := smtp.NewClient(conn, ep.Host)
+	if err != nil {
+		return err
+	}
+	defer sc.Close()
+	if ep.Security == "STARTTLS" {
+		if err = sc.StartTLS(tlsCfg); err != nil {
+			return fmt.Errorf("STARTTLS: %w", err)
+		}
+	}
+	if err = sc.Auth(smtp.PlainAuth("", ep.Username, secret, ep.Host)); err != nil {
+		return err
+	}
+	if err = sc.Mail(i.Email); err != nil {
+		return err
+	}
+	for _, r := range to {
+		if err = sc.Rcpt(r); err != nil {
+			return err
+		}
+	}
+	w, err := sc.Data()
+	if err != nil {
+		return err
+	}
+	if _, err = w.Write(data); err != nil {
+		sc.Close()
+		return err
+	}
+	if err = w.Close(); err != nil {
+		return err
+	}
+	_ = sc.Quit() // DATA success is acceptance; don't report failure if QUIT fails.
+	return nil
+}
