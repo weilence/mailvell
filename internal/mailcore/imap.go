@@ -28,6 +28,7 @@ type Folder struct {
 }
 
 type Summary struct {
+	Cached                                            bool `json:"-"`
 	UID                                               imap.UID
 	Validity                                          uint32
 	Parent, To, Cc, Subject, From, ReplyTo, MessageID string
@@ -37,6 +38,7 @@ type Summary struct {
 }
 
 type Message struct {
+	Raw         []byte
 	Summary     Summary
 	Body        string
 	Attachments []Attachment
@@ -57,6 +59,7 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 	}
 	return c.loginIMAP(ctx, a.Incoming, secret)
 }
+
 func (c Client) loginIMAP(ctx context.Context, ep Endpoint, secret string) (*imapclient.Client, error) {
 	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
 	if err != nil {
@@ -206,11 +209,21 @@ func (c Client) List(ctx context.Context, a Account, folder string, offset, limi
 	return out, nil
 }
 
-const maxMessageSize = 25 << 20
+const MaxMessageSize = 25 << 20
+
+func DecodeMessage(s Summary, raw []byte) (Message, error) {
+	m := Message{Summary: s}
+	if len(raw) == 0 || len(raw) > MaxMessageSize {
+		return m, errors.New("invalid message size")
+	}
+	var err error
+	m.Body, m.Attachments, err = parseBody(raw)
+	return m, err
+}
 
 func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (Message, error) {
 	v := Message{Summary: s}
-	if s.Size > maxMessageSize {
+	if s.Size > MaxMessageSize {
 		return v, errors.New("message exceeds the 25 MiB preview limit")
 	}
 	cl, err := c.connect(ctx, a)
@@ -225,19 +238,12 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 	if s.UID == 0 || s.Validity == 0 || sel.UIDValidity != s.Validity {
 		return v, errors.New("mailbox changed; refresh the message list")
 	}
-	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: maxMessageSize + 1}}
-	ms, err := cl.Fetch(imap.UIDSetNum(s.UID), &imap.FetchOptions{BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+	raw, err := fetchRaw(cl, s, MaxMessageSize)
 	if err != nil {
 		return v, err
 	}
-	if len(ms) != 1 || ms[0].UID != s.UID {
-		return v, errors.New("message no longer exists")
-	}
-	raw := ms[0].FindBodySection(section)
-	if len(raw) > maxMessageSize {
-		return v, errors.New("message exceeds preview limit")
-	}
-	v.Body, v.Attachments, err = parseBody(raw)
+	v, err = DecodeMessage(s, raw)
+	v.Raw = raw
 	if err != nil {
 		return v, err
 	}
@@ -272,7 +278,7 @@ func parseBody(raw []byte) (string, []Attachment, error) {
 			if typ != "text/plain" && typ != "text/html" {
 				continue
 			}
-			b, e := io.ReadAll(io.LimitReader(part.Body, maxMessageSize))
+			b, e := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
 			if e != nil {
 				return "", nil, e
 			}
@@ -286,7 +292,7 @@ func parseBody(raw []byte) (string, []Attachment, error) {
 			if n == "" {
 				n = "attachment.bin"
 			}
-			data, e := io.ReadAll(io.LimitReader(part.Body, maxMessageSize))
+			data, e := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
 			if e != nil {
 				return "", nil, e
 			}
@@ -407,4 +413,53 @@ func Special(fs []Folder, role string) string {
 		}
 	}
 	return ""
+}
+func fetchRaw(cl *imapclient.Client, s Summary, limit int64) ([]byte, error) {
+	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: limit + 1}}
+	ms, err := cl.Fetch(imap.UIDSetNum(s.UID), &imap.FetchOptions{BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+	if err != nil {
+		return nil, err
+	}
+	if len(ms) != 1 || ms[0].UID != s.UID {
+		return nil, errors.New("message no longer exists")
+	}
+	raw := ms[0].FindBodySection(section)
+	if len(raw) == 0 || int64(len(raw)) > limit {
+		return nil, errors.New("message exceeds preview limit")
+	}
+
+	return raw, nil
+}
+
+// Prefetch uses EXAMINE + BODY.PEEK and one connection for the batch.
+// An unseen message must stay unseen until the user actually opens it.
+func (c Client) Prefetch(ctx context.Context, a Account, folder string, items []Summary, save func(Summary, []byte) error) error {
+	if len(items) == 0 {
+		return nil
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return err
+	}
+	for _, s := range items {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		if s.UID == 0 || s.Validity == 0 || s.Validity != sel.UIDValidity {
+			return errors.New("mailbox changed during prefetch")
+		}
+		raw, err := fetchRaw(cl, s, 5<<20)
+		if err != nil {
+			return err
+		}
+		if err = save(s, raw); err != nil {
+			return err
+		}
+	}
+	return nil
 }

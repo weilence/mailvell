@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -93,6 +94,9 @@ func (b mailbox) rows(query string) []row {
 }
 
 type app struct {
+	disk                *mailcache.Cache
+	diskFailure         bool
+	cancelPrefetch      context.CancelFunc
 	store               mc.Store
 	client              mc.Client
 	config              *ui.Signal[*mc.Config]
@@ -109,6 +113,7 @@ type app struct {
 }
 
 type copyJob struct {
+	id       string
 	next     *copyJob
 	account  mc.Account
 	identity mc.Identity
@@ -147,6 +152,9 @@ func (a *app) stop() {
 // Browse requests supersede one another. Mutations hold the UI lock until
 // their completion so navigation cannot hide a delivery or move result.
 func (a *app) run(label string, lock bool, work func(context.Context) (func(), error)) {
+	a.runProgress(label, lock, func(ctx context.Context, _ func(func())) (func(), error) { return work(ctx) })
+}
+func (a *app) runProgress(label string, lock bool, work func(context.Context, func(func())) (func(), error)) {
 	if a.locked.Peek() {
 		return
 	}
@@ -159,7 +167,14 @@ func (a *app) run(label string, lock bool, work func(context.Context) (func(), e
 	c := ui.Current()
 	go func() {
 		defer cancel()
-		apply, err := work(ctx)
+		post := func(update func()) {
+			c.Post(func() {
+				if a.serial == id {
+					update()
+				}
+			})
+		}
+		apply, err := work(ctx, post)
 		c.Post(func() {
 			if id != a.serial {
 				return
@@ -208,35 +223,82 @@ func (a *app) publish(b *mailbox) {
 	}
 }
 
+func (b *mailbox) appendPage(items []mc.Summary) error {
+	if len(b.Items) > 0 && len(items) > 0 && items[0].Validity != b.Items[0].Validity {
+		return fmt.Errorf("文件夹已变更，请刷新")
+	}
+	b.Items = append([]mc.Summary(nil), b.Items...)
+	for _, s := range items {
+		if b.find(b.key(s)) < 0 {
+			b.Items = append(b.Items, s)
+		}
+	}
+	return nil
+}
+
 func (a *app) sync(more bool) {
 	b := *a.box.Peek()
-	if b.Account.ID == "" {
+	if b.Account.ID == "" || a.locked.Peek() {
 		return
 	}
-	a.run("同步", false, func(ctx context.Context) (func(), error) {
-		var err error
+	a.stopPrefetch()
+	a.runProgress("同步", false, func(ctx context.Context, post func(func())) (func(), error) {
 		if !more {
-			b.Folders, err = a.client.Folders(ctx, b.Account)
-			if err != nil {
-				return nil, err
-			}
 			b.Items = nil
 		}
-		items, err := a.client.List(ctx, b.Account, b.Folder, uint32(len(b.Items)), 100)
+		offset := len(b.Items)
+		if a.disk != nil {
+			page, err := a.disk.Load(ctx, b.Account, b.Folder, offset, 100)
+			if err == nil && (!more || len(page.Items) > 0) {
+				local := b
+				local.Folders = page.Folders
+				local.More = page.More
+				if local.appendPage(page.Items) == nil {
+					post(func() { a.publish(&local); a.status.Set("已加载本地邮件，正在同步…") })
+				}
+			}
+		}
+		if !more {
+			fs, err := a.client.Folders(ctx, b.Account)
+			if err != nil {
+				return nil, fmt.Errorf("无法刷新文件夹 · %w", err)
+			}
+			b.Folders = fs
+		}
+		items, err := a.client.List(ctx, b.Account, b.Folder, uint32(offset), 100)
 		if err != nil {
 			return nil, err
 		}
-		if len(b.Items) > 0 && len(items) > 0 && items[0].Validity != b.Items[0].Validity {
-			return nil, fmt.Errorf("文件夹已变更，请刷新")
-		}
 		b.More = len(items) == 100
-		b.Items = append([]mc.Summary(nil), b.Items...)
-		for _, s := range items {
-			if b.find(b.key(s)) < 0 {
-				b.Items = append(b.Items, s)
+		if err = b.appendPage(items); err != nil {
+			return nil, err
+		}
+		var cacheErr error
+		if a.disk != nil {
+			cacheErr = a.disk.StorePage(ctx, b.Account, b.Folder, mailcache.Page{Folders: b.Folders, Items: items, More: b.More}, !more)
+			if cacheErr == nil {
+				// Read back local availability, preserving hashes across flag refreshes.
+				var saved mailcache.Page
+				saved, cacheErr = a.disk.Load(ctx, b.Account, b.Folder, 0, len(b.Items))
+				if cacheErr == nil {
+					cached := map[key]bool{}
+					for _, s := range saved.Items {
+						cached[b.key(s)] = s.Cached
+					}
+					for j := range b.Items {
+						b.Items[j].Cached = cached[b.key(b.Items[j])]
+					}
+				}
 			}
 		}
-		return func() { a.publish(&b) }, nil
+		return func() {
+			a.publish(&b)
+			if cacheErr != nil {
+				a.status.Set("同步完成，本地缓存写入失败 · " + cacheErr.Error())
+			} else {
+				a.prefetch(b)
+			}
+		}, nil
 	})
 }
 
@@ -250,14 +312,66 @@ func (a *app) read(k key) {
 	if j < 0 {
 		return
 	}
-	a.run("读取邮件", false, func(ctx context.Context) (func(), error) {
-		m, err := a.client.Read(ctx, b.Account, b.Folder, b.Items[j])
-		return func() {
-			b.Items = append([]mc.Summary(nil), b.Items...)
-			b.Items[j] = m.Summary
-			a.publish(&b)
-			a.message.Set(&m)
-		}, err
+	s := b.Items[j]
+	a.runProgress("读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
+		show := func(m mc.Message, status string) func() {
+			return func() {
+				next := *a.box.Peek()
+				at := next.find(k)
+				if at < 0 || a.chosen.Peek() != k {
+					return
+				}
+				next.Items = append([]mc.Summary(nil), next.Items...)
+				next.Items[at] = m.Summary
+				a.publish(&next)
+				a.message.Set(&m)
+				if status != "" {
+					a.status.Set(status)
+				}
+			}
+		}
+		if a.disk != nil {
+			if m, err := a.disk.Message(ctx, b.Account, b.Folder, s); err == nil {
+				if s.Seen {
+					return show(m, "已从本地读取"), nil
+				}
+				post(show(m, "已从本地读取，正在同步已读状态…"))
+				if err = a.client.Change(ctx, b.Account, b.Folder, s, ""); err != nil {
+					return show(m, "已从本地读取，已读状态未同步"), nil
+				}
+				m.Summary.Seen = true
+				if err = a.disk.Update(ctx, b.Account, b.Folder, m.Summary, false); err != nil {
+					return show(m, "已读状态未写入缓存"), nil
+				}
+				return show(m, "已从本地读取"), nil
+			}
+		}
+		m, err := a.client.Read(ctx, b.Account, b.Folder, s)
+		if err != nil {
+			if s.Cached {
+				post(func() {
+					next := *a.box.Peek()
+					if at := next.find(k); at >= 0 {
+						next.Items = append([]mc.Summary(nil), next.Items...)
+						next.Items[at].Cached = false
+						a.publish(&next)
+					}
+				})
+			}
+			return nil, fmt.Errorf("本地无可用正文 · %w", err)
+		}
+		status := ""
+		if a.disk != nil {
+			if err = a.disk.PutBody(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
+				m.Summary.Cached = true
+				err = a.disk.Update(ctx, b.Account, b.Folder, m.Summary, false)
+			}
+			if err != nil {
+				status = "邮件已打开，本地缓存失败 · " + err.Error()
+			}
+		}
+		m.Raw = nil
+		return show(m, status), nil
 	})
 }
 
@@ -277,6 +391,12 @@ func (a *app) change(dest, role string) {
 	}
 	a.run("更新邮件", true, func(ctx context.Context) (func(), error) {
 		err := a.client.Change(ctx, b.Account, b.Folder, b.Items[j], dest)
+		var cacheErr error
+		if err == nil && a.disk != nil {
+			row := b.Items[j]
+			row.Seen = !row.Seen
+			cacheErr = a.disk.Update(ctx, b.Account, b.Folder, row, dest != "")
+		}
 		return func() {
 			b.Items = append([]mc.Summary(nil), b.Items...)
 			if dest != "" {
@@ -286,6 +406,9 @@ func (a *app) change(dest, role string) {
 				b.Items[j].Seen = !b.Items[j].Seen
 			}
 			a.publish(&b)
+			if cacheErr != nil {
+				a.status.Set("服务器已更新，本地缓存失败 · " + cacheErr.Error())
+			}
 			if k := a.chosen.Peek(); k.UID != 0 && k != original {
 				a.read(k)
 			}
@@ -321,6 +444,24 @@ func main() {
 		log.Fatal(err)
 	}
 	a := newApp(st, cfg)
+	dir, cacheErr := mailcache.DefaultDir()
+	if cacheErr == nil {
+		a.disk, cacheErr = mailcache.Open(dir)
+	}
+	if cacheErr != nil {
+		a.diskFailure = true
+		log.Printf("mail cache unavailable: %v", cacheErr)
+	} else {
+		defer a.disk.Close()
+		pending, e := a.disk.PendingSent(context.Background(), cfg)
+		if e != nil {
+			log.Printf("load pending sent copies: %v", e)
+			a.diskFailure = true
+		}
+		for _, p := range pending {
+			a.pending.Set(&copyJob{id: p.ID, account: p.Account, identity: p.Identity, next: a.pending.Peek()})
+		}
+	}
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{Title: "Mailvell", Width: 1280, Height: 820, MinWidth: 1080, MinHeight: 700, StateKey: "mail", Content: ui.View(a.start)})
 	})

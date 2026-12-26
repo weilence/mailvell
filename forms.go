@@ -37,92 +37,125 @@ func (a *app) form(label string, fn func()) {
 	})
 }
 
-func (a *app) setup(label, initialEmail, initialName string) {
-	smtp := strings.HasSuffix(label, "发件身份")
-	edit := ""
-	if strings.HasPrefix(label, "编辑") {
-		edit = a.editID
+type serverFields struct {
+	host, port, security, username, password *ui.Signal[string]
+}
+
+func serverPanel(protocol string, ep mc.Endpoint) serverFields {
+	var f serverFields
+	ui.Column().Style(grow, s.Width(0), s.Padding(14), s.Gap(9), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
+		label := "收信"
+		if protocol == "SMTP" {
+			label = "发信"
+		}
+		ui.Text(label).Style(s.FontWeight(s.Bold))
+		f.host = field(protocol+" 服务器", ep.Host)
+		f.port = field(label+"端口", ep.Port)
+		f.security = ui.NewSignal(ep.Security)
+		ui.Select(f.security, []string{"TLS", "STARTTLS"}).Label(label + "加密").Style(wide)
+		f.username = field(label+"登录名", ep.Username)
+		f.password = ui.NewSignal("")
+		ui.TextInput(f.password).Password(true).Placeholder(label + "密码 / 授权码").Label(label + "密码").Style(wide)
+	})
+	return f
+}
+func (f serverFields) endpoint(email string) mc.Endpoint {
+	username := strings.TrimSpace(f.username.Peek())
+	if username == "" {
+		username = email
 	}
+	return mc.Endpoint{Host: strings.TrimSpace(f.host.Peek()), Port: strings.TrimSpace(f.port.Peek()), Username: username, Security: f.security.Peek()}
+}
+func (a *app) setup(label, initialEmail, initialName string) {
+	extra := strings.HasSuffix(label, "发件身份")
+	edit := strings.HasPrefix(label, "编辑")
 	ac := a.box.Peek().Account
 	cfg := *a.config.Peek()
+	target := mc.Account{Name: initialName, Email: initialEmail, Incoming: mc.Endpoint{Port: "993", Security: "TLS"}, Outgoing: mc.Endpoint{Port: "465", Security: "TLS"}}
+	if extra {
+		target.Email = ac.Email
+		if edit {
+			for _, i := range cfg.Identities {
+				if i.AccountID == ac.ID && i.ID == a.editID {
+					target.ID, target.Email, target.Name = i.ID, i.Email, i.Name
+					target.Outgoing, target.SentFolder, target.ServerSaves = i.Outgoing, i.SentFolder, i.ServerSaves
+				}
+			}
+		}
+	} else if edit {
+		target = ac
+	} else if p, ok := mc.LookupPreset(initialEmail); ok {
+		target.Incoming, target.Outgoing, target.ServerSaves = p.Incoming, p.Outgoing, p.ServerSaves
+		if target.Incoming.Username == p.Outgoing.Username {
+			target.Incoming.Username = ""
+		}
+		target.Outgoing.Username = ""
+	}
 	a.form(label, func() {
-		port, email, protocol := "993", initialEmail, "IMAP"
-		if smtp {
-			port, email, protocol = "465", ac.Email, "SMTP"
-			ui.Text("关联邮箱 · " + email + "     此身份只发信，不重复收信。").Style(muted)
+		if extra {
+			ui.Text("关联邮箱 · " + ac.Email + "   此身份只用于发信，归档到关联邮箱。").Style(muted)
 		}
-		endpoint := mc.Endpoint{Port: port, Security: "TLS"}
-		display, sentName, serverSaves := initialName, "", false
-		if !smtp && edit == "" {
-			if p, ok := mc.LookupPreset(email); ok {
-				endpoint = p.Incoming
-				if endpoint.Username == p.Outgoing.Username {
-					endpoint.Username = ""
-				}
+		name := field("显示名称", target.Name)
+		addr := field("邮件地址", target.Email)
+		var in, out serverFields
+		ui.Row().Style(wide, s.Gap(12)).Children(func() {
+			if !extra {
+				in = serverPanel("IMAP", target.Incoming)
 			}
+			out = serverPanel("SMTP", target.Outgoing)
+		})
+		note := "登录名留空时使用邮件地址。"
+		if edit && !extra {
+			note += "服务器和地址不变时，密码留空沿用已保存的凭证。"
 		}
-		if edit != "" {
-			if smtp {
-				for _, i := range cfg.Identities {
-					if i.ID == edit {
-						display, email, endpoint, sentName, serverSaves = i.Name, i.Email, i.Outgoing, i.SentFolder, i.ServerSaves
-					}
-				}
-			} else {
-				display, email, endpoint = ac.Name, ac.Email, ac.Incoming
-			}
-		}
-		name := field("显示名称", display)
-		addr := field("邮件地址", email)
-		host := field(protocol+" 服务器", endpoint.Host)
-		number := field("端口", endpoint.Port)
-		security := ui.NewSignal(endpoint.Security)
-		ui.Select(security, []string{"TLS", "STARTTLS"}).Label("连接加密").Style(wide)
-		login := field("登录名（可空）", endpoint.Username)
-		secret := field("密码 / 授权码", "")
-		ui.Text("登录名留空时使用邮件地址。凭证保存在系统钥匙串。").Style(muted)
-		sent := ui.NewSignal("")
-		auto := ui.NewSignal(serverSaves)
-		if smtp {
-			sent = field("已发送文件夹", sentName)
-			ui.Text("留空自动识别，或输入关联邮箱内的完整文件夹名。").Style(muted)
-			ui.Checkbox(auto, "服务商自动保存已发送邮件，跳过 IMAP 追加")
-		}
+		ui.Text(note).Style(muted)
+		sent := field("已发送文件夹", target.SentFolder)
+		auto := ui.NewSignal(target.ServerSaves)
+		ui.Checkbox(auto, "服务商自动保存已发送邮件，跳过 IMAP 追加")
 		ui.PrimaryButton("保存").Disabled(a.locked).OnClick(func() {
 			email := strings.TrimSpace(addr.Peek())
-			username := strings.TrimSpace(login.Peek())
-			if username == "" {
-				username = email
+			item := target
+			item.Name = strings.TrimSpace(name.Peek())
+			item.Email = email
+			item.Outgoing = out.endpoint(email)
+			item.SentFolder = strings.TrimSpace(sent.Peek())
+			item.ServerSaves = auto.Peek()
+			var imapPassword string
+			if !extra {
+				item.Incoming = in.endpoint(email)
+				imapPassword = in.password.Peek()
 			}
-			ep := mc.Endpoint{Host: strings.TrimSpace(host.Peek()), Port: number.Peek(), Username: username, Security: security.Peek()}
-			password, n, folder, server := secret.Peek(), name.Peek(), sent.Peek(), auto.Peek()
+			smtpPassword := out.password.Peek()
 			a.run("保存", true, func(ctx context.Context) (func(), error) {
 				var next mc.Config
 				var err error
-				if smtp {
-					next, err = a.store.PutIdentity(cfg, mc.Identity{ID: edit, AccountID: ac.ID, Email: email, Name: n, Outgoing: ep, SentFolder: folder, ServerSaves: server}, password)
+				if extra {
+					next, err = a.store.PutIdentity(cfg, mc.Identity{ID: item.ID, AccountID: ac.ID, Name: item.Name, Email: item.Email, Outgoing: item.Outgoing, SentFolder: item.SentFolder, ServerSaves: item.ServerSaves}, smtpPassword)
 				} else {
-					next, err = a.store.PutAccount(cfg, mc.Account{ID: edit, Email: email, Name: n, Incoming: ep}, password)
+					next, err = a.store.PutAccount(cfg, item, imapPassword, smtpPassword)
 				}
 				var warning *mc.CleanupError
 				if errors.As(err, &warning) {
 					err = nil
 				}
 				return func() {
-					secret.Set("")
+					out.password.Set("")
+					if !extra {
+						in.password.Set("")
+					}
 					a.config.Set(&next)
 					a.mode.Set("")
-					if !smtp {
-						target := next.Accounts[len(next.Accounts)-1]
-						if edit != "" {
+					if !extra {
+						selected := next.Accounts[len(next.Accounts)-1]
+						if edit {
 							clear(a.cache)
 							for _, v := range next.Accounts {
-								if v.ID == edit {
-									target = v
+								if v.ID == item.ID {
+									selected = v
 								}
 							}
 						}
-						a.open(target, "INBOX")
+						a.open(selected, "INBOX")
 					}
 					if warning != nil {
 						a.status.Set(warning.Error())
@@ -184,38 +217,46 @@ func readFile(path string) (mc.Attachment, error) {
 	return mc.Attachment{Name: filepath.Base(path), Data: data}, err
 }
 
-func (a *app) compose(mode string) {
-	cfg := *a.config.Peek()
-	accounts := map[string]mc.Account{}
-	for _, ac := range cfg.Accounts {
-		accounts[ac.ID] = ac
-	}
-	ids := map[string]mc.Identity{}
-	var choices []string
-	selected := ""
-	for j, i := range cfg.Identities {
-		v := fmt.Sprintf("%d   %s <%s>   ·   %s   →   %s", j+1, i.Name, i.Email, i.Outgoing.Host, accounts[i.AccountID].Email)
-		ids[v] = i
-		choices = append(choices, v)
-		if selected == "" && i.AccountID == a.box.Peek().Account.ID {
-			selected = v
-		}
-	}
-	if mode != "写邮件" {
-		s := a.message.Peek().Summary
-		for _, line := range []string{s.Cc, s.To} {
+func senderChoices(cfg mc.Config, ac mc.Account, replyTo *mc.Summary) ([]mc.Identity, int) {
+	senders := cfg.Senders(ac)
+	if replyTo != nil {
+		for _, line := range []string{replyTo.To, replyTo.Cc} {
 			list, _ := mail.ParseAddressList(line)
 			for _, addr := range list {
-				for _, v := range choices {
-					i := ids[v]
-					if i.AccountID == a.box.Peek().Account.ID && strings.EqualFold(i.Email, addr.Address) {
-						selected = v
+				for j, i := range senders {
+					if strings.EqualFold(i.Email, addr.Address) {
+						return senders, j
 					}
 				}
 			}
 		}
 	}
-	from := ui.NewSignal(selected)
+	return senders, 0
+}
+
+func (a *app) compose(mode string) {
+	cfg := *a.config.Peek()
+	ac := a.box.Peek().Account
+	var replying *mc.Summary
+	if mode == "回复" || mode == "全部回复" {
+		replying = &a.message.Peek().Summary
+	}
+	senders, selected := senderChoices(cfg, ac, replying)
+	ids := map[string]mc.Identity{}
+	var choices []string
+	for j, i := range senders {
+		label := "独立身份"
+		if j == 0 {
+			label = "账户默认"
+		}
+		v := fmt.Sprintf("%s   %s <%s>   ·   %s", label, i.Name, i.Email, i.Outgoing.Host)
+		if _, used := ids[v]; used {
+			v = fmt.Sprintf("%s   (%d)", v, j+1)
+		}
+		ids[v] = i
+		choices = append(choices, v)
+	}
+	from := ui.NewSignal(choices[selected])
 	var initial mc.Draft
 	var files []mc.Attachment
 	if mode != "写邮件" {
@@ -276,19 +317,35 @@ func (a *app) compose(mode string) {
 			ui.Button("清空附件").Disabled(a.locked).OnClick(func() { attachments.Set(&[]mc.Attachment{}) })
 			ui.PrimaryButton("发送").Disabled(func() bool { return a.locked.Get() || from.Get() == "" }).OnClick(func() {
 				i := ids[from.Peek()]
-				ac := accounts[i.AccountID]
+
 				d := mc.Draft{To: to.Peek(), Cc: cc.Peek(), Bcc: bcc.Peek(), Subject: subject.Peek(), Body: body.Peek(), InReplyTo: initial.InReplyTo, Attachments: *attachments.Peek()}
 				a.run("发送", true, func(ctx context.Context) (func(), error) {
-					result, err := a.client.Send(ctx, ac, i, d)
+					result, err := a.client.Deliver(ctx, ac, i, d)
 					if !result.Accepted {
 						return nil, err
+					}
+					var id string
+					if len(result.Raw) > 0 {
+						if a.disk != nil {
+							id, _ = a.disk.QueueSent(context.WithoutCancel(ctx), ac, i, result.Raw)
+						}
+						err = a.client.ArchiveSent(ctx, ac, i, result.Raw)
+						if err == nil && id != "" {
+							err = a.disk.FinishSent(context.WithoutCancel(ctx), id)
+						}
 					}
 					return func() {
 						a.mode.Set("")
 						a.status.Set("SMTP 已接受邮件")
 						if err != nil {
-							a.pending.Set(&copyJob{account: ac, identity: i, raw: result.Raw, next: a.pending.Peek()})
-							a.status.Set("SMTP 已接受，归档失败，请勿重发 · " + err.Error())
+							job := &copyJob{id: id, account: ac, identity: i, next: a.pending.Peek()}
+							note := "SMTP 已接受，归档待确认，请勿重发"
+							if id == "" {
+								job.raw = result.Raw
+								note += "，重试副本仅本次有效"
+							}
+							a.pending.Set(job)
+							a.status.Set(note + " · " + err.Error())
 						}
 					}, nil
 				})
@@ -304,10 +361,11 @@ func (a *app) settings() {
 			ui.Text("请先添加邮箱")
 			return
 		}
-		ui.Text(ac.Name + "   ·   " + ac.Email).Style(heading)
-		ui.Text("IMAP    " + ac.Incoming.Address()).Style(muted)
+		ui.Text(accountName(ac) + "   ·   " + ac.Email).Style(heading)
+		ui.Text("收信 IMAP    " + ac.Incoming.Address()).Style(muted)
+		ui.Text("默认发信 SMTP    " + ac.Outgoing.Address()).Style(muted)
 		ui.Button("编辑邮箱").OnClick(func() { a.editID = ac.ID; a.switchMode("编辑邮箱") })
-		ui.Text("关联的发件身份").Style(heading)
+		ui.Text("独立发件身份").Style(heading)
 		ui.ScrollView().Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(10)).Children(func() {
 				for _, i := range a.config.Peek().Identities {

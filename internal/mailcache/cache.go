@@ -1,0 +1,234 @@
+// Package mailcache stores IMAP snapshots and pending sent copies. It never stores credentials.
+package mailcache
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	_ "modernc.org/sqlite"
+)
+
+type Cache struct {
+	db    *sql.DB
+	root  string
+	files sync.Mutex
+	quota int64
+}
+
+func DefaultDir() (string, error) {
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "Mailvell"), nil
+}
+
+func Open(dir string) (*Cache, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "mail.db")+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	// Serialize short metadata operations. No connection is held while
+	// waiting for IMAP or compressing a message.
+	db.SetMaxOpenConns(1)
+	if err = initSchema(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Cache{db: db, root: dir, quota: 5 << 30}, nil
+}
+func (c *Cache) Close() error { return c.db.Close() }
+
+func initSchema(db *sql.DB) error {
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var v int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v == 1 {
+		return tx.Commit()
+	}
+	if v != 0 {
+		return fmt.Errorf("unsupported cache schema %d", v)
+	}
+	_, err = tx.Exec(`
+ CREATE TABLE folders (
+ scope TEXT PRIMARY KEY, data BLOB NOT NULL
+ );
+ CREATE TABLE mailboxes (
+ scope TEXT NOT NULL, folder TEXT NOT NULL, more INTEGER NOT NULL,
+ PRIMARY KEY(scope,folder)
+ ) WITHOUT ROWID;
+ CREATE TABLE objects (
+ hash TEXT PRIMARY KEY, size INTEGER NOT NULL, touched INTEGER NOT NULL
+ );
+ CREATE TABLE messages (
+ scope TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
+ summary BLOB NOT NULL, hash TEXT REFERENCES objects(hash) ON DELETE SET NULL,
+ PRIMARY KEY(scope,folder,validity,uid)
+ ) WITHOUT ROWID;
+ CREATE INDEX by_uid ON messages(scope,folder,uid DESC);
+ CREATE INDEX by_hash ON messages(hash);
+ CREATE TABLE pending_sent (
+ id TEXT PRIMARY KEY, scope TEXT NOT NULL, identity_id TEXT NOT NULL,
+ created INTEGER NOT NULL, raw BLOB NOT NULL
+ );
+ PRAGMA user_version=1;`)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Changing a password or display name preserves the cache. Repointing
+// an account to another server or login must never reuse its UIDs.
+func scope(a mc.Account) string {
+	b, _ := json.Marshal([]string{a.ID, a.Incoming.Host, a.Incoming.Port, a.Incoming.Username})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+type Page struct {
+	Folders []mc.Folder
+	Items   []mc.Summary
+	More    bool
+}
+
+func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, limit int) (Page, error) {
+	var p Page
+	key := scope(a)
+	var data []byte
+	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", key).Scan(&data)
+	if err != nil {
+		return p, err
+	}
+	if err = json.Unmarshal(data, &p.Folders); err != nil {
+		return p, err
+	}
+	err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
+	if err != nil {
+		return p, err
+	}
+	rows, err := c.db.QueryContext(ctx, "SELECT summary,hash IS NOT NULL FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?", key, folder, limit+1, offset)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if len(p.Items) == limit {
+			p.More = true
+			break
+		}
+		var s mc.Summary
+		var cached bool
+		if err = rows.Scan(&data, &cached); err != nil {
+			return p, err
+		}
+		if err = json.Unmarshal(data, &s); err != nil {
+			return p, err
+		}
+		s.Cached = cached
+		p.Items = append(p.Items, s)
+	}
+	return p, rows.Err()
+}
+
+// StorePage reconciles only the fetched UID interval. A short final page
+// also retires the remaining tail. Preserve hashes on matching UIDs.
+func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Page, first bool) error {
+	key := scope(a)
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if first {
+		data, err := json.Marshal(p.Folders)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO folders VALUES(?,?)", key, data); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO mailboxes VALUES(?,?,?)", key, folder, p.More); err != nil {
+		return err
+	}
+	if len(p.Items) == 0 {
+		if first {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=?", key, folder); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
+	validity := p.Items[0].Validity
+	uids := make([]uint32, 0, len(p.Items))
+	for _, s := range p.Items {
+		if validity == 0 || s.Validity != validity || s.UID == 0 {
+			return errors.New("invalid mailbox UID")
+		}
+		uids = append(uids, uint32(s.UID))
+	}
+	ids, err := json.Marshal(uids)
+	if err != nil {
+		return err
+	}
+	low, high := uids[len(uids)-1], uids[0]
+	if first {
+		high = ^uint32(0)
+	}
+	if !p.More {
+		low = 0
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM messages WHERE scope=? AND folder=? AND
+ (validity<>? OR (uid BETWEEN ? AND ? AND uid NOT IN (SELECT value FROM json_each(?))))`, key, folder, validity, low, high, string(ids)); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary) VALUES(?,?,?,?,?)
+ ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, s := range p.Items {
+		data, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if _, err = stmt.ExecContext(ctx, key, folder, s.Validity, s.UID, data); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (c *Cache) Update(ctx context.Context, a mc.Account, folder string, s mc.Summary, removed bool) error {
+	if removed {
+		_, err := c.db.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", scope(a), folder, s.Validity, s.UID)
+		return err
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	_, err = c.db.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, scope(a), folder, s.Validity, s.UID)
+	return err
+}

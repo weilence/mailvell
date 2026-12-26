@@ -41,9 +41,11 @@ func (e Endpoint) Validate() error {
 }
 
 type Account struct {
-	Credential      string
-	ID, Name, Email string
-	Incoming        Endpoint
+	ID, Name, Email                string
+	Incoming, Outgoing             Endpoint
+	IMAPCredential, SMTPCredential string
+	SentFolder                     string
+	ServerSaves                    bool
 }
 
 type Identity struct {
@@ -90,7 +92,7 @@ func DefaultStore() (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	return Store{filepath.Join(dir, service, "accounts.json"), Keyring{}}, nil
+	return Store{filepath.Join(dir, service, "mailboxes.json"), Keyring{}}, nil
 }
 
 func (s Store) Load() (Config, error) {
@@ -143,8 +145,8 @@ func validateEmail(email string) error {
 }
 
 func (a Account) secretKey() string {
-	if a.Credential != "" {
-		return AccountSecret(a.Credential)
+	if a.IMAPCredential != "" {
+		return AccountSecret(a.IMAPCredential)
 	}
 	return AccountSecret(a.ID)
 }
@@ -156,19 +158,56 @@ func (i Identity) secretKey() string {
 	return IdentitySecret(i.ID)
 }
 
-// Rotate into a fresh key before committing. The previous config and
-// credential stay usable until the atomic file replacement succeeds.
-func (s Store) commit(before, next Config, key, old, secret string) (Config, error) {
-	if err := s.Secrets.Set(key, secret); err != nil {
-		return before, err
+// DefaultSender adapts the account to the same SMTP and archiving code
+// as additional identities. It is never a second record in the config.
+func (a Account) DefaultSender() Identity {
+	return Identity{ID: a.ID, AccountID: a.ID, Name: a.Name, Email: a.Email, Outgoing: a.Outgoing, Credential: a.SMTPCredential, SentFolder: a.SentFolder, ServerSaves: a.ServerSaves}
+}
+func (c Config) Senders(a Account) []Identity {
+	out := []Identity{a.DefaultSender()}
+	for _, i := range c.Identities {
+		if i.AccountID == a.ID {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+type credentialWrite struct{ key, old, secret string }
+
+// Publish the entire account in one file replacement. A failed second
+// keyring write must not invalidate the previous IMAP or SMTP password.
+func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, error) {
+	var staged []string
+	rollback := func(cause error) (Config, error) {
+		for _, key := range staged {
+			cause = errors.Join(cause, s.Secrets.Delete(key))
+		}
+		return before, cause
+	}
+	for _, w := range writes {
+		if w.secret == "" {
+			continue
+		}
+		if err := s.Secrets.Set(w.key, w.secret); err != nil {
+			return rollback(err)
+		}
+		staged = append(staged, w.key)
 	}
 	if err := s.Save(next); err != nil {
-		return before, errors.Join(err, s.Secrets.Delete(key))
+		return rollback(err)
 	}
-	if old != "" {
-		if err := s.Secrets.Delete(old); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-			return next, &CleanupError{err}
+	var cleanup error
+	for _, w := range writes {
+		if w.old == "" || w.secret == "" {
+			continue
 		}
+		if err := s.Secrets.Delete(w.old); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			cleanup = errors.Join(cleanup, err)
+		}
+	}
+	if cleanup != nil {
+		return next, &CleanupError{cleanup}
 	}
 	return next, nil
 }
@@ -179,41 +218,57 @@ func (e *CleanupError) Error() string {
 	return "配置已保存，旧凭证清理失败: " + e.Err.Error()
 }
 
-func (s Store) AddAccount(c Config, a Account, secret string) (Config, error) {
-	a.ID = ""
-	return s.PutAccount(c, a, secret)
-}
-
-func (s Store) PutAccount(c Config, a Account, secret string) (Config, error) {
+func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Config, error) {
 	if err := validateEmail(a.Email); err != nil {
 		return c, err
 	}
 	if err := a.Incoming.Validate(); err != nil {
-		return c, err
+		return c, fmt.Errorf("IMAP: %w", err)
 	}
-	if secret == "" {
-		return c, errors.New("请填写密码或授权码")
+	if err := a.Outgoing.Validate(); err != nil {
+		return c, fmt.Errorf("SMTP: %w", err)
 	}
-	if a.Name == "" {
-		a.Name = a.Email
+	for _, other := range c.Accounts {
+		if a.ID != other.ID && strings.EqualFold(a.Email, other.Email) {
+			return c, errors.New("此邮箱已添加，请编辑已有账户")
+		}
 	}
 	next := c
 	next.Accounts = slices.Clone(c.Accounts)
-	old := ""
+	var oldIn, oldOut string
 	if a.ID == "" {
+		if inSecret == "" || outSecret == "" {
+			return c, errors.New("请填写收信和发信密码或授权码")
+		}
 		a.ID = NewID()
-		a.Credential = ""
+		a.IMAPCredential = ""
+		a.SMTPCredential = ""
 		next.Accounts = append(next.Accounts, a)
 	} else {
-		j := slices.IndexFunc(c.Accounts, func(v Account) bool { return a.ID == v.ID })
+		j := slices.IndexFunc(c.Accounts, func(v Account) bool { return v.ID == a.ID })
 		if j < 0 {
 			return c, errors.New("unknown mailbox")
 		}
-		old = c.Accounts[j].secretKey()
-		a.Credential = NewID()
+		old := c.Accounts[j]
+		if inSecret == "" && (old.Incoming != a.Incoming || old.Email != a.Email) {
+			return c, errors.New("收信设置已更改，请重新输入收信密码")
+		}
+		if outSecret == "" && (old.Outgoing != a.Outgoing || old.Email != a.Email) {
+			return c, errors.New("发信设置已更改，请重新输入发信密码")
+		}
+		a.IMAPCredential = old.IMAPCredential
+		a.SMTPCredential = old.SMTPCredential
+		if inSecret != "" {
+			oldIn = old.secretKey()
+			a.IMAPCredential = NewID()
+		}
+		if outSecret != "" {
+			oldOut = old.DefaultSender().secretKey()
+			a.SMTPCredential = NewID()
+		}
 		next.Accounts[j] = a
 	}
-	return s.commit(c, next, a.secretKey(), old, secret)
+	return s.commit(c, next, credentialWrite{a.secretKey(), oldIn, inSecret}, credentialWrite{a.DefaultSender().secretKey(), oldOut, outSecret})
 }
 
 func (s Store) AddIdentity(c Config, i Identity, secret string) (Config, error) {
@@ -236,6 +291,7 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 	}
 	next := c
 	next.Identities = slices.Clone(c.Identities)
+
 	old := ""
 	if i.ID == "" {
 		i.ID = NewID()
@@ -250,5 +306,5 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 		i.Credential = NewID()
 		next.Identities[j] = i
 	}
-	return s.commit(c, next, i.secretKey(), old, secret)
+	return s.commit(c, next, credentialWrite{i.secretKey(), old, secret})
 }

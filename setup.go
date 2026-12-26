@@ -33,7 +33,7 @@ func (a *app) addMailbox() {
 	var addr, name *ui.Signal[string]
 	ui.DynamicOn(manual.Get, func(custom bool) {
 		if custom {
-			a.setup("手动设置收件箱", strings.TrimSpace(addr.Peek()), name.Peek())
+			a.setup("手动设置邮箱", strings.TrimSpace(addr.Peek()), name.Peek())
 			return
 		}
 		a.form("添加邮箱", func() {
@@ -42,8 +42,6 @@ func (a *app) addMailbox() {
 				addr = field("邮件地址", "")
 				secret := field("密码 / 授权码", "")
 				name = field("显示名称（可选）", "")
-				send := ui.NewSignal(true)
-				ui.Checkbox(send, "同时添加发件身份").Label("同时添加发件身份")
 				details := ui.NewSignal(false)
 				ui.Watch(addr.Get, func(v, prev string) {
 					if v != prev {
@@ -67,12 +65,11 @@ func (a *app) addMailbox() {
 								p, _ := mc.LookupPreset(addr.Get())
 								return "收信    " + p.Incoming.Address() + "    " + p.Incoming.Security
 							}).Style(muted)
-							ui.Show(send.Get, func() {
-								ui.Text(func() string {
-									p, _ := mc.LookupPreset(addr.Get())
-									return "发信    " + p.Outgoing.Address() + "    " + p.Outgoing.Security
-								}).Style(muted)
-							})
+
+							ui.Text(func() string {
+								p, _ := mc.LookupPreset(addr.Get())
+								return "发信    " + p.Outgoing.Address() + "    " + p.Outgoing.Security
+							}).Style(muted)
 						})
 					})
 				})
@@ -85,9 +82,9 @@ func (a *app) addMailbox() {
 						return !ok || strings.TrimSpace(secret.Get()) == ""
 					}).OnClick(func() {
 						cfg := *a.config.Peek()
-						email, display, code, both := addr.Peek(), name.Peek(), secret.Peek(), send.Peek()
+						email, display, code := addr.Peek(), name.Peek(), secret.Peek()
 						a.run("验证邮箱", true, func(ctx context.Context) (func(), error) {
-							next, err := a.store.AddPreset(ctx, cfg, email, display, code, both, a.client.VerifyPreset)
+							next, err := a.store.AddPreset(ctx, cfg, email, display, code, a.client.VerifyPreset)
 							return func() {
 								secret.Set("")
 								a.config.Set(&next)

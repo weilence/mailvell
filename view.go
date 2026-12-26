@@ -24,6 +24,12 @@ var (
 	panel   = s.Of(s.Background(s.Palette.Surface), s.Radius(12), s.Padding(14), s.Gap(10), s.Height(s.Fill))
 )
 
+func accountName(a mc.Account) string {
+	if a.Name == "" {
+		return a.Email
+	}
+	return a.Name
+}
 func title(v string) string {
 	if v == "" {
 		return "（无主题）"
@@ -46,8 +52,8 @@ func (a *app) switchMode(v string) {
 		return
 	}
 	a.stop()
-	if v == "写邮件" && len(a.config.Peek().Identities) == 0 {
-		v = "添加发件身份"
+	if v == "写邮件" && len(a.config.Peek().Accounts) == 0 {
+		v = "添加邮箱"
 	}
 	if v == "添加发件身份" && len(a.config.Peek().Accounts) == 0 {
 		v = "添加邮箱"
@@ -58,6 +64,7 @@ func (a *app) switchMode(v string) {
 
 func (a *app) view() {
 	ui.OnCleanup(a.stop)
+	ui.OnCleanup(a.stopPrefetch)
 	ui.Shortcut(ui.Ctrl, ui.KeyN, func() {
 		if a.mode.Peek() == "" {
 			a.switchMode("写邮件")
@@ -84,6 +91,9 @@ func (a *app) view() {
 			}
 		})
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
+			if a.diskFailure {
+				ui.Text("本地缓存不可用").Style(muted)
+			}
 			ui.Text(a.status).Style(muted, grow, s.MaxLines(2)).Selectable()
 			ui.Show(func() bool { return a.pending.Get() != nil }, func() {
 				ui.Button("仅重试归档").Disabled(a.locked).OnClick(func() {
@@ -94,13 +104,24 @@ func (a *app) view() {
 							ac = item
 						}
 					}
-					for _, item := range a.config.Peek().Identities {
+					for _, item := range a.config.Peek().Senders(ac) {
 						if item.ID == i.ID {
 							i = item
 						}
 					}
 					a.run("归档", true, func(ctx context.Context) (func(), error) {
-						err := a.client.SaveSent(ctx, ac, i, p.raw)
+						raw := p.raw
+						if p.id != "" {
+							var e error
+							raw, e = a.disk.SentBytes(ctx, p.id, ac, i)
+							if e != nil {
+								return nil, e
+							}
+						}
+						err := a.client.SaveSent(ctx, ac, i, raw)
+						if err == nil && p.id != "" {
+							err = a.disk.FinishSent(context.WithoutCancel(ctx), p.id)
+						}
 						return func() { a.pending.Set(p.next) }, err
 					})
 				})
@@ -120,7 +141,7 @@ func (a *app) inbox() {
 					ui.Dynamic(func() {
 						b := a.box.Get()
 						for _, ac := range a.config.Get().Accounts {
-							ui.Button(ac.Name).Style(wide, s.FontWeight(s.Bold), s.MaxLines(1)).Disabled(a.locked).OnClick(func() { a.open(ac, "INBOX") })
+							ui.Button(accountName(ac)).Style(wide, s.FontWeight(s.Bold), s.MaxLines(1)).Disabled(a.locked).OnClick(func() { a.open(ac, "INBOX") })
 							if ac.ID != b.Account.ID {
 								continue
 							}
@@ -159,20 +180,32 @@ func (a *app) inbox() {
 							ui.Text("●").Style(s.TextColor(s.Palette.Accent), s.FontSize(11))
 						}
 						ui.Text(sender(r.From)).Style(grow, s.FontWeight(s.Bold), s.MaxLines(1))
+						if r.Cached {
+							ui.Text("本地").Style(muted, s.FontSize(11))
+						}
 						ui.Text(r.Date.Local().Format("01/02 15:04")).Style(muted)
 					})
 					ui.Text(title(r.Subject)).Style(line)
 				})
 			}).Select(a.chosen).RowHeight(66).RowLabel(func(r row) string { return r.From + " " + r.Subject }).Label("邮件列表").Style(wide, grow)
-			ui.Text(func() string { return fmt.Sprintf("已加载 %d 封", len(a.box.Get().Items)) }).Style(muted)
+			ui.Text(func() string {
+				b := a.box.Get()
+				n := 0
+				for _, s := range b.Items {
+					if s.Cached {
+						n++
+					}
+				}
+				return fmt.Sprintf("已加载 %d 封    ·    可离线阅读 %d 封", len(b.Items), n)
+			}).Style(muted)
 			ui.Show(func() bool { return a.box.Get().More }, func() { ui.Button("加载更早邮件").OnClick(func() { a.sync(true) }) })
 		})
 		ui.Column().Style(panel, grow, s.Padding(22)).Children(func() {
 			ui.Dynamic(func() {
 				if len(a.config.Get().Accounts) == 0 {
 					ui.Text("欢迎使用 Mailvell").Style(heading)
-					ui.Text("输入邮箱地址即可自动匹配收发设置。你也可以单独添加其他发件身份。").Style(muted, wide)
-					ui.PrimaryButton("设置收件箱").OnClick(func() { a.switchMode("添加邮箱") })
+					ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(muted, wide)
+					ui.PrimaryButton("设置邮箱").OnClick(func() { a.switchMode("添加邮箱") })
 					return
 				}
 				b := a.box.Get()
@@ -188,7 +221,7 @@ func (a *app) inbox() {
 				ui.Text("收件人  "+strings.TrimSpace(r.To+"  "+r.Cc)).Style(wide, muted, s.MaxLines(2)).Selectable()
 				ui.Row().Style(s.Gap(6)).Children(func() {
 					for _, v := range []string{"回复", "全部回复", "转发"} {
-						ui.Button(v).Disabled(func() bool { return a.locked.Get() || a.message.Get() == nil || len(a.config.Get().Identities) == 0 }).OnClick(func() { a.switchMode(v) })
+						ui.Button(v).Disabled(func() bool { return a.locked.Get() || a.message.Get() == nil }).OnClick(func() { a.switchMode(v) })
 					}
 					label := "标为已读"
 					if r.Seen {

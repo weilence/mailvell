@@ -112,7 +112,7 @@ func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
 		}
 		multi.Close()
 	}
-	if b.Len() > maxMessageSize {
+	if b.Len() > MaxMessageSize {
 		return nil, nil, errors.New("encoded message exceeds 25 MiB")
 	}
 	return b.Bytes(), recipients, nil
@@ -165,6 +165,15 @@ type Delivery struct {
 }
 
 func (c Client) Send(ctx context.Context, a Account, i Identity, d Draft) (Delivery, error) {
+	delivery, err := c.Deliver(ctx, a, i, d)
+	if err != nil || len(delivery.Raw) == 0 {
+		return delivery, err
+	}
+	return delivery, c.ArchiveSent(ctx, a, i, delivery.Raw)
+}
+
+// Deliver submits once and returns an archive copy only after acceptance.
+func (c Client) Deliver(ctx context.Context, a Account, i Identity, d Draft) (Delivery, error) {
 	if a.ID == "" || i.AccountID != a.ID {
 		return Delivery{}, errors.New("identity mailbox mismatch")
 	}
@@ -181,7 +190,11 @@ func (c Client) Send(ctx context.Context, a Account, i Identity, d Draft) (Deliv
 	if d.Bcc != "" {
 		raw = append([]byte("Bcc: "+d.Bcc+"\r\n"), raw...)
 	}
-	return Delivery{true, raw}, c.appendSent(ctx, a, i, raw, false)
+	return Delivery{true, raw}, nil
+}
+
+func (c Client) ArchiveSent(ctx context.Context, a Account, i Identity, raw []byte) error {
+	return c.appendSent(ctx, a, i, raw, false)
 }
 
 // SaveSent retries only the archive step. A lost APPEND response may

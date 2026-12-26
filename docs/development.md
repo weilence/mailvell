@@ -1,0 +1,69 @@
+# 应用架构与测试
+
+## MVP 阶段的数据约定
+
+允许直接重建配置、缓存和数据库。开发时只维护当前数据结构，不编写旧版兼容分支、升级程序或迁移测试。测试覆盖空目录初始化、当前版本重启、写入失败和恢复。出现不匹配的数据格式时可以换用新的本地数据目录或重新配置，无需修改服务器上的邮件。
+
+## 账户与发件身份
+
+每个 `Account` 同时保存 `Incoming` 和 `Outgoing`。快速设置使用同一授权码分别验证和保存 IMAP、SMTP 凭证。手动设置可以分别指定两组主机、端口、登录名、TLS 模式和密码。账户保存把两个新凭证和配置作为一次操作处理，失败时回滚已写入的新凭证。
+
+`Account.DefaultSender()` 在发信时提供账户自身的 SMTP 信息。配置中的 `Identities` 只保存额外身份。写新邮件和转发默认使用当前账户，回复优先匹配原信收件人、抄送人中的地址。同地址优先账户默认设置。只在当前账户的发件人之间切换，额外身份没有独立收件箱。
+
+## 代码入口
+
+| 模块 | 职责 |
+| --- | --- |
+| `main.go` | 应用启动、MyGo 状态、异步调度、分页和选中 |
+| `view.go` | 账户栏、虚拟列表、阅读区、快捷键和归档重试 |
+| `setup.go`、`forms.go` | 快速添加、手动配置、发件身份和写信 |
+| `prefetch.go` | 当前文件夹的后台只读预取与取消 |
+| `internal/mailcore` | 配置、系统凭证、服务商预设、IMAP、SMTP 和 MIME |
+| `internal/mailcache` | SQLite 初始化、摘要、Zstd 文件、去重、淘汰和已发送待办 |
+
+### 启动和同步
+
+`main` 加载配置，打开本地库并恢复待归档任务。`app.start` 构建原生 UI、发起首次同步并安排空闲刷新。每个文件夹先通过 `Cache.Load` 分页读取本地快照，再执行 IMAP LIST 和只读选择。成功后用 `StorePage` 在事务内更新当前 UID 区间，保留匹配正文。已有缓存时网络错误不清空列表。
+
+`runProgress` 为交互请求分配序号。读取本地快照可以先发布一次，网络结果稍后发布。切换目标会取消旧请求，过期回调无法覆盖新视图。发送和移动等写操作进行时锁定入口。后台预取有独立取消函数，只发送 EXAMINE 和 BODY.PEEK，完成后按消息键更新本地可用标记。
+
+### 读取和发送
+
+命中正文缓存时先校验、解压，通过 `mailcore.DecodeMessage` 解析正文和附件。未命中时从 IMAP 下载并缓存原始字节。HTML 通过 tokenizer 转为文字，不加载远程内容。网易预设在已验证的 TLS 连接上先完成 ID 交换，再由 IMAP 库登录。
+
+发件身份的 `AccountID` 指定归档邮箱，SMTP 凭证独立。界面先调用 `Deliver`，再写入待办、执行 `ArchiveSent`。手动重试调用 `SaveSent`，只处理归档。存储结构与故障边界见 [本地存储](storage.md)。
+
+## 验证命令
+
+在 Windows PowerShell 中从 worktree 根目录运行，使用 Go 1.27.3 和项目固定的 MyGo 工具。
+
+```powershell
+$env:CGO_ENABLED = '0'
+go test -count=1 ./...
+go vet ./...
+go tool mygo vet .
+go tool mygo build -skip-installer .
+git diff --check
+```
+
+- `go test -run TestInboxThroughView -count=1 .` 使用本地 TLS IMAP 和 MyGo Tester，检查预取未改已读、打开正文、移动、关闭服务器、重启及离线读取。
+- `go test -count=1 ./internal/mailcache` 检查数据库重开、账户隔离、UID 回收、原信校验、附件、分页和待归档副本。
+- `go test -count=1 ./internal/mailcore` 检查本地 TLS/STARTTLS、认证、MIME、凭证回滚和投递结果。
+- 需查看合成截图时，先创建 `build` 目录，在当前会话设置 `$env:MAILVELL_RENDER='1'`，然后运行 `go test -count=1 -run 'TestView|TestMailbox|TestQuickSetupDuplicate' .`。
+- 竞态检测需配置可用的 C 编译器，并在独立会话启用 CGO 后执行 `go test -race ./...`。
+
+### 隔离启动
+
+以下命令仅改变子进程的环境。在已有真实配置的电脑上验证发布入口时，避免普通启动自动登录已有账户。关闭测试窗口后可用同一目录重新启动检查持久化。该方法不隔离 Windows 凭据管理器，真实凭证测试需另外授权。
+
+```powershell
+$dir = New-Item -ItemType Directory -Path ("build/session-" + [guid]::NewGuid().ToString("N"))
+Start-Process -FilePath (Resolve-Path build/windows-amd64/Mailvell.exe) -Environment @{
+    APPDATA = $dir.FullName
+    LOCALAPPDATA = $dir.FullName
+}
+```
+
+## 后续工作
+
+当前按访问的文件夹和页面刷新，未做全历史后台同步或全账户实时推送。后续可扩展 UID 增量同步、离线操作队列、草稿恢复、正文全文搜索和每账户缓存设置。

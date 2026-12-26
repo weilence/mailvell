@@ -47,23 +47,23 @@ func (s failSMTP) Set(k, v string) error {
 }
 func TestAddPreset(t *testing.T) {
 	sec := memorySecrets{}
-	st := Store{Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: sec}
+	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
 	ctx := t.Context()
 	checks := 0
-	verify := func(_ context.Context, p Preset, secret string, send bool) error {
+	verify := func(_ context.Context, p Preset, secret string) error {
 		checks++
 		if secret != "synthetic" {
 			return errors.New("rejected")
 		}
-		if send && p.Outgoing.Host != "smtp.163.com" {
+		if p.Outgoing.Host != "smtp.163.com" {
 			t.Fatal(p)
 		}
 		return nil
 	}
 	add := func() (Config, error) {
-		return st.AddPreset(ctx, Config{}, "test@163.com", "Test", "synthetic", true, verify)
+		return st.AddPreset(ctx, Config{}, "test@163.com", "Test", "synthetic", verify)
 	}
-	if _, err := st.AddPreset(ctx, Config{}, "test@163.com", "", "wrong", true, verify); err == nil || len(sec) != 0 {
+	if _, err := st.AddPreset(ctx, Config{}, "test@163.com", "", "wrong", verify); err == nil || len(sec) != 0 {
 		t.Fatal("failed login persisted")
 	}
 	st.Secrets = failSMTP{sec}
@@ -81,20 +81,16 @@ func TestAddPreset(t *testing.T) {
 	}
 	st.Path = path
 	cfg, err := add()
-	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 {
+	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 {
 		t.Fatal(cfg, err)
 	}
-	a, i := cfg.Accounts[0], cfg.Identities[0]
-	if a.ID != i.AccountID || a.ID == i.ID || a.Incoming.Host != "imap.163.com" || i.Name != "Test" || sec[a.secretKey()] != "synthetic" || sec[i.secretKey()] != "synthetic" {
+	a, i := cfg.Accounts[0], cfg.Accounts[0].DefaultSender()
+	if a.ID != i.AccountID || a.ID != i.ID || a.Incoming.Host != "imap.163.com" || i.Name != "Test" || sec[a.secretKey()] != "synthetic" || sec[i.secretKey()] != "synthetic" {
 		t.Fatal(cfg)
 	}
 	before := checks
-	if _, err := st.AddPreset(ctx, cfg, "TEST@163.COM", "", "synthetic", true, verify); err == nil || checks != before {
+	if _, err := st.AddPreset(ctx, cfg, "TEST@163.COM", "", "synthetic", verify); err == nil || checks != before {
 		t.Fatal("duplicate login")
-	}
-	cfg, err = st.AddPreset(ctx, cfg, "other@qq.com", "", "synthetic", false, verify)
-	if err != nil || len(cfg.Accounts) != 2 || len(cfg.Identities) != 1 || len(sec) != 3 {
-		t.Fatal(cfg, err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil || strings.Contains(string(raw), "synthetic") {

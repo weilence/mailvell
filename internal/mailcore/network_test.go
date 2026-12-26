@@ -135,18 +135,18 @@ func localDelivery(t *testing.T, start bool) {
 	defer cancel()
 	probe, transmitted := smtpSink(t, cfg, start, "in")
 	p := Preset{Incoming: ep, Outgoing: probe}
-	if err := c.VerifyPreset(ctx, p, "in", true); err != nil {
+	if err := c.VerifyPreset(ctx, p, "in"); err != nil {
 		t.Fatal(err)
 	}
 	if _, sent := <-transmitted; sent {
 		t.Fatal("login probe sent a message")
 	}
-	if err := c.VerifyPreset(ctx, Preset{Incoming: ep}, "in", false); err != nil {
+	if err := c.VerifyPreset(ctx, Preset{Incoming: ep}, "in"); err == nil {
 		t.Fatal(err)
 	}
 	badSMTP, _ := smtpSink(t, cfg, start, "other")
 	p.Outgoing = badSMTP
-	if err := c.VerifyPreset(ctx, p, "in", true); err == nil || !strings.Contains(err.Error(), "发信登录失败") {
+	if err := c.VerifyPreset(ctx, p, "in"); err == nil || !strings.Contains(err.Error(), "发信登录失败") {
 		t.Fatal("expected SMTP failure", err)
 	}
 	d := Draft{To: "one@example.org", Bcc: "private@example.org", Subject: "测试", Body: "example", Attachments: []Attachment{{"文件.dat", bytes.Repeat([]byte{42}, 123)}}}
@@ -235,7 +235,7 @@ func TestCredentialRollback(t *testing.T) {
 	st := Store{Path: filepath.Join(t.TempDir(), "existing"), Secrets: sec}
 	st.Path = filepath.Dir(st.Path)
 	ep := Endpoint{"localhost", "993", "user", "TLS"}
-	cfg, err := st.AddAccount(Config{}, Account{Email: "me@example.org", Incoming: ep}, "password")
+	cfg, err := st.PutAccount(Config{}, Account{Email: "me@example.org", Incoming: ep, Outgoing: ep}, "in", "password")
 	if err == nil || len(cfg.Accounts) != 0 || len(sec) != 0 {
 		t.Fatal("account rollback failed")
 	}
@@ -249,20 +249,20 @@ func TestCredentialRollback(t *testing.T) {
 func TestRotate(t *testing.T) {
 	sec := memorySecrets{}
 	dir := t.TempDir()
-	st := Store{Path: filepath.Join(dir, "accounts.json"), Secrets: sec}
+	st := Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: sec}
 	ep := Endpoint{"localhost", "993", "user", "TLS"}
-	cfg, err := st.AddAccount(Config{}, Account{Email: "me@example.org", Incoming: ep}, "old")
+	cfg, err := st.PutAccount(Config{}, Account{Email: "me@example.org", Incoming: ep, Outgoing: ep}, "old", "smtp")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ac := cfg.Accounts[0]
 	st.Path = dir
-	if _, err = st.PutAccount(cfg, ac, "new"); err == nil || sec[ac.secretKey()] != "old" || len(sec) != 1 {
+	if _, err = st.PutAccount(cfg, ac, "new", ""); err == nil || sec[ac.secretKey()] != "old" || len(sec) != 2 {
 		t.Fatal("old secret lost")
 	}
-	st.Path = filepath.Join(dir, "accounts.json")
-	next, err := st.PutAccount(cfg, ac, "new")
-	if err != nil || next.Accounts[0].ID != ac.ID || len(sec) != 1 || sec[next.Accounts[0].secretKey()] != "new" {
+	st.Path = filepath.Join(dir, "mailboxes.json")
+	next, err := st.PutAccount(cfg, ac, "new", "")
+	if err != nil || next.Accounts[0].ID != ac.ID || len(sec) != 2 || sec[next.Accounts[0].secretKey()] != "new" {
 		t.Fatal("rotation failed", err)
 	}
 }

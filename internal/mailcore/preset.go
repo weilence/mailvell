@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+
 	"strings"
 	"time"
 
@@ -62,14 +62,12 @@ func LookupPreset(address string) (Preset, bool) {
 
 // LOGIN can succeed even when the provider denies mailbox access.
 // EXAMINE opens the inbox read-only without fetching any messages.
-func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string, send bool) error {
+func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string) error {
 	if err := p.Incoming.Validate(); err != nil {
 		return err
 	}
-	if send {
-		if err := p.Outgoing.Validate(); err != nil {
-			return err
-		}
+	if err := p.Outgoing.Validate(); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -82,19 +80,17 @@ func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string, send 
 	if err != nil {
 		return fmt.Errorf("已登录，但无法打开收件箱 · %w", err)
 	}
-	if send {
-		sc, err := c.loginSMTP(ctx, p.Outgoing, secret)
-		if err != nil {
-			return fmt.Errorf("发信登录失败，可取消添加发件身份后重试 · %w", err)
-		}
-		sc.Close()
+	sc, err := c.loginSMTP(ctx, p.Outgoing, secret)
+	if err != nil {
+		return fmt.Errorf("发信登录失败，请检查 SMTP 服务或手动设置发信凭证 · %w", err)
 	}
+	sc.Close()
 	return nil
 }
 
 // AddPreset writes both keys before publishing either record. The two
 // credentials can subsequently be rotated independently.
-func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret string, send bool, verify func(context.Context, Preset, string, bool) error) (Config, error) {
+func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret string, verify func(context.Context, Preset, string) error) (Config, error) {
 	p, ok := LookupPreset(address)
 	if !ok {
 		return cfg, errors.New("未识别邮箱，请手动设置")
@@ -108,30 +104,11 @@ func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret 
 			return cfg, errors.New("此邮箱已添加，请在账户设置中编辑或添加发件身份")
 		}
 	}
-	if err := verify(ctx, p, secret, send); err != nil {
+	if err := verify(ctx, p, secret); err != nil {
 		return cfg, err
 	}
 	if err := ctx.Err(); err != nil {
 		return cfg, err
 	}
-	name = strings.TrimSpace(name)
-	a := Account{ID: NewID(), Email: email, Name: name, Incoming: p.Incoming}
-	if a.Name == "" {
-		a.Name = email
-	}
-	next := cfg
-	next.Accounts = append(slices.Clone(cfg.Accounts), a)
-	if !send {
-		return s.commit(cfg, next, a.secretKey(), "", secret)
-	}
-	i := Identity{ID: NewID(), AccountID: a.ID, Email: email, Name: name, Outgoing: p.Outgoing, ServerSaves: p.ServerSaves}
-	next.Identities = append(slices.Clone(cfg.Identities), i)
-	if err := s.Secrets.Set(a.secretKey(), secret); err != nil {
-		return cfg, err
-	}
-	result, err := s.commit(cfg, next, i.secretKey(), "", secret)
-	if err != nil {
-		return cfg, errors.Join(err, s.Secrets.Delete(a.secretKey()))
-	}
-	return result, nil
+	return s.PutAccount(cfg, Account{Email: email, Name: strings.TrimSpace(name), Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: p.ServerSaves}, secret, secret)
 }
