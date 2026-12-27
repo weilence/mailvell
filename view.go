@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -72,7 +71,8 @@ func (a *app) view() {
 			a.sync(false)
 		}
 	})
-	ui.Column().Style(full, s.Background(s.Palette.Background), s.Padding(14), s.Gap(10)).Children(func() {
+	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
+		windowBar()
 		ui.DynamicOn(a.mode.Get, func(v string) {
 			switch v {
 			case "":
@@ -87,12 +87,16 @@ func (a *app) view() {
 				a.compose(v)
 			}
 		})
-		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
 			if a.diskFailure {
-				ui.Text("本地缓存不可用").Style(muted)
+				ui.Text("本地缓存异常").Style(muted).Tooltip("部分离线邮件或待归档副本可能无法读取")
 			}
+			ui.Show(a.syncFailed.Get, func() {
+				ui.Text("同步未完成").Style(s.TextColor(s.Palette.Danger)).Tooltip("正在显示已有内容，请检查网络或账户设置后刷新")
+			})
 			ui.Text(a.status).Style(muted, grow, s.MaxLines(2)).Selectable()
 			ui.Show(func() bool { return a.pending.Get() != nil }, func() {
+				ui.Text("已发送，归档待确认").Style(muted).Tooltip("邮件已被 SMTP 接受，请勿重复发送")
 				ui.Button("仅重试归档").Disabled(a.locked).OnClick(func() {
 					p := a.pending.Peek()
 					ac, i := p.account, p.identity
@@ -128,138 +132,9 @@ func (a *app) view() {
 }
 
 func (a *app) inbox() {
-	ui.Row().Style(wide, grow, s.Gap(12)).Children(func() {
-		ui.Column().Style(s.Width(202), s.Height(s.Fill), s.Padding(8), s.Gap(12)).Children(func() {
-			ui.Text("Mailvell").Style(heading, s.FontSize(26))
-			ui.PrimaryButton("写邮件").Style(wide).Disabled(a.locked).OnClick(func() { a.switchMode("写邮件") })
-			ui.Text("邮箱").Style(muted)
-			ui.ScrollView().Style(wide, grow).Children(func() {
-				ui.Column().Style(wide, s.Gap(6)).Children(func() {
-					ui.Dynamic(func() {
-						b := a.box.Get()
-						for _, ac := range a.config.Get().Accounts {
-							ui.Button(accountName(ac)).Style(wide, s.FontWeight(s.Bold), s.MaxLines(1)).Disabled(a.locked).OnClick(func() { a.open(ac, "INBOX") })
-							if ac.ID != b.Account.ID {
-								continue
-							}
-							fs := b.Folders
-							if len(fs) == 0 {
-								fs = []mc.Folder{{Name: "INBOX"}}
-							}
-							for _, f := range fs {
-								name := f.Name
-								if strings.EqualFold(name, "INBOX") {
-									name = "收件箱"
-								}
-								el := ui.Button(name).Style(wide, s.MaxLines(1)).Disabled(a.locked).OnClick(func() { a.open(ac, f.Name) })
-								if f.Name == b.Folder {
-									el.Style(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
-								}
-							}
-						}
-					})
-				})
-			})
-			for _, v := range []string{"添加邮箱", "账户设置"} {
-				ui.Button(v).Style(wide).Disabled(a.locked).OnClick(func() { a.switchMode(v) })
-			}
-		})
-		ui.Column().Disabled(a.locked).Style(panel, s.Width(322)).Children(func() {
-			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text(func() string { return a.box.Get().Folder }).Style(heading, grow, s.MaxLines(1))
-				ui.Button("刷新").Disabled(a.locked).OnClick(func() { a.sync(false) })
-			})
-			ui.TextInput(a.query).Placeholder("搜索已加载的主题、发件人或收件人").Label("搜索").Style(wide)
-			ui.List(func() []row { return a.box.Get().rows(a.query.Get()) }, func(r row) key { return r.Key }, func(r row, _ ui.ListRow) {
-				ui.Column().Style(wide, s.Padding(10), s.PaddingLeft(10+float32(r.Depth)*12), s.Gap(5)).Children(func() {
-					ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
-						if !r.Seen {
-							ui.Text("●").Style(s.TextColor(s.Palette.Accent), s.FontSize(11))
-						}
-						ui.Text(sender(r.From)).Style(grow, s.FontWeight(s.Bold), s.MaxLines(1))
-						if r.Cached {
-							ui.Text("本地").Style(muted, s.FontSize(11))
-						}
-						ui.Text(r.Date.Local().Format("01/02 15:04")).Style(muted)
-					})
-					ui.Text(title(r.Subject)).Style(line)
-				})
-			}).Select(a.chosen).RowHeight(66).RowLabel(func(r row) string { return r.From + " " + r.Subject }).Label("邮件列表").Style(wide, grow)
-			ui.Text(func() string {
-				b := a.box.Get()
-				n := 0
-				for _, s := range b.Items {
-					if s.Cached {
-						n++
-					}
-				}
-				return fmt.Sprintf("已加载 %d 封    ·    可离线阅读 %d 封", len(b.Items), n)
-			}).Style(muted)
-			ui.Show(func() bool { return a.box.Get().More }, func() { ui.Button("加载更早邮件").OnClick(func() { a.sync(true) }) })
-		})
-		ui.Column().Style(panel, grow, s.Padding(22)).Children(func() {
-			ui.Dynamic(func() {
-				if len(a.config.Get().Accounts) == 0 {
-					ui.Text("欢迎使用 Mailvell").Style(heading)
-					ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(muted, wide)
-					ui.PrimaryButton("设置邮箱").OnClick(func() { a.switchMode("添加邮箱") })
-					return
-				}
-				b := a.box.Get()
-				j := b.find(a.chosen.Get())
-				if j < 0 {
-					ui.Text("选择一封邮件").Style(heading)
-					ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(muted)
-					return
-				}
-				r := b.Items[j]
-				ui.Text(title(r.Subject)).Style(heading, wide, s.MaxLines(3)).Selectable()
-				ui.Text(r.From+"   ·   "+r.Date.Local().Format("2006-01-02 15:04")).Style(wide, s.MaxLines(2)).Selectable()
-				ui.Text("收件人  "+strings.TrimSpace(r.To+"  "+r.Cc)).Style(wide, muted, s.MaxLines(2)).Selectable()
-				ui.Row().Style(s.Gap(6)).Children(func() {
-					for _, v := range []string{"回复", "全部回复", "转发"} {
-						ui.Button(v).Disabled(func() bool { return a.locked.Get() || a.message.Get() == nil }).OnClick(func() { a.switchMode(v) })
-					}
-					label := "标为已读"
-					if r.Seen {
-						label = "标为未读"
-					}
-					ui.Button(label).Disabled(a.locked).OnClick(func() { a.change("", "") })
-				})
-				ui.Row().Style(wide, s.Gap(6)).Children(func() {
-					var opts []string
-					for _, f := range b.Folders {
-						if f.Name != b.Folder {
-							opts = append(opts, f.Name)
-						}
-					}
-					dest := ui.NewSignal("")
-					ui.SelectNamed(dest, opts, func(v string) string {
-						if v == "" {
-							return "选择文件夹"
-						}
-						return v
-					}).Label("目标文件夹").Style(grow)
-					ui.Button("移动").Disabled(func() bool { return a.locked.Get() || dest.Get() == "" }).OnClick(func() { a.change(dest.Peek(), "") })
-					ui.Button("归档").Disabled(a.locked).OnClick(func() { a.change("", "archive") })
-					ui.Button("废纸篓").Disabled(a.locked).OnClick(func() { a.change("", "trash") })
-				})
-				m := a.message.Get()
-				if m == nil || b.key(m.Summary) != a.chosen.Get() {
-					ui.Button("读取正文").OnClick(func() { a.read(b.key(r)) })
-					return
-				}
-				ui.ScrollView().Style(wide, grow).Children(func() {
-					ui.Column().Style(wide, s.Gap(12)).Children(func() {
-						for _, file := range m.Attachments {
-							ui.Button("另存为 · " + file.Name).OnClick(func() { a.saveFile(file) })
-						}
-						ui.Text(m.Body).Style(wide, s.FontSize(16)).Selectable()
-					})
-				})
-			})
-		})
-	})
+	ui.Split(a.sideWidth, a.sidebar, func() {
+		ui.Split(a.listWidth, a.messageList, a.reader).Limits(ui.SplitLimits{FirstMin: 280, FirstMax: 580, SecondMin: 440}).Reset(defaultList).Label("邮件列表宽度").Style(full)
+	}).Limits(ui.SplitLimits{FirstMin: 174, FirstMax: 360, SecondMin: 724}).Reset(defaultSide).Label("邮箱导航宽度").Style(wide, grow)
 	ui.Watch(a.chosen.Get, func(k, prev key) {
 		if k.UID != 0 && k != prev && (a.message.Peek() == nil || prev.UID != 0) {
 			if a.locked.Peek() {

@@ -22,9 +22,11 @@ import (
 )
 
 type Folder struct {
-	Name                 string
-	Selectable           bool
-	Sent, Archive, Trash bool
+	Unseen                       uint32 `json:"-"`
+	CountKnown                   bool   `json:"-"`
+	Name                         string
+	Selectable                   bool
+	Sent, Archive, Trash, Drafts bool
 }
 
 type Summary struct {
@@ -101,23 +103,32 @@ func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
 		return nil, err
 	}
 	defer cl.Close()
-	data, err := cl.List("", "*", nil).Collect()
+	var opts imap.ListOptions
+	if cl.Caps().Has(imap.CapListStatus) {
+		opts.ReturnStatus = &imap.StatusOptions{NumUnseen: true}
+	}
+	data, err := cl.List("", "*", &opts).Collect()
+	if err != nil && opts.ReturnStatus != nil && ctx.Err() == nil {
+		data, err = cl.List("", "*", nil).Collect()
+	}
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Folder, 0, len(data))
 	for _, f := range data {
 		v := Folder{Name: f.Mailbox, Selectable: true}
-		for _, attr := range f.Attrs {
-			if strings.EqualFold(string(attr), "\\Noselect") {
-				v.Selectable = false
-			}
-			if strings.EqualFold(string(attr), "\\Sent") {
-				v.Sent = true
-			}
+		if f.Status != nil && f.Status.NumUnseen != nil {
+			v.CountKnown = true
+			v.Unseen = *f.Status.NumUnseen
 		}
 		for _, attr := range f.Attrs {
 			switch strings.ToLower(string(attr)) {
+			case "\\noselect":
+				v.Selectable = false
+			case "\\sent":
+				v.Sent = true
+			case "\\drafts":
+				v.Drafts = true
 			case "\\archive":
 				v.Archive = true
 			case "\\trash":

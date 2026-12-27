@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,15 +78,91 @@ func capture(t *testing.T, tt *ui.Tester, name string) {
 	}
 }
 
+func TestWindowBar(t *testing.T) {
+	a := newApp(mc.Store{}, mc.Config{})
+	tt := ui.NewTester(a.view, 1080, 700)
+	check := func(width float32) {
+		t.Helper()
+		for _, name := range []string{"关闭", "最大化", "最小化"} {
+			r, ok := tt.Find(name)
+			if !ok || r.Y != 0 || r.X+r.W != width || r.H != 36 {
+				t.Fatalf("unexpected window control %s: %v", name, r)
+			}
+			width = r.X
+		}
+	}
+	check(1080)
+	if err := tt.Click("设置邮箱"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Resize(1280, 820)
+	check(1280)
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestInboxLabels(t *testing.T) {
+	labels := folderLabels([]mc.Folder{{Name: "Archive"}, {Name: "归档"}, {Name: "INBOX"}, {Name: "Drafts-Server", Drafts: true}, {Name: "Team/Updates"}})
+	for path, want := range map[string]string{"Archive": "Archive", "归档": "归档", "INBOX": "收件箱", "Drafts-Server": "草稿箱", "Team/Updates": "Team/Updates"} {
+		if labels[path] != want {
+			t.Errorf("%s displayed as %s", path, labels[path])
+		}
+	}
+	now := time.Date(2026, 1, 1, 10, 5, 0, 0, time.Local)
+	for days, want := range map[int]string{0: "10:05", -1: "昨天", -2: "2025/12/30", 1: "1月2日"} {
+		if got := listDate(now.AddDate(0, 0, days), now); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestReaderKeepsPosition(t *testing.T) {
+	ac := mc.Account{ID: "a", Email: "user@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	first := mc.Summary{UID: 1, Validity: 1, Subject: strings.Repeat("季度项目进展 / Quarterly report ", 8), To: ac.Email, Cc: "team@example.org"}
+	b := mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{first, {UID: 2, Validity: 1}}}
+	a.box.Set(&b)
+	a.chosen.Set(b.key(first))
+	a.message.Set(&mc.Message{Summary: first, Body: strings.Repeat("邮件内容\n", 100)})
+	tt := ui.NewTester(a.view, 1080, 700)
+	if err := tt.Click("详情"); err != nil {
+		t.Fatal(err)
+	}
+	before, ok := tt.Find("收起")
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	tt.Scroll(ui.Point{X: 800, Y: 500}, 0, 80)
+	scrolled, _ := tt.Find("收起")
+	if scrolled.Y >= before.Y {
+		t.Fatal("reader did not scroll", before, scrolled)
+	}
+	next := b
+	next.Items = append([]mc.Summary(nil), b.Items...)
+	next.Items[1].Cached = true
+	a.publish(&next)
+	tt.Frame()
+	if after, ok := tt.Find("收起"); !ok || after.Y != scrolled.Y {
+		t.Fatal("reader reset after prefetch", scrolled, after)
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
 func TestMailbox(t *testing.T) {
 	ac := mc.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Security: "TLS"}, Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
 	cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{{ID: "alias", AccountID: "x", Email: "alias@example.net", Outgoing: mc.Endpoint{Host: "smtp.example.net", Port: "587", Security: "STARTTLS"}}}}
 	a := newApp(mc.Store{}, cfg)
-	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX"}, {Name: "Sent"}, {Name: "Archive"}, {Name: "Trash"}}}
+	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Sent", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}, {Name: "Projects"}}}
 	for j := 0; j < 500; j++ {
 		b.Items = append(b.Items, mc.Summary{UID: imap.UID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("产品计划与进展 · %03d", j), From: "June <june@example.org>", To: "work@example.org, jo@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0})
 	}
 	b.Items[1].Parent = "0"
+	b.Folders[0].CountKnown, b.Folders[0].Unseen = true, 250
+	b.Items[0].Cc = "team@example.org"
+	b.Items[0].Cached = true
 	a.box.Set(b)
 	a.chosen.Set(b.key(b.Items[0]))
 	a.message.Set(&mc.Message{Summary: b.Items[0], Body: "早上好，\n\n这是本周的进展报告。\n\nJune"})
@@ -102,7 +179,35 @@ func TestMailbox(t *testing.T) {
 			t.Fatal(err, tt.Texts())
 		}
 	}
-	click("全部回复")
+	click("详情")
+	if !tt.HasText("抄送  team@example.org") {
+		t.Fatal(tt.Texts())
+	}
+	click("收起")
+	tt.SetSystemMenus(true)
+	click("移动到")
+	if strings.Join(tt.Menu(), ",") != "已发送,归档,已删除" {
+		t.Fatal(tt.Menu())
+	}
+	tt.CloseMenu()
+	tt.Resize(1280, 820)
+	if !tt.HasText("全部回复") || tt.HasText("更多") {
+		t.Fatal(tt.Texts())
+	}
+	capture(t, tt, "wide")
+	tt.Resize(1080, 700)
+	a.sideWidth.Set(360)
+	a.listWidth.Set(580)
+	tt.Frame()
+	tt.Frame()
+	if rect, ok := tt.Find("更多"); !ok || rect.X+rect.W > 1080 || rect.W < 32 {
+		t.Fatal("toolbar overflow", rect)
+	}
+	capture(t, tt, "compact")
+	click("更多")
+	if err := tt.ChooseMenuItem("全部回复"); err != nil {
+		t.Fatal(err)
+	}
 	capture(t, tt, "reply")
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "jo@example.org") {
 		t.Fatal(tt.Texts())
@@ -134,6 +239,12 @@ type fakeSecrets struct{ mc.SecretStore }
 
 func (fakeSecrets) Get(string) (string, error) { return "test", nil }
 func TestInboxThroughView(t *testing.T) {
+	for _, action := range []string{"archive", "moveMenu", "contextMenu"} {
+		t.Run(action, func(t *testing.T) { testInboxAction(t, action) })
+	}
+}
+
+func testInboxAction(t *testing.T, action string) {
 	cert := httptest.NewTLSServer(nil)
 	cert.Close()
 	roots := x509.NewCertPool()
@@ -148,10 +259,15 @@ func TestInboxThroughView(t *testing.T) {
 	if _, err := u.Append("INBOX", strings.NewReader("From: sender@example.org\r\nSubject: Project\r\nContent-Type: text/plain\r\n\r\nLocal message"), &imap.AppendOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	if action == "contextMenu" {
+		if _, err := u.Append("INBOX", strings.NewReader("From: second@example.org\r\nSubject: Second\r\n\r\nOther body"), &imap.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mem.AddUser(u)
 	srv := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 		return mem.NewSession(), nil, nil
-	}, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}})
+	}, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapListStatus: {}}})
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: cert.TLS.Certificates})
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +296,46 @@ func TestInboxThroughView(t *testing.T) {
 		}
 	}
 	wait("Project")
-	wait("本地")
+	if action == "contextMenu" {
+		wait("已加载 2 封    ·    可离线阅读 2 封")
+		if !slices.Contains(tt.Texts(), "2") {
+			t.Fatal(tt.Texts())
+		}
+		if err := tt.Click("Project"); err != nil {
+			t.Fatal(err)
+		}
+		wait("Local message")
+		wait("标为未读")
+		if !slices.Contains(tt.Texts(), "1") {
+			t.Fatal(tt.Texts())
+		}
+		chosen := a.chosen.Peek()
+		tt.SetSystemMenus(true)
+		second, ok := tt.Find("Second")
+		if !ok {
+			t.Fatal(tt.Texts())
+		}
+		tt.RightClickAt(second.Center())
+		if err := tt.ChooseMenuItem("标为已读"); err != nil {
+			t.Fatal(err, tt.Menu())
+		}
+		wait("更新邮件完成")
+		if a.chosen.Peek() != chosen || !tt.HasText("Local message") || slices.Contains(tt.Texts(), "1") {
+			t.Fatal("changed selection or stale unread count", tt.Texts())
+		}
+		items, err := a.client.List(t.Context(), a.box.Peek().Account, "INBOX", 0, 2)
+		if err != nil || len(items) != 2 || !items[0].Seen || !items[1].Seen {
+			t.Fatal("wrong right-click target", err)
+		}
+		if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
+			t.Fatal(tt.Untracked(), tt.StaticEffects())
+		}
+		return
+	}
+	wait("已加载 1 封    ·    可离线阅读 1 封")
+	if !slices.Contains(tt.Texts(), "1") {
+		t.Fatal("missing server unread count", a.box.Peek().Folders)
+	}
 	if a.box.Peek().Items[0].Seen {
 		t.Fatal("prefetch marked message read")
 	}
@@ -206,15 +361,23 @@ func TestInboxThroughView(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("标为已读")
-	if err := tt.Click("归档"); err != nil {
+	if action == "moveMenu" {
+		tt.SetSystemMenus(true)
+		if err := tt.Click("移动到"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("归档"); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := tt.Click("归档邮件"); err != nil {
 		t.Fatal(err)
 	}
 	wait("选择一封邮件")
-	if err := tt.Click("Archive"); err != nil {
+	if err := tt.Click("归档"); err != nil {
 		t.Fatal(err)
 	}
 	wait("Project")
-	wait("本地")
+	wait("已加载 1 封    ·    可离线阅读 1 封")
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
@@ -232,21 +395,24 @@ func TestInboxThroughView(t *testing.T) {
 	}
 	a.restoreFolders()
 	tt = ui.NewTester(a.start, 1200, 750)
-	if !tt.HasText("Archive") {
+	if !tt.HasText("归档") {
 		t.Fatal("cached folders missing from first frame", tt.Texts())
 	}
 	if tt.HasText("Project") {
 		t.Fatal("moved mail resurrected")
 	}
-	if err = tt.Click("Archive"); err != nil {
+	if err = tt.Click("归档"); err != nil {
 		t.Fatal(err)
 	}
 	wait("Project")
-	wait("本地")
+	wait("已加载 1 封    ·    可离线阅读 1 封")
+	wait("同步未完成")
 	if err = tt.Click("Project"); err != nil {
 		t.Fatal(err)
 	}
 	wait("Local message")
+	wait("已读状态未同步")
+	wait("同步未完成")
 }
 func TestQuickSetupDuplicate(t *testing.T) {
 	// Only exercise the local duplicate check. No network should be necessary.

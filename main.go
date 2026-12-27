@@ -95,22 +95,26 @@ func (b mailbox) rows(query string) []row {
 }
 
 type app struct {
-	disk                *mailcache.Cache
-	diskFailure         bool
-	cancelPrefetch      context.CancelFunc
-	store               mc.Store
-	client              mc.Client
-	config              *ui.Signal[*mc.Config]
-	box                 *ui.Signal[*mailbox]
-	chosen              *ui.Signal[key]
-	message             *ui.Signal[*mc.Message]
-	status, mode, query *ui.Signal[string]
-	locked              *ui.Signal[bool]
-	cancel              context.CancelFunc
-	serial              int
-	cache               map[[2]string]*mailbox
-	editID              string
-	pending             *ui.Signal[*copyJob]
+	sideWidth, listWidth *ui.Signal[float32]
+	expanded             map[string]*ui.Signal[bool]
+	directories          map[string][]mc.Folder
+	syncFailed           *ui.Signal[bool]
+	disk                 *mailcache.Cache
+	diskFailure          bool
+	cancelPrefetch       context.CancelFunc
+	store                mc.Store
+	client               mc.Client
+	config               *ui.Signal[*mc.Config]
+	box                  *ui.Signal[*mailbox]
+	chosen               *ui.Signal[key]
+	message              *ui.Signal[*mc.Message]
+	status, mode, query  *ui.Signal[string]
+	locked               *ui.Signal[bool]
+	cancel               context.CancelFunc
+	serial               int
+	cache                map[[2]string]*mailbox
+	editID               string
+	pending              *ui.Signal[*copyJob]
 }
 
 type copyJob struct {
@@ -127,18 +131,23 @@ func newApp(st mc.Store, c mc.Config) *app {
 		b.Account = c.Accounts[0]
 	}
 	return &app{
-		store:   st,
-		client:  mc.Client{Secrets: st.Secrets},
-		config:  ui.NewSignal(&c),
-		box:     ui.NewSignal(b),
-		chosen:  ui.NewSignal(key{}),
-		message: ui.NewSignal[*mc.Message](nil),
-		status:  ui.NewSignal("就绪"),
-		mode:    ui.NewSignal(""),
-		query:   ui.NewSignal(""),
-		locked:  ui.NewSignal(false),
-		cache:   map[[2]string]*mailbox{},
-		pending: ui.NewSignal[*copyJob](nil),
+		sideWidth:   ui.NewSignal(float32(defaultSide)),
+		listWidth:   ui.NewSignal(float32(defaultList)),
+		expanded:    make(map[string]*ui.Signal[bool]),
+		directories: make(map[string][]mc.Folder),
+		syncFailed:  ui.NewSignal(false),
+		store:       st,
+		client:      mc.Client{Secrets: st.Secrets},
+		config:      ui.NewSignal(&c),
+		box:         ui.NewSignal(b),
+		chosen:      ui.NewSignal(key{}),
+		message:     ui.NewSignal[*mc.Message](nil),
+		status:      ui.NewSignal("就绪"),
+		mode:        ui.NewSignal(""),
+		query:       ui.NewSignal(""),
+		locked:      ui.NewSignal(false),
+		cache:       map[[2]string]*mailbox{},
+		pending:     ui.NewSignal[*copyJob](nil),
 	}
 }
 
@@ -182,6 +191,9 @@ func (a *app) runProgress(label string, lock bool, work func(context.Context, fu
 			}
 			a.cancel = nil
 			a.locked.Set(false)
+			if label == "同步" {
+				a.syncFailed.Set(err != nil)
+			}
 			if err != nil {
 				a.status.Set(label + "失败 · " + err.Error())
 				return
@@ -198,12 +210,17 @@ func (a *app) open(ac mc.Account, folder string) {
 	if a.locked.Peek() {
 		return
 	}
-	b := &mailbox{Account: ac, Folder: folder}
-	if old := a.box.Peek(); old.Account.ID == ac.ID {
-		b.Folders = old.Folders
+	if expanded := a.expanded[ac.ID]; expanded != nil {
+		expanded.Set(true)
 	}
+	b := &mailbox{Account: ac, Folder: folder}
+	a.syncFailed.Set(false)
 	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil {
-		b = cached
+		*b = *cached
+	}
+	b.Folders = a.directories[ac.ID]
+	if old := a.box.Peek(); old.Account.ID == ac.ID && old.Account.Incoming == ac.Incoming {
+		b.Folders = old.Folders
 	}
 	a.chosen.Set(key{})
 	a.message.Set(nil)
@@ -213,6 +230,7 @@ func (a *app) open(ac mc.Account, folder string) {
 }
 
 func (a *app) publish(b *mailbox) {
+	a.directories[b.Account.ID] = b.Folders
 	if len(a.cache) >= 12 {
 		clear(a.cache)
 	}
@@ -252,7 +270,9 @@ func (a *app) sync(more bool) {
 			page, err := a.disk.Load(ctx, b.Account, b.Folder, offset, 100)
 			if err == nil && (!more || len(page.Items) > 0) {
 				local := b
-				local.Folders = page.Folders
+				if len(local.Folders) == 0 {
+					local.Folders = page.Folders
+				}
 				local.More = page.More
 				if local.appendPage(page.Items) == nil {
 					post(func() { a.publish(&local); a.status.Set("已加载本地邮件，正在同步…") })
@@ -330,6 +350,9 @@ func (a *app) read(k key) {
 					return
 				}
 				next.Items = append([]mc.Summary(nil), next.Items...)
+				if !next.Items[at].Seen && m.Summary.Seen {
+					next.adjustUnread(next.Folder, -1)
+				}
 				next.Items[at] = m.Summary
 				a.publish(&next)
 				a.message.Set(&m)
@@ -345,7 +368,10 @@ func (a *app) read(k key) {
 				}
 				post(show(m, "已从本地读取，正在同步已读状态…"))
 				if err = a.client.Change(ctx, b.Account, b.Folder, s, ""); err != nil {
-					return show(m, "已从本地读取，已读状态未同步"), nil
+					return func() {
+						a.syncFailed.Set(true)
+						show(m, "已从本地读取，已读状态未同步")()
+					}, nil
 				}
 				m.Summary.Seen = true
 				if err = a.disk.Update(ctx, b.Account, b.Folder, m.Summary, false); err != nil {
@@ -384,9 +410,24 @@ func (a *app) read(k key) {
 }
 
 func (a *app) change(dest, role string) {
+	a.changeMessage(a.chosen.Peek(), dest, role)
+}
+
+func (b *mailbox) adjustUnread(folder string, delta int) {
+	for i, f := range b.Folders {
+		if f.Name != folder || !f.CountKnown {
+			continue
+		}
+		b.Folders = slices.Clone(b.Folders)
+		b.Folders[i].Unseen = uint32(max(0, int(f.Unseen)+delta))
+		return
+	}
+}
+
+func (a *app) changeMessage(target key, dest, role string) {
 	b := *a.box.Peek()
 	original := a.chosen.Peek()
-	j := b.find(original)
+	j := b.find(target)
 	if j < 0 {
 		return
 	}
@@ -406,6 +447,19 @@ func (a *app) change(dest, role string) {
 			cacheErr = a.disk.Update(ctx, b.Account, b.Folder, row, dest != "")
 		}
 		return func() {
+			b := *a.box.Peek()
+			j := b.find(target)
+			if j < 0 {
+				return
+			}
+			if !b.Items[j].Seen {
+				b.adjustUnread(b.Folder, -1)
+				if dest != "" {
+					b.adjustUnread(dest, 1)
+				}
+			} else if dest == "" {
+				b.adjustUnread(b.Folder, 1)
+			}
 			b.Items = append([]mc.Summary(nil), b.Items...)
 			if dest != "" {
 				delete(a.cache, [2]string{b.Account.ID, dest})
@@ -431,10 +485,13 @@ func (a *app) restoreFolders() {
 	if b.Account.ID == "" {
 		return
 	}
-	if folders, err := a.disk.Folders(context.Background(), b.Account); err == nil {
-		b.Folders = folders
-		a.box.Set(&b)
+	for _, ac := range a.config.Peek().Accounts {
+		if folders, err := a.disk.Folders(context.Background(), ac); err == nil {
+			a.directories[ac.ID] = folders
+		}
 	}
+	b.Folders = a.directories[b.Account.ID]
+	a.box.Set(&b)
 }
 
 func (a *app) start() {
@@ -470,6 +527,7 @@ func main() {
 		log.Fatal(err)
 	}
 	a := newApp(st, cfg)
+	a.loadLayout()
 	dir, cacheErr := mailcache.DefaultDir()
 	if cacheErr == nil {
 		a.disk, cacheErr = mailcache.OpenCurrent(dir)
@@ -490,9 +548,17 @@ func main() {
 		}
 	}
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{Title: "Mailvell", Width: 1280, Height: 820, MinWidth: 1080, MinHeight: 700, StateKey: "mail", Content: ui.View(a.start)})
+		w := mygo.NewWindow(mygo.WindowOptions{
+			Title: "Mailvell", Frameless: true, StateKey: "mail",
+			Width: 1280, Height: 820, MinWidth: 1080, MinHeight: 700,
+			Content: ui.View(a.start),
+		})
+		hideWindowBorder(w.NativeHandle())
 	})
 	if err = mygo.App.Run(); err != nil {
 		log.Fatal(err)
+	}
+	if err := a.saveLayout(); err != nil {
+		log.Print("window layout could not be saved")
 	}
 }

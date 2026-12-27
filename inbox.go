@@ -1,0 +1,276 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+)
+
+var (
+	addIcon      = glyph("M5 12 H19 M12 5 V19")
+	settingsIcon = glyph("M3 7 H7 M11 7 H21 M3 17 H13 M17 17 H21 M7 5 H11 V9 H7 Z M13 15 H17 V19 H13 Z")
+	refreshIcon  = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
+	replyIcon    = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
+	flat         = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
+	nav          = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
+	active       = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
+		s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
+)
+
+func glyph(path string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="` + path + `"/></svg>`))
+}
+
+var (
+	expandedIcon  = glyph("M6 9 L12 15 18 9")
+	collapsedIcon = glyph("M9 6 L15 12 9 18")
+	folderIcon    = glyph("M3 6 Q3 4 5 4 H10 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z")
+	offlineIcon   = glyph("M5 17 V20 H19 V17 M12 3 V15 M7 10 L12 15 17 10")
+	folderIcons   = map[string]*ui.SVG{
+		"收件箱": glyph("M3 13 L6 5 H18 L21 13 V19 H3 Z M3 13 H8 L10 16 H14 L16 13 H21"),
+		"已发送": glyph("M3 10 L21 3 14 21 11 13 Z M11 13 L21 3"),
+		"草稿箱": glyph("M4 20 L5 15 16 4 20 8 9 19 Z M13 7 L17 11"),
+		"归档":  glyph("M3 4 H21 V9 H3 Z M5 9 V20 H19 V9 M10 13 H14"),
+		"已删除": glyph("M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17"),
+	}
+)
+
+func folderName(f mc.Folder) string {
+	switch {
+	case strings.EqualFold(f.Name, "INBOX"):
+		return "收件箱"
+	case f.Sent:
+		return "已发送"
+	case f.Drafts:
+		return "草稿箱"
+	case f.Archive:
+		return "归档"
+	case f.Trash:
+		return "已删除"
+	}
+	switch strings.ToLower(f.Name) {
+	case "sent", "sent messages", "sent items", "已发送邮件":
+		return "已发送"
+	case "drafts":
+		return "草稿箱"
+	case "archive", "archives":
+		return "归档"
+	case "trash", "deleted items", "废纸篓":
+		return "已删除"
+	}
+	return f.Name
+}
+
+// Keep distinct server paths distinguishable when translated names collide.
+func folderLabels(fs []mc.Folder) map[string]string {
+	labels, counts := map[string]string{}, map[string]int{}
+	for _, f := range fs {
+		name := folderName(f)
+		labels[f.Name] = name
+		counts[name]++
+	}
+	for path, name := range labels {
+		if counts[name] > 1 {
+			labels[path] = path
+		}
+	}
+	return labels
+}
+
+func iconAction(icon *ui.SVG, label string) ui.Element {
+	button := ui.Button("").Label(label).Tooltip(label).Style(flat, s.Height(32))
+	button.Children(func() { ui.Icon(icon).Style(s.FontSize(17)) })
+	return button
+}
+
+func (a *app) sidebar() {
+	ui.Column().Style(full, s.Background(s.Palette.Surface), s.Padding(12), s.Gap(10)).Children(func() {
+		ui.PrimaryButton("写邮件").Style(wide, s.Height(36)).Tooltip("Ctrl + N").Disabled(a.locked).OnClick(func() { a.switchMode("写邮件") })
+		ui.ScrollView().Style(wide, grow).Children(func() {
+			ui.Column().Style(wide, s.Gap(2)).Children(func() {
+				ui.Dynamic(func() {
+					b := a.box.Get()
+					for _, ac := range a.config.Get().Accounts {
+						current := ac.ID == b.Account.ID
+						open := a.expanded[ac.ID]
+						if open == nil {
+							open = ui.NewSignal(current)
+							a.expanded[ac.ID] = open
+						}
+						shown := open.Get()
+						ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
+							icon, label := collapsedIcon, "展开"
+							if shown {
+								icon, label = expandedIcon, "折叠"
+							}
+							ui.Button("").Label(label+accountName(ac)).Tooltip(label+"文件夹").Style(flat, s.Width(26), s.PaddingX(4)).OnClick(func() { open.Set(!shown) }).Children(func() { ui.Icon(icon) })
+							btn := ui.Button("").Label(accountName(ac)).Style(flat, grow, s.Justify(s.Start), s.PaddingX(4), s.Height(36)).Tooltip(ac.Email).Disabled(a.locked).OnClick(func() { a.open(ac, "INBOX") })
+							btn.Children(func() {
+								name := ui.Text(accountName(ac)).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold))
+								if current {
+									name.Style(s.TextColor(s.Palette.Accent))
+								}
+							})
+						})
+						if !shown {
+							continue
+						}
+						fs := a.directories[ac.ID]
+						if current {
+							fs = b.Folders
+						}
+						if len(fs) == 0 {
+							fs = []mc.Folder{{Name: "INBOX", Selectable: true}}
+						}
+						labels := folderLabels(fs)
+						for _, f := range fs {
+							name := labels[f.Name]
+							icon := folderIcons[name]
+							if icon == nil {
+								icon = folderIcon
+							}
+							el := ui.Button("").Label(name).Tooltip(f.Name).Style(nav, s.PaddingLeft(18)).Disabled(a.locked).OnClick(func() { a.open(ac, f.Name) })
+							if current && f.Name == b.Folder {
+								el.Style(active)
+							}
+							el.Children(func() {
+								ui.Icon(icon).Style(s.FontSize(17))
+								ui.Text(name).Style(grow, s.MaxLines(1))
+								if f.CountKnown && f.Unseen > 0 {
+									ui.Text(fmt.Sprint(f.Unseen)).Style(s.FontSize(12), s.FontWeight(s.Bold)).Tooltip("上次同步时的未读数量")
+								}
+							})
+						}
+					}
+				})
+			})
+		})
+		ui.Divider()
+		for _, action := range []struct {
+			label string
+			icon  *ui.SVG
+		}{{"添加邮箱", addIcon}, {"账户设置", settingsIcon}} {
+			ui.Button("").Label(action.label).Style(nav).Disabled(a.locked).OnClick(func() { a.switchMode(action.label) }).Children(func() {
+				ui.Icon(action.icon).Style(s.FontSize(17))
+				ui.Text(action.label)
+			})
+		}
+	})
+}
+
+func listDate(date, now time.Time) string {
+	if date.IsZero() {
+		return ""
+	}
+	date = date.In(now.Location())
+	sameDay := func(d time.Time) bool { return date.Year() == d.Year() && date.YearDay() == d.YearDay() }
+	switch {
+	case sameDay(now):
+		return date.Format("15:04")
+	case sameDay(now.AddDate(0, 0, -1)):
+		return "昨天"
+	case date.Year() == now.Year():
+		return date.Format("1月2日")
+	default:
+		return date.Format("2006/01/02")
+	}
+}
+
+func (a *app) messageList() {
+	ui.Column().Disabled(a.locked).Style(full, s.Padding(12), s.Gap(10)).Children(func() {
+		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(func() string {
+				b := a.box.Get()
+				if name := folderLabels(b.Folders)[b.Folder]; name != "" {
+					return name
+				}
+				return folderName(mc.Folder{Name: b.Folder})
+			}).Style(heading, grow, s.MaxLines(1)).TooltipTruncated()
+			iconAction(refreshIcon, "刷新").Tooltip("刷新 (Ctrl + R)").OnClick(func() { a.sync(false) })
+		})
+		ui.TextInput(a.query).Placeholder("搜索已加载的主题、发件人或收件人").Label("搜索").Style(wide)
+		rows := ui.NewMemoFunc(func() []row { return a.box.Get().rows(a.query.Get()) }, func(_, _ []row) bool { return false })
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+			ui.Text(func() string {
+				if strings.TrimSpace(a.query.Get()) != "" {
+					return "没有匹配的邮件"
+				}
+				if a.box.Get().Account.ID == "" {
+					return "尚未添加邮箱"
+				}
+				if a.status.Get() == "同步…" {
+					return "正在同步…"
+				}
+				if strings.HasPrefix(a.status.Get(), "同步失败") {
+					return "未能加载邮件"
+				}
+				return "当前文件夹为空"
+			}).Style(muted, s.Padding(10))
+		})
+		ui.List(rows.Get, func(r row) key { return r.Key }, a.messageRow).Select(a.chosen).MenuKeepsSelection().RowHeight(68).
+			RowLabel(func(r row) string {
+				name := r.From + " " + r.Subject
+				if r.Cached {
+					name += " 可离线阅读"
+				}
+				return name
+			}).Label("邮件列表").Style(wide, grow)
+		ui.Divider()
+		ui.Text(func() string {
+			b := a.box.Get()
+			n := 0
+			for _, item := range b.Items {
+				if item.Cached {
+					n++
+				}
+			}
+			return fmt.Sprintf("已加载 %d 封    ·    可离线阅读 %d 封", len(b.Items), n)
+		}).Style(muted)
+		ui.Show(func() bool { return a.box.Get().More }, func() { ui.Button("加载更早邮件").OnClick(func() { a.sync(true) }) })
+	})
+}
+
+func (a *app) messageRow(r row, item ui.ListRow) {
+	item.Element().ContextMenu(func(menu *ui.Menu) {
+		b := a.box.Peek()
+		j := b.find(r.Key)
+		if j < 0 || a.locked.Peek() {
+			return
+		}
+		seen := b.Items[j].Seen
+		menu.Item(markLabel(seen)).OnClick(func() {
+			box := a.box.Peek()
+			if i := box.find(r.Key); i >= 0 && box.Items[i].Seen == seen {
+				a.changeMessage(r.Key, "", "")
+			}
+		})
+		menu.Separator()
+		menu.Submenu("移动到", func(sub *ui.Menu) { a.moveMenu(sub, b, r.Key) }).Disabled(!canMove(b))
+		menu.Item("归档").OnClick(func() { a.changeMessage(r.Key, "", "archive") })
+		menu.Item("移至废纸篓").OnClick(func() { a.changeMessage(r.Key, "", "trash") })
+	})
+	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(6+float32(r.Depth)*12), s.Gap(5)).Children(func() {
+		ui.Column().Style(s.Width(9), s.PaddingTop(3)).Children(func() {
+			if !r.Seen {
+				ui.Text("●").Style(s.TextColor(s.Palette.Accent), s.FontSize(10))
+			}
+		})
+		ui.Column().Style(grow, s.Gap(5)).Children(func() {
+			ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(sender(r.From)).Style(grow, s.MaxLines(1))
+				if r.Cached {
+					ui.Icon(offlineIcon).Style(muted).Label("可离线阅读").Tooltip("可离线阅读")
+				}
+				ui.Text(listDate(r.Date, time.Now())).Style(muted, s.FontSize(12))
+			})
+			subject := ui.Text(title(r.Subject)).Style(line).TooltipTruncated()
+			if !r.Seen {
+				subject.Style(s.FontWeight(s.Bold))
+			}
+		})
+	})
+}

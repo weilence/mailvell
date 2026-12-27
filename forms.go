@@ -162,6 +162,7 @@ func (a *app) setup(label, initialEmail, initialName string) {
 						selected := next.Accounts[len(next.Accounts)-1]
 						if edit {
 							clear(a.cache)
+							delete(a.directories, item.ID)
 							for _, v := range next.Accounts {
 								if v.ID == item.ID {
 									selected = v
