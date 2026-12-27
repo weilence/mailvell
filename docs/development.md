@@ -66,4 +66,6 @@ Start-Process -FilePath (Resolve-Path build/windows-amd64/Mailvell.exe) -Environ
 
 ## 后续工作
 
+界面调整按[交互与布局设计草案](interaction.md)分阶段推进，首期聚焦三栏主界面。各阶段的交互验收与本文的工程验证配合使用。
+
 当前按访问的文件夹和页面刷新，未做全历史后台同步或全账户实时推送。后续可扩展 UID 增量同步、离线操作队列、草稿恢复、正文全文搜索和每账户缓存设置。
