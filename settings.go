@@ -36,6 +36,7 @@ func (a *app) openSettings(id string) {
 	a.settingsID.Set(id)
 	a.prefsOpen.Set(false)
 	a.storageOpen.Set(false)
+	a.syncOpen.Set(false)
 	a.enterMode("设置", "")
 }
 
@@ -93,6 +94,10 @@ func (a *app) settings() {
 						a.cacheSettings()
 						return
 					}
+					if a.syncOpen.Get() {
+						a.syncSettings()
+						return
+					}
 					_ = a.settingsID.Get()
 					ac, ok := a.settingsAccount()
 					if !ok {
@@ -117,6 +122,7 @@ func (a *app) settingsAccounts() {
 			el := ui.Button("").Label("阅读与外观").Tooltip("列表密度、字号与主题").Style(item).Disabled(a.locked).OnClick(func() {
 				a.prefsOpen.Set(true)
 				a.storageOpen.Set(false)
+				a.syncOpen.Set(false)
 			})
 			if a.prefsOpen.Get() {
 				el.Style(active)
@@ -132,6 +138,7 @@ func (a *app) settingsAccounts() {
 			el := ui.Button("").Label("存储与缓存").Tooltip("每个邮箱的自动离线范围与正文缓存上限").Style(item).Disabled(a.locked).OnClick(func() {
 				a.prefsOpen.Set(false)
 				a.storageOpen.Set(true)
+				a.syncOpen.Set(false)
 				a.refreshCacheUsage()
 			})
 			if a.storageOpen.Get() {
@@ -144,6 +151,23 @@ func (a *app) settingsAccounts() {
 				})
 			})
 		})
+		ui.Dynamic(func() {
+			el := ui.Button("").Label("同步与自动保存").Tooltip("后台同步节奏与草稿自动保存防抖").Style(item).Disabled(a.locked).OnClick(func() {
+				a.prefsOpen.Set(false)
+				a.storageOpen.Set(false)
+				a.syncOpen.Set(true)
+				a.syncPanelFor()
+			})
+			if a.syncOpen.Get() {
+				el.Style(active)
+			}
+			el.Children(func() {
+				ui.Column().Style(grow, s.Gap(0)).Children(func() {
+					ui.Text("同步与自动保存").Style(wide, s.MaxLines(1))
+					ui.Text("同步节奏与草稿防抖").Style(a.muted(), wide, s.MaxLines(1))
+				})
+			})
+		})
 		ui.Divider()
 		ui.Text("邮箱账户").Style(a.muted(), s.PaddingX(10), s.PaddingY(6))
 		ui.ScrollView().Style(wide, grow).Children(func() {
@@ -151,13 +175,15 @@ func (a *app) settingsAccounts() {
 				ui.Dynamic(func() {
 					selected := a.settingsID.Get()
 					prefs := a.prefsOpen.Get()
+					syncOpen := a.syncOpen.Get()
 					for _, ac := range a.config.Get().Accounts {
 						el := ui.Button("").Label(accountName(ac)).Tooltip(ac.Email).Style(item).Disabled(a.locked).OnClick(func() {
 							a.settingsID.Set(ac.ID)
 							a.prefsOpen.Set(false)
 							a.storageOpen.Set(false)
+							a.syncOpen.Set(false)
 						})
-						if ac.ID == selected && !prefs && !a.storageOpen.Get() {
+						if ac.ID == selected && !prefs && !a.storageOpen.Get() && !syncOpen {
 							el.Style(active)
 						}
 						el.Children(func() {

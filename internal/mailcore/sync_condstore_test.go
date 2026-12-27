@@ -365,3 +365,50 @@ func TestSessionIdlePrefetchUsesOneReadOnlyConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionStatusAndListStatus(t *testing.T) {
+	srv, client, ac := mockIMAP(t, imapmock.Options{Caps: []string{
+		"IMAP4rev1", "CONDSTORE", "LIST-STATUS",
+	}})
+	srv.CreateFolder("INBOX")
+	srv.CreateFolder("Archive")
+	srv.Append("INBOX", imapmock.Message{Subject: "One", Raw: []byte("Subject: One\r\n\r\n")})
+	u2 := srv.Append("INBOX", imapmock.Message{Subject: "Two", Raw: []byte("Subject: Two\r\n\r\n")})
+	srv.SetSeen("INBOX", u2, true)
+	srv.Append("Archive", imapmock.Message{Subject: "Arc", Raw: []byte("Subject: Arc\r\n\r\n")})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	session, err := client.NewSession(ctx, ac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if !session.SupportsCondStore() {
+		t.Fatal("CONDSTORE capability not visible on session")
+	}
+	status, err := session.Status(ctx, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Validity == 0 || status.UIDNext != 3 || status.NumMessages != 2 || status.NumUnseen != 1 || status.HighestModSeq == 0 {
+		t.Fatalf("wrong STATUS result: %+v", status)
+	}
+	srv.ResetCommands()
+	folders, statuses, combined, err := session.FoldersWithStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !combined || len(folders) != 2 || len(statuses) != 2 {
+		t.Fatalf("LIST-STATUS did not return combined metadata: folders=%+v statuses=%+v combined=%v", folders, statuses, combined)
+	}
+	if st := statuses["INBOX"]; st.UIDNext != 3 || st.NumMessages != 2 || st.NumUnseen != 1 || st.HighestModSeq != status.HighestModSeq {
+		t.Fatalf("LIST-STATUS INBOX mismatch: %+v", st)
+	}
+	if st := statuses["Archive"]; st.UIDNext != 2 || st.NumMessages != 1 || st.HighestModSeq == 0 {
+		t.Fatalf("LIST-STATUS Archive mismatch: %+v", st)
+	}
+	commands := strings.ToUpper(strings.Join(srv.Commands(), "\n"))
+	if srv.CommandCount("LIST") != 1 || !strings.Contains(commands, "STATUS") || strings.Contains(commands, "\nSTATUS ") {
+		t.Fatalf("expected one combined LIST-STATUS command, got %v", srv.Commands())
+	}
+}

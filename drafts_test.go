@@ -323,6 +323,74 @@ func TestDraftStopFlushesOpenDraft(t *testing.T) {
 	a2.stopDrafts()
 }
 
+func TestDraftDebounceSettingAndRuntimeReschedule(t *testing.T) {
+	dir := t.TempDir()
+	cfg, _, _ := draftTestConfig()
+	settings := mc.DefaultSyncSettings()
+	settings.DraftDebounceMilliseconds = 200
+	cfg.Sync = &settings
+	a, disk := openDraftTestApp(t, dir, cfg)
+	defer disk.Close()
+	defer a.stopDrafts()
+	var opened []*composer
+	a.openComposer = func(c *composer) { opened = append(opened, c) }
+	main := ui.NewTester(a.view, 1200, 750)
+	if err := main.Click("写邮件"); err != nil {
+		t.Fatal(err, main.Texts())
+	}
+	if len(opened) != 1 {
+		t.Fatalf("composer did not open: %d", len(opened))
+	}
+	c := opened[0]
+	ct := ui.NewTester(c.windowView, 880, 720)
+	click := func(label string) {
+		t.Helper()
+		if err := ct.Click(label); err != nil {
+			t.Fatal(err, ct.Texts())
+		}
+	}
+	click("主题")
+	ct.Type("第一次")
+	ct.Advance(150 * time.Millisecond)
+	if drafts, err := disk.Drafts(context.Background(), ""); err != nil || len(drafts) != 0 {
+		t.Fatalf("200ms debounce fired too early: %+v %v", drafts, err)
+	}
+	ct.Advance(100 * time.Millisecond)
+	waitUI(t, ct, "configured debounce saves", func() bool {
+		drafts, err := disk.Drafts(context.Background(), "")
+		return err == nil && len(drafts) == 1 && drafts[0].Subject == "第一次"
+	})
+	// Change the persisted setting while an edit timer is already pending.
+	next := *a.config.Peek()
+	syncSettings := next.EffectiveSync()
+	syncSettings.DraftDebounceMilliseconds = 700
+	next.Sync = &syncSettings
+	a.updateConfig(next)
+	click("主题")
+	ct.Key(ui.Ctrl, ui.KeyA)
+	ct.Type("第二次")
+	ct.Advance(300 * time.Millisecond)
+	if drafts, err := disk.Drafts(context.Background(), ""); err != nil || len(drafts) != 1 || drafts[0].Subject != "第一次" {
+		t.Fatalf("pending timer was not rescheduled to the new delay: %+v %v", drafts, err)
+	}
+	ct.Advance(450 * time.Millisecond)
+	waitUI(t, ct, "rescheduled debounce saves", func() bool {
+		drafts, err := disk.Drafts(context.Background(), "")
+		return err == nil && len(drafts) == 1 && drafts[0].Subject == "第二次"
+	})
+	// Forced exit still persists immediately, regardless of the long debounce.
+	click("正文")
+	ct.Type("强制退出前尚未经过防抖")
+	ct.Close()
+	main.Close()
+	a.stopDrafts()
+	drafts, err := disk.Drafts(context.Background(), "")
+	if err != nil || len(drafts) != 1 || drafts[0].Subject != "第二次" ||
+		!strings.Contains(drafts[0].Body, "强制退出前尚未经过防抖") {
+		t.Fatalf("forced flush ignored or broken under configured debounce: %+v %v", drafts, err)
+	}
+}
+
 func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _, _ := draftTestConfig()

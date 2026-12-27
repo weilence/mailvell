@@ -826,14 +826,9 @@ func TestAccountMenuRefresh(t *testing.T) {
 	}
 	// The synthetic account has no server settings, so sync fails at
 	// validation; the UI must not stay locked behind a stopped request.
-	until := time.Now().Add(2 * time.Second)
-	for a.locked.Peek() && time.Now().Before(until) {
-		runtime.Gosched()
-		tt.Frame()
-	}
-	if a.locked.Peek() || !strings.Contains(a.status.Peek(), "同步失败") {
-		t.Fatal(a.locked.Peek(), a.status.Peek())
-	}
+	waitUI(t, tt, "refresh failure", func() bool {
+		return !a.locked.Peek() && strings.Contains(a.status.Peek(), "同步失败")
+	})
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}

@@ -62,6 +62,7 @@ var (
 	ErrInvalidTarget       = errors.New("invalid message target")
 	ErrAuthFailed          = errors.New("authentication failed")
 	ErrIdleUnsupported     = errors.New("server does not advertise IDLE")
+	ErrPrefetchYield       = errors.New("prefetch yielded to higher-priority work")
 )
 
 // PermanentError marks an operation that retrying the same target cannot fix.
@@ -170,6 +171,7 @@ type Session struct {
 	events   chan struct{}
 	close    sync.Once
 	selected string
+	lifetime context.Context
 }
 
 // NewSession opens one persistent read-only session. The supplied context
@@ -202,7 +204,7 @@ func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Session{client: cl, events: events}, nil
+	return &Session{client: cl, events: events, lifetime: ctx}, nil
 }
 
 // Close terminates the session transport. It is safe to call more than once.
@@ -249,6 +251,75 @@ func (s *Session) Selected() string {
 // SupportsIdle reports whether the server advertised IDLE for this session.
 func (s *Session) SupportsIdle() bool {
 	return s != nil && s.client.Caps().Has(imap.CapIdle)
+}
+
+// SupportsCondStore reports whether the server advertised CONDSTORE for this
+// session. QRESYNC implies it through the library's capability set.
+func (s *Session) SupportsCondStore() bool {
+	return s != nil && s.client.Caps().Has(imap.CapCondStore)
+}
+
+// TakePendingEvent consumes one coalesced unsolicited server event, if any.
+// The worker uses this to turn an event observed during prefetch into an
+// INBOX refresh before resuming prefetch.
+func (s *Session) TakePendingEvent() bool {
+	if s == nil {
+		return false
+	}
+	select {
+	case <-s.events:
+		return true
+	default:
+		return false
+	}
+}
+
+// FolderStatus is the mailbox metadata returned by STATUS or LIST-STATUS.
+// UIDNEXT alone is not sufficient to prove flags unchanged; callers must also
+// require a reliable UIDVALIDITY and nonzero HIGHESTMODSEQ as appropriate.
+type FolderStatus struct {
+	Validity      uint32
+	UIDNext       imap.UID
+	NumMessages   uint32
+	NumUnseen     uint32
+	HighestModSeq uint64
+}
+
+func folderStatusFromData(data *imap.StatusData) FolderStatus {
+	var status FolderStatus
+	if data == nil {
+		return status
+	}
+	status.Validity = data.UIDValidity
+	status.UIDNext = data.UIDNext
+	status.HighestModSeq = data.HighestModSeq
+	if data.NumMessages != nil {
+		status.NumMessages = *data.NumMessages
+	}
+	if data.NumUnseen != nil {
+		status.NumUnseen = *data.NumUnseen
+	}
+	return status
+}
+
+// Status issues one STATUS command for a non-selected mailbox. The caller
+// must not use it for the currently selected mailbox; selected mailboxes are
+// checked with EXAMINE/NOOP/IDLE instead.
+func (s *Session) Status(ctx context.Context, folder string) (FolderStatus, error) {
+	opts := &imap.StatusOptions{NumMessages: true, UIDNext: true, UIDValidity: true, NumUnseen: true}
+	if s.SupportsCondStore() {
+		opts.HighestModSeq = true
+	}
+	var data *imap.StatusData
+	err := s.run(ctx, func() error {
+		var statusErr error
+		data, statusErr = s.client.Status(folder, opts).Wait()
+		return statusErr
+	})
+	if err != nil {
+		return FolderStatus{}, err
+	}
+	return folderStatusFromData(data), nil
 }
 
 // SelectReadOnly enters EXAMINE for folder. The session never changes flags
@@ -309,6 +380,48 @@ func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
 		return nil
 	})
 	return out, err
+}
+
+// FoldersWithStatus lists selectable folders and, when the server supports
+// LIST-STATUS, returns status metadata for every listed mailbox from that one
+// command. A rejected RETURN (STATUS ...) falls back once to plain LIST.
+func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]FolderStatus, bool, error) {
+	var out []Folder
+	var statuses map[string]FolderStatus
+	combined := false
+	err := s.run(ctx, func() error {
+		var opts imap.ListOptions
+		if s.client.Caps().Has(imap.CapListStatus) {
+			opts.ReturnStatus = &imap.StatusOptions{
+				NumMessages: true, UIDNext: true, UIDValidity: true, NumUnseen: true,
+				HighestModSeq: s.SupportsCondStore(),
+			}
+		}
+		data, err := s.client.List("", "*", &opts).Collect()
+		if err != nil && opts.ReturnStatus != nil && ctx.Err() == nil {
+			data, err = s.client.List("", "*", nil).Collect()
+			opts.ReturnStatus = nil
+		}
+		if err != nil {
+			return err
+		}
+		converted, err := foldersFromList(data)
+		if err != nil {
+			return err
+		}
+		out = converted
+		if opts.ReturnStatus != nil {
+			combined = true
+			statuses = make(map[string]FolderStatus, len(data))
+			for _, item := range data {
+				if item.Status != nil {
+					statuses[item.Mailbox] = folderStatusFromData(item.Status)
+				}
+			}
+		}
+		return nil
+	})
+	return out, statuses, combined, err
 }
 
 func foldersFromList(data []*imap.ListData) ([]Folder, error) {
@@ -946,15 +1059,32 @@ func fetchRaw(cl *imapclient.Client, s Summary, limit int64) ([]byte, error) {
 // Prefetch uses EXAMINE + BODY.PEEK on the existing read-only session.
 // An unseen message must stay unseen until the user actually opens it.
 func (s *Session) Prefetch(ctx context.Context, folder string, items []Summary, save func(Summary, []byte) error) error {
+	return s.PrefetchWithYield(ctx, folder, items, save, nil)
+}
+
+// PrefetchWithYield fetches items until completion, cancellation, or yield
+// reports that higher-priority work is ready. Yielding leaves the session
+// open so the caller can resume the remaining items later.
+func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []Summary, save func(Summary, []byte) error, yield func() bool) error {
 	if len(items) == 0 {
 		return nil
 	}
-	return s.run(ctx, func() error {
+	// Transport lifetime is tied to the session/worker, not to a cancellable
+	// prefetch batch. A higher-priority sync can stop this batch between
+	// messages without tearing down the shared IMAP connection.
+	runCtx := s.lifetime
+	if runCtx == nil {
+		runCtx = context.Background()
+	}
+	return s.run(runCtx, func() error {
 		sel, err := s.examineLocked(folder)
 		if err != nil {
 			return err
 		}
 		for _, item := range items {
+			if yield != nil && yield() {
+				return ErrPrefetchYield
+			}
 			if err = ctx.Err(); err != nil {
 				return err
 			}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/weilence/mailvell/internal/mailcache"
@@ -51,14 +52,12 @@ func (a *app) endPrefetch(key string) {
 	a.prefetchMu.Unlock()
 }
 
-// maybePrefetch runs after a successful folder sync on the same read-only
-// session. A single 100-message / 25 MiB batch is fetched with EXAMINE and
-// BODY.PEEK, so background caching cannot change unseen flags.
-func (w *accountSyncWorker) maybePrefetch(ac mc.Account, folder string, items []mc.Summary) {
+// enqueuePrefetch schedules one low-priority 100-message / 25 MiB batch after
+// a successful folder sync. It is triggered by sync, never by a timer.
+func (w *accountSyncWorker) enqueuePrefetch(ac mc.Account, folder string, items []mc.Summary) {
 	if w.app.disk == nil || w.session == nil || w.ctx.Err() != nil {
 		return
 	}
-	epoch := w.app.prefetchEpoch()
 	cfg := w.app.queueCfg.Load()
 	if cfg == nil {
 		return
@@ -74,33 +73,93 @@ func (w *accountSyncWorker) maybePrefetch(ac mc.Account, folder string, items []
 	if len(batch) == 0 {
 		return
 	}
+	for i := range w.prefetchQueue {
+		if w.prefetchQueue[i].folder == folder {
+			w.prefetchQueue[i].items = batch
+			return
+		}
+	}
+	w.prefetchSeq++
+	w.prefetchQueue = append(w.prefetchQueue, prefetchTask{folder: folder, items: batch, seq: w.prefetchSeq})
+}
+
+func (w *accountSyncWorker) takePrefetch() (string, []mc.Summary, bool) {
+	if len(w.prefetchQueue) == 0 || w.app.disk == nil || w.ctx.Err() != nil {
+		return "", nil, false
+	}
+	task := w.prefetchQueue[0]
+	w.prefetchQueue = w.prefetchQueue[1:]
+	return task.folder, task.items, true
+}
+
+// runPrefetchTask runs on the account's shared read-only session only when no
+// folder request or due check is pending. A queued request cancels the batch
+// between messages; unsaved items are queued again for later without opening a
+// second connection.
+func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
+	if w.app.disk == nil || w.session == nil || w.ctx.Err() != nil || len(items) == 0 {
+		return
+	}
+	ac, ok := w.currentAccount()
+	if !ok {
+		return
+	}
+	if ac.OfflineWindow() <= 0 {
+		return
+	}
+	epoch := w.app.prefetchEpoch()
 	ctx, cancel := context.WithCancel(w.ctx)
 	runKey := ac.ID + "\x00" + folder
 	if !w.app.beginPrefetch(runKey, cancel, epoch) {
 		cancel()
 		return
 	}
-	defer cancel()
-	defer w.app.endPrefetch(runKey)
+	w.mu.Lock()
+	w.prefetchCancel = cancel
+	w.prefetchActiveKey = runKey
+	w.mu.Unlock()
 
 	done := map[key]bool{}
-	err := w.session.Prefetch(ctx, folder, batch, func(s mc.Summary, raw []byte) error {
+	err := w.session.PrefetchWithYield(ctx, folder, items, func(s mc.Summary, raw []byte) error {
 		if err := w.app.disk.PutBody(ctx, ac, folder, s, raw); err != nil {
 			return cacheError(err)
 		}
 		done[key{ac.ID, folder, s.Validity, uint32(s.UID)}] = true
 		return nil
-	})
-	if err != nil && !isCacheError(err) {
-		// A cancelled/failed command may have invalidated the session.
+	}, w.prefetchShouldYield)
+	w.mu.Lock()
+	if w.prefetchActiveKey == runKey {
+		w.prefetchCancel = nil
+		w.prefetchActiveKey = ""
+	}
+	w.mu.Unlock()
+	w.app.endPrefetch(runKey)
+	yielded := errors.Is(err, mc.ErrPrefetchYield)
+	canceled := ctx.Err() != nil || yielded
+	cancel()
+	if !canceled && err != nil && !isCacheError(err) {
+		// An actual transport/command failure may have invalidated the session.
 		w.dropSession()
 	}
-	if ctx.Err() != nil || w.ctx.Err() != nil {
+	if w.ctx.Err() != nil {
 		return
 	}
+	if canceled {
+		var remaining []mc.Summary
+		for _, item := range items {
+			if !done[key{ac.ID, folder, item.Validity, uint32(item.UID)}] {
+				remaining = append(remaining, item)
+			}
+		}
+		if len(remaining) > 0 && ac.OfflineWindow() > 0 && w.app.disk != nil {
+			w.enqueuePrefetch(ac, folder, remaining)
+		}
+	}
+	loadCtx, loadCancel := context.WithTimeout(w.ctx, time.Minute)
+	defer loadCancel()
 	meta := map[key]mc.Summary{}
 	if len(done) > 0 {
-		if page, loadErr := w.app.disk.Load(ctx, ac, folder, 0, max(100, w.loadedCount(folder))); loadErr == nil {
+		if page, loadErr := w.app.disk.Load(loadCtx, ac, folder, 0, max(100, w.loadedCount(folder))); loadErr == nil {
 			for _, s := range page.Items {
 				meta[key{ac.ID, folder, s.Validity, uint32(s.UID)}] = s
 			}
@@ -147,10 +206,40 @@ func (w *accountSyncWorker) maybePrefetch(ac mc.Account, folder string, items []
 				w.app.storeCachedSnapshot(&next)
 			}
 		}
-		if err != nil && w.app.status.Peek() == "同步完成" {
+		if !canceled && err != nil && w.app.status.Peek() == "同步完成" {
 			w.app.status.Set("后台缓存未完成，下次同步时重试")
 		}
 	})
+}
+
+// prefetchShouldYield keeps background body prefetch from starving a due
+// folder/list check or an IDLE server event. It never starts another timer.
+func (w *accountSyncWorker) prefetchShouldYield() bool {
+	if w.ctx.Err() != nil {
+		return true
+	}
+	if w.session != nil && w.session.TakePendingEvent() {
+		w.addRequest("INBOX", folderSyncRequest{force: true, priority: 3})
+		return true
+	}
+	now := time.Now()
+	p := w.policyNow()
+	w.mu.Lock()
+	if len(w.requests) > 0 {
+		w.mu.Unlock()
+		return true
+	}
+	for folder := range w.watched {
+		if !folderDue(w.states[folder], now, w.intervalForLocked(folder, p)).After(now) {
+			w.mu.Unlock()
+			return true
+		}
+	}
+	w.mu.Unlock()
+	if due, _ := w.folderListDue(now); due {
+		return true
+	}
+	return false
 }
 
 // prefetchBatch picks the automatic background batch for an account's offline

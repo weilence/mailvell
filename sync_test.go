@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,10 @@ type syncEnv struct {
 
 func mockPolicy() syncPolicy {
 	return syncPolicy{
-		FolderFresh:     time.Minute,
+		InboxIdleSafety: time.Minute,
+		InboxPoll:       time.Minute,
+		SelectedFolder:  time.Minute,
+		OtherFolder:     time.Minute,
 		FolderListFresh: time.Hour,
 		JobTimeout:      5 * time.Second,
 		BackoffBase:     40 * time.Millisecond,
@@ -89,7 +93,7 @@ func newSyncEnv(t *testing.T, caps []string, noModSeq, prefetch bool, msgs map[s
 	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{ac}})
 	a.client.Roots = roots
 	a.disk = disk
-	a.syncs.policy = policy
+	a.syncs.policyOverride = &policy
 	tt := ui.NewTester(a.start, 1200, 750)
 	t.Cleanup(func() {
 		a.stopSync()
@@ -111,6 +115,40 @@ func assertNoCommands(t *testing.T, srv *imapmock.Server, prefixes ...string) {
 				t.Fatalf("unexpected IMAP command %q (%s)", cmd, prefix)
 			}
 		}
+	}
+}
+
+func countCommands(srv *imapmock.Server, prefix string, contains ...string) int {
+	prefix = strings.ToUpper(prefix)
+	n := 0
+	for _, cmd := range srv.Commands() {
+		upper := strings.ToUpper(strings.TrimSpace(cmd))
+		if !strings.HasPrefix(upper, prefix) {
+			continue
+		}
+		ok := true
+		for _, part := range contains {
+			if !strings.Contains(upper, strings.ToUpper(part)) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			n++
+		}
+	}
+	return n
+}
+
+func waitUILimit(t *testing.T, tt *ui.Tester, what string, limit time.Duration, cond func() bool) {
+	t.Helper()
+	until := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(until) {
+			t.Fatal(what, tt.Texts())
+		}
+		runtime.Gosched()
+		tt.Frame()
 	}
 }
 
@@ -343,7 +381,8 @@ func TestSyncNavigationDoesNotCancelAndReappliesQueue(t *testing.T) {
 
 func TestSyncServerFailureBackoffAndReconnect(t *testing.T) {
 	policy := mockPolicy()
-	policy.FolderFresh = 150 * time.Millisecond
+	policy.SelectedFolder = 150 * time.Millisecond
+	policy.InboxPoll = 150 * time.Millisecond
 	policy.FolderListFresh = time.Second
 	policy.IdleWait = 100 * time.Millisecond
 	env := newSyncEnv(t,
@@ -500,7 +539,8 @@ func TestNOModSeqFallbackThroughUI(t *testing.T) {
 
 func TestPollingFallbackWithoutIdle(t *testing.T) {
 	policy := mockPolicy()
-	policy.FolderFresh = 90 * time.Millisecond
+	policy.SelectedFolder = 90 * time.Millisecond
+	policy.InboxPoll = 90 * time.Millisecond
 	policy.FolderListFresh = time.Hour
 	policy.IdleWait = time.Minute
 	env := newSyncEnv(t,
@@ -621,6 +661,538 @@ func TestLoadMorePagesThroughBackgroundWorker(t *testing.T) {
 	page, err := env.disk.Load(t.Context(), env.ac, "INBOX", 0, 200)
 	if err != nil || len(page.Items) != 150 || page.More {
 		t.Fatalf("older page not cached: %d more=%v err=%v", len(page.Items), page.More, err)
+	}
+	checkClean(t, env.tt)
+}
+
+func TestOtherFolderStatusProbeFlagsValidityAndFailureFallback(t *testing.T) {
+	policy := mockPolicy()
+	policy.SelectedFolder = 5 * time.Second
+	policy.OtherFolder = 120 * time.Millisecond
+	policy.InboxPoll = 5 * time.Second
+	policy.InboxIdleSafety = 5 * time.Second
+	policy.FolderListFresh = 10 * time.Second
+	policy.IdleWait = 5 * time.Second
+	archiveSeen := mockMessage("Archive seen", "Seen body")
+	archiveSeen.Flags = []string{`\Seen`}
+	env := newSyncEnv(t,
+		[]string{"IMAP4rev1", "CONDSTORE"}, false, false,
+		map[string][]imapmock.Message{
+			"INBOX":   {mockMessage("Inbox", "Inbox body")},
+			"Archive": {archiveSeen, mockMessage("Archive unseen", "Unseen body")},
+			"Notes":   {mockMessage("Notes", "Notes body")},
+		},
+		policy)
+	waitUI(t, env.tt, "initial inbox", func() bool {
+		return env.tt.HasText("Inbox") && env.tt.HasText("同步完成")
+	})
+	if err := env.tt.Click("归档"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	waitUI(t, env.tt, "archive cached", func() bool {
+		return env.app.box.Peek().Folder == "Archive" && len(env.app.box.Peek().Items) == 2
+	})
+	if err := env.tt.Click("Notes"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	waitUI(t, env.tt, "notes cached", func() bool {
+		b := env.app.box.Peek()
+		return b.Folder == "Notes" && len(b.Items) == 1 && b.Items[0].Subject == "Notes"
+	})
+	if err := env.tt.Click("收件箱"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	waitUI(t, env.tt, "inbox selected", func() bool {
+		return env.app.box.Peek().Folder == "INBOX" && env.app.box.Peek().Account.ID == env.ac.ID
+	})
+	env.srv.ResetCommands()
+	waitUI(t, env.tt, "low-frequency STATUS checks", func() bool {
+		return countCommands(env.srv, "STATUS", "ARCHIVE") >= 1 &&
+			countCommands(env.srv, "STATUS", "NOTES") >= 1
+	})
+	if countCommands(env.srv, "EXAMINE", "ARCHIVE") != 0 || countCommands(env.srv, "EXAMINE", "NOTES") != 0 {
+		t.Fatalf("unchanged other folders were opened instead of skipped by STATUS: %v", env.srv.Commands())
+	}
+	// Swap read/unread flags without changing the unseen count. Only the
+	// reliable HIGHESTMODSEQ change proves a refresh is needed.
+	env.srv.SetSeen("Archive", 1, false)
+	env.srv.SetSeen("Archive", 2, true)
+	waitUI(t, env.tt, "same-count flag swap synced", func() bool {
+		page, err := env.disk.Load(t.Context(), env.ac, "Archive", 0, 10)
+		if err != nil || len(page.Items) != 2 {
+			return false
+		}
+		seen := map[uint32]bool{}
+		for _, item := range page.Items {
+			seen[uint32(item.UID)] = item.Seen
+		}
+		return !seen[1] && seen[2]
+	})
+	if countCommands(env.srv, "EXAMINE", "ARCHIVE") == 0 ||
+		countCommands(env.srv, "UID FETCH", "CHANGEDSINCE") == 0 {
+		t.Fatalf("flag change did not use incremental EXAMINE/CHANGEDSINCE: %v", env.srv.Commands())
+	}
+	// UIDVALIDITY changes are a replacement, not a delta.
+	env.srv.SetValidity("Notes", 9999)
+	env.srv.Update("Notes", 1, func(m *imapmock.Message) { m.Subject = "Notes replaced" })
+	waitUI(t, env.tt, "UIDVALIDITY replacement synced", func() bool {
+		state, ok, err := env.disk.State(t.Context(), env.ac, "Notes")
+		if err != nil || !ok || state.Validity != 9999 {
+			return false
+		}
+		page, err := env.disk.Load(t.Context(), env.ac, "Notes", 0, 10)
+		return err == nil && len(page.Items) == 1 && page.Items[0].Subject == "Notes replaced"
+	})
+	if countCommands(env.srv, "EXAMINE", "NOTES") == 0 {
+		t.Fatalf("UIDVALIDITY change did not trigger EXAMINE: %v", env.srv.Commands())
+	}
+	// A failed STATUS must never be treated as unchanged; fall back once to
+	// EXAMINE and then resume cheap STATUS probes.
+	examsBefore := countCommands(env.srv, "EXAMINE", "ARCHIVE") + countCommands(env.srv, "EXAMINE", "NOTES")
+	statusBefore := countCommands(env.srv, "STATUS")
+	env.srv.FailNext("STATUS", 1)
+	waitUI(t, env.tt, "STATUS failure falls back to EXAMINE", func() bool {
+		return countCommands(env.srv, "EXAMINE", "ARCHIVE")+countCommands(env.srv, "EXAMINE", "NOTES") > examsBefore
+	})
+	deadline := time.Now().Add(320 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		runtime.Gosched()
+		env.tt.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	examsAfter := countCommands(env.srv, "EXAMINE", "ARCHIVE") + countCommands(env.srv, "EXAMINE", "NOTES")
+	if examsAfter != examsBefore+1 {
+		t.Fatalf("STATUS failure did not fall back exactly once: before=%d after=%d commands=%v", examsBefore, examsAfter, env.srv.Commands())
+	}
+	if countCommands(env.srv, "STATUS") <= statusBefore {
+		t.Fatalf("cheap STATUS probes did not resume after fallback: %v", env.srv.Commands())
+	}
+	checkClean(t, env.tt)
+}
+
+func TestStatusFallbackWithoutReliableModSeq(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		caps     []string
+		noModSeq bool
+	}{
+		{name: "no CONDSTORE", caps: []string{"IMAP4rev1"}},
+		{name: "NOMODSEQ", caps: []string{"IMAP4rev1", "CONDSTORE"}, noModSeq: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := mockPolicy()
+			policy.SelectedFolder = 5 * time.Second
+			policy.OtherFolder = 130 * time.Millisecond
+			policy.InboxPoll = 5 * time.Second
+			policy.InboxIdleSafety = 5 * time.Second
+			policy.FolderListFresh = 10 * time.Second
+			env := newSyncEnv(t, tc.caps, tc.noModSeq, false,
+				map[string][]imapmock.Message{
+					"INBOX":   {mockMessage("Inbox", "Inbox body")},
+					"Archive": {mockMessage("Archive", "Archive body")},
+				}, policy)
+			waitUI(t, env.tt, "initial inbox", func() bool {
+				return env.tt.HasText("Inbox") && env.tt.HasText("同步完成")
+			})
+			if err := env.tt.Click("归档"); err != nil {
+				t.Fatal(err, env.tt.Texts())
+			}
+			waitUI(t, env.tt, "archive cached", func() bool {
+				b := env.app.box.Peek()
+				return b.Folder == "Archive" && len(b.Items) == 1 && b.Items[0].Subject == "Archive"
+			})
+			if err := env.tt.Click("收件箱"); err != nil {
+				t.Fatal(err, env.tt.Texts())
+			}
+			waitUI(t, env.tt, "inbox selected", func() bool {
+				return env.app.box.Peek().Folder == "INBOX"
+			})
+			env.srv.ResetCommands()
+			waitUI(t, env.tt, "reliable full flag reconciliation at low frequency", func() bool {
+				return countCommands(env.srv, "EXAMINE", "ARCHIVE") >= 2
+			})
+			if countCommands(env.srv, "STATUS") != 0 {
+				t.Fatalf("STATUS was trusted without a reliable modseq baseline: %v", env.srv.Commands())
+			}
+			for _, cmd := range env.srv.Commands() {
+				if strings.Contains(strings.ToUpper(cmd), "CHANGEDSINCE") {
+					t.Fatalf("fallback used CHANGEDSINCE: %q", cmd)
+				}
+			}
+			checkClean(t, env.tt)
+		})
+	}
+}
+
+func TestSelectedFolderHighFrequencyAndDowngrade(t *testing.T) {
+	policy := mockPolicy()
+	policy.SelectedFolder = 120 * time.Millisecond
+	policy.OtherFolder = 700 * time.Millisecond
+	policy.InboxPoll = 700 * time.Millisecond
+	policy.InboxIdleSafety = 700 * time.Millisecond
+	policy.FolderListFresh = 10 * time.Second
+	env := newSyncEnv(t,
+		[]string{"IMAP4rev1", "CONDSTORE"}, false, false,
+		map[string][]imapmock.Message{
+			"INBOX":   {mockMessage("Inbox", "Inbox body")},
+			"Archive": {mockMessage("Archive", "Archive body")},
+			"Notes":   {mockMessage("Notes", "Notes body")},
+		}, policy)
+	waitUI(t, env.tt, "initial inbox", func() bool { return env.tt.HasText("Inbox") })
+	for _, folder := range []string{"Archive", "Notes"} {
+		label := folder
+		if folder == "Archive" {
+			label = "归档"
+		}
+		if err := env.tt.Click(label); err != nil {
+			t.Fatal(err, env.tt.Texts())
+		}
+		waitUI(t, env.tt, "cache "+folder, func() bool {
+			return env.app.box.Peek().Folder == folder && len(env.app.box.Peek().Items) == 1
+		})
+	}
+	if err := env.tt.Click("归档"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	waitUI(t, env.tt, "archive selected", func() bool { return env.app.box.Peek().Folder == "Archive" })
+	env.srv.ResetCommands()
+	waitUI(t, env.tt, "selected folder high-frequency checks", func() bool {
+		return countCommands(env.srv, "EXAMINE", "ARCHIVE") >= 2
+	})
+	if countCommands(env.srv, "EXAMINE", "NOTES") != 0 || countCommands(env.srv, "EXAMINE", "INBOX") != 0 ||
+		countCommands(env.srv, "STATUS", "NOTES") != 0 || countCommands(env.srv, "STATUS", "INBOX") != 0 {
+		t.Fatalf("other folders were checked at selected-folder frequency: %v", env.srv.Commands())
+	}
+	// Leaving Archive downgrades it immediately to the low-frequency role.
+	notesExams := countCommands(env.srv, "EXAMINE", "NOTES")
+	if err := env.tt.Click("Notes"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	archiveExamsAtSwitch := countCommands(env.srv, "EXAMINE", "ARCHIVE")
+	waitUI(t, env.tt, "new selected folder high frequency", func() bool {
+		return countCommands(env.srv, "EXAMINE", "NOTES") >= notesExams+2
+	})
+	if countCommands(env.srv, "EXAMINE", "ARCHIVE") != archiveExamsAtSwitch {
+		t.Fatalf("Archive was still checked at selected-folder frequency after leaving: %v", env.srv.Commands())
+	}
+	waitUI(t, env.tt, "former selected folder uses low-frequency STATUS", func() bool {
+		return countCommands(env.srv, "STATUS", "ARCHIVE") >= 1
+	})
+	if countCommands(env.srv, "EXAMINE", "ARCHIVE") != archiveExamsAtSwitch {
+		t.Fatalf("unchanged former selected folder was opened instead of STATUS: %v", env.srv.Commands())
+	}
+	checkClean(t, env.tt)
+}
+
+func TestIdleInboxSafetyCheckAndImmediateEvent(t *testing.T) {
+	policy := mockPolicy()
+	policy.SelectedFolder = 3 * time.Second
+	policy.InboxIdleSafety = 1200 * time.Millisecond
+	policy.InboxPoll = 100 * time.Millisecond
+	policy.OtherFolder = 5 * time.Second
+	policy.FolderListFresh = 10 * time.Second
+	policy.IdleWait = 2 * time.Second
+	env := newSyncEnv(t,
+		[]string{"IMAP4rev1", "CONDSTORE", "IDLE"}, false, false,
+		map[string][]imapmock.Message{
+			"INBOX":   {mockMessage("Initial", "Initial body")},
+			"Archive": {mockMessage("Archive", "Archive body")},
+		}, policy)
+	waitUI(t, env.tt, "initial inbox", func() bool { return env.tt.HasText("Initial") })
+	if err := env.tt.Click("归档"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	waitUI(t, env.tt, "archive selected", func() bool {
+		b := env.app.box.Peek()
+		return b.Folder == "Archive" && len(b.Items) == 1 && b.Items[0].Subject == "Archive"
+	})
+	waitUI(t, env.tt, "IDLE on inbox", func() bool { return env.srv.IdleCount() > 0 })
+	env.srv.ResetCommands()
+	env.srv.Append("INBOX", mockMessage("Safety check", "Safety body"))
+	deadline := time.Now().Add(280 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		runtime.Gosched()
+		env.tt.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	inboxKey := [2]string{env.ac.ID, "INBOX"}
+	if cached := env.app.cache[inboxKey]; cached != nil {
+		for _, item := range cached.Items {
+			if item.Subject == "Safety check" {
+				t.Fatal("INBOX was synced before the IDLE safety-check interval")
+			}
+		}
+	}
+	if countCommands(env.srv, "EXAMINE", "INBOX") != 0 {
+		t.Fatalf("INBOX safe-check interval was not respected: %v", env.srv.Commands())
+	}
+	waitUILimit(t, env.tt, "IDLE safety check finds server change", 3*time.Second, func() bool {
+		cached := env.app.cache[inboxKey]
+		if cached == nil || env.srv.IdleCount() == 0 {
+			return false
+		}
+		for _, item := range cached.Items {
+			if item.Subject == "Safety check" {
+				return true
+			}
+		}
+		return false
+	})
+	if countCommands(env.srv, "EXAMINE", "INBOX") == 0 {
+		t.Fatalf("safety check did not EXAMINE INBOX: %v", env.srv.Commands())
+	}
+	// An IDLE event refreshes immediately, well before the next safety check.
+	env.srv.ResetCommands()
+	env.srv.Append("INBOX", mockMessage("Pushed", "Pushed body"))
+	env.srv.PushExists("INBOX")
+	waitUILimit(t, env.tt, "IDLE event triggers immediate sync", 800*time.Millisecond, func() bool {
+		cached := env.app.cache[inboxKey]
+		if cached == nil || env.srv.IdleCount() == 0 {
+			return false
+		}
+		for _, item := range cached.Items {
+			if item.Subject == "Pushed" {
+				return true
+			}
+		}
+		return false
+	})
+	if env.srv.CommandCount("LIST") != 0 || env.srv.CommandCount("LOGIN") != 0 {
+		t.Fatalf("IDLE event caused redundant LIST/LOGIN: %v", env.srv.Commands())
+	}
+	checkClean(t, env.tt)
+}
+
+func TestNoIdleInboxUsesConfiguredFallbackPoll(t *testing.T) {
+	policy := mockPolicy()
+	policy.SelectedFolder = 5 * time.Second
+	policy.InboxPoll = 130 * time.Millisecond
+	policy.OtherFolder = 5 * time.Second
+	policy.InboxIdleSafety = 5 * time.Second
+	policy.FolderListFresh = 10 * time.Second
+	env := newSyncEnv(t,
+		[]string{"IMAP4rev1", "CONDSTORE"}, false, false,
+		map[string][]imapmock.Message{
+			"INBOX":   {mockMessage("Inbox", "Inbox body")},
+			"Archive": {mockMessage("Archive", "Archive body")},
+		}, policy)
+	waitUI(t, env.tt, "initial inbox", func() bool { return env.tt.HasText("Inbox") })
+	if err := env.tt.Click("归档"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	waitUI(t, env.tt, "archive selected", func() bool {
+		b := env.app.box.Peek()
+		return b.Folder == "Archive" && len(b.Items) == 1 && b.Items[0].Subject == "Archive"
+	})
+	env.srv.ResetCommands()
+	env.srv.Append("INBOX", mockMessage("Polled", "Polled body"))
+	inboxKey := [2]string{env.ac.ID, "INBOX"}
+	waitUILimit(t, env.tt, "no-IDLE inbox fallback poll", time.Second, func() bool {
+		cached := env.app.cache[inboxKey]
+		if cached == nil {
+			return false
+		}
+		for _, item := range cached.Items {
+			if item.Subject == "Polled" {
+				return true
+			}
+		}
+		return false
+	})
+	if countCommands(env.srv, "EXAMINE", "INBOX") == 0 || env.srv.CommandCount("IDLE") != 0 {
+		t.Fatalf("fallback poll did not use EXAMINE without IDLE: %v", env.srv.Commands())
+	}
+	checkClean(t, env.tt)
+}
+
+func TestFolderListStatusCombinesProbes(t *testing.T) {
+	policy := mockPolicy()
+	policy.SelectedFolder = 5 * time.Second
+	policy.OtherFolder = 350 * time.Millisecond
+	policy.FolderListFresh = 150 * time.Millisecond
+	policy.InboxPoll = 5 * time.Second
+	policy.InboxIdleSafety = 5 * time.Second
+	policy.IdleWait = 5 * time.Second
+	env := newSyncEnv(t,
+		[]string{"IMAP4rev1", "CONDSTORE", "LIST-STATUS"}, false, false,
+		map[string][]imapmock.Message{
+			"INBOX":   {mockMessage("Inbox", "Inbox body")},
+			"Archive": {mockMessage("Archive", "Archive body")},
+			"Notes":   {mockMessage("Notes", "Notes body")},
+		}, policy)
+	waitUI(t, env.tt, "initial inbox", func() bool { return env.tt.HasText("Inbox") })
+	for _, folder := range []string{"Archive", "Notes", "INBOX"} {
+		label := folder
+		if folder == "Archive" {
+			label = "归档"
+		} else if folder == "INBOX" {
+			label = "收件箱"
+		}
+		if err := env.tt.Click(label); err != nil {
+			t.Fatal(err, env.tt.Texts())
+		}
+		waitUI(t, env.tt, "selected and cached "+folder, func() bool {
+			b := env.app.box.Peek()
+			return b.Folder == folder && len(b.Items) == 1 && env.app.status.Peek() == "同步完成"
+		})
+	}
+	env.srv.ResetCommands()
+	deadline := time.Now().Add(750 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		runtime.Gosched()
+		env.tt.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if countCommands(env.srv, "LIST", "RETURN", "STATUS") == 0 {
+		t.Fatalf("LIST-STATUS was not used: %v", env.srv.Commands())
+	}
+	if countCommands(env.srv, "STATUS") != 0 {
+		t.Fatalf("separate STATUS commands were issued despite combined LIST-STATUS: %v", env.srv.Commands())
+	}
+	if countCommands(env.srv, "EXAMINE", "ARCHIVE") != 0 || countCommands(env.srv, "EXAMINE", "NOTES") != 0 {
+		t.Fatalf("unchanged other folders were opened despite combined status: %v", env.srv.Commands())
+	}
+	checkClean(t, env.tt)
+}
+
+func TestManyOpenedFoldersBoundedLowFrequencyProbes(t *testing.T) {
+	messages := map[string][]imapmock.Message{
+		"INBOX": {mockMessage("Inbox", "Inbox body")},
+	}
+	for i := 1; i <= 15; i++ {
+		name := fmt.Sprintf("F%02d", i)
+		messages[name] = []imapmock.Message{mockMessage("Mail "+name, "Body "+name)}
+	}
+	policy := mockPolicy()
+	policy.SelectedFolder = 5 * time.Second
+	policy.OtherFolder = 200 * time.Millisecond
+	policy.InboxPoll = 5 * time.Second
+	policy.InboxIdleSafety = 5 * time.Second
+	policy.FolderListFresh = 10 * time.Second
+	env := newSyncEnv(t, []string{"IMAP4rev1", "CONDSTORE"}, false, false, messages, policy)
+	waitUI(t, env.tt, "initial inbox", func() bool { return env.tt.HasText("Inbox") })
+	for i := 1; i <= 15; i++ {
+		name := fmt.Sprintf("F%02d", i)
+		if i == 14 {
+			env.tt.Scroll(ui.Point{X: 100, Y: 400}, 0, 180)
+			env.tt.Frame()
+		}
+		if err := env.tt.Click(name); err != nil {
+			t.Fatal(err, env.tt.Texts())
+		}
+		waitUI(t, env.tt, "cached "+name, func() bool {
+			return env.app.box.Peek().Folder == name && env.tt.HasText("Mail "+name)
+		})
+	}
+	env.app.open(env.ac, "INBOX")
+	waitUI(t, env.tt, "inbox selected after sweep", func() bool { return env.app.box.Peek().Folder == "INBOX" })
+	env.srv.ResetCommands()
+	unique := func() int {
+		n := 0
+		for i := 1; i <= 15; i++ {
+			if countCommands(env.srv, "STATUS", fmt.Sprintf("F%02d", i)) > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	waitUI(t, env.tt, "bounded low-frequency folder probes", func() bool {
+		return unique() >= maxTrackedFolders-1
+	})
+	if got := unique(); got > maxTrackedFolders-1 {
+		t.Fatalf("all opened folders stayed in the background set: %d unique STATUS folders", got)
+	}
+	if total := countCommands(env.srv, "STATUS"); total > 3*(maxTrackedFolders-1) {
+		t.Fatalf("opening many folders produced a probe storm: %d STATUS commands", total)
+	}
+	for i := 1; i <= 15; i++ {
+		name := fmt.Sprintf("F%02d", i)
+		if countCommands(env.srv, "EXAMINE", name) != 0 {
+			t.Fatalf("unchanged folder %s was opened by background probing: %v", name, env.srv.Commands())
+		}
+	}
+	checkClean(t, env.tt)
+}
+
+func TestPrefetchYieldsToManualRefreshWithoutReconnect(t *testing.T) {
+	env := newSyncEnv(t,
+		[]string{"IMAP4rev1", "CONDSTORE"}, false, true,
+		map[string][]imapmock.Message{"INBOX": {
+			mockMessage("Prefetch one", "Body one"),
+			mockMessage("Prefetch two", "Body two"),
+			mockMessage("Prefetch three", "Body three"),
+		}},
+		mockPolicy())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	env.srv.SetHook(func(rest string) error {
+		upper := strings.ToUpper(rest)
+		if strings.HasPrefix(upper, "UID FETCH") && strings.Contains(upper, "BODY.PEEK") {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		return nil
+	})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	waitUI(t, env.tt, "sync and prefetch starts", func() bool {
+		select {
+		case <-entered:
+			return true
+		default:
+			return false
+		}
+	})
+	env.srv.Append("INBOX", mockMessage("Manual priority", "Manual body"))
+	before := len(env.srv.Commands())
+	if err := env.tt.Click("刷新"); err != nil {
+		t.Fatal(err, env.tt.Texts())
+	}
+	env.srv.SetHook(nil)
+	close(release)
+	waitUILimit(t, env.tt, "manual refresh runs before remaining prefetch", 2*time.Second, func() bool {
+		b := env.app.box.Peek()
+		if len(b.Items) != 4 || b.Items[0].Subject != "Manual priority" {
+			return false
+		}
+		commands := env.srv.Commands()[before:]
+		bodyIndex := -1
+		examIndex := -1
+		for i, cmd := range commands {
+			upper := strings.ToUpper(cmd)
+			if examIndex < 0 && strings.HasPrefix(upper, "EXAMINE") && strings.Contains(upper, "INBOX") {
+				examIndex = i
+			}
+			if examIndex >= 0 && strings.HasPrefix(upper, "UID FETCH") && strings.Contains(upper, "BODY.PEEK") {
+				bodyIndex = i
+				break
+			}
+		}
+		return examIndex >= 0 && bodyIndex > examIndex
+	})
+	// Remaining body work resumes on the same session after the manual pass.
+	waitUI(t, env.tt, "prefetch resumes and caches all bodies", func() bool {
+		page, err := env.disk.Load(t.Context(), env.ac, "INBOX", 0, 10)
+		if err != nil || len(page.Items) != 4 {
+			return false
+		}
+		for _, item := range page.Items {
+			if !item.Cached {
+				return false
+			}
+		}
+		return true
+	})
+	if env.srv.CommandCount("LOGIN") != 1 {
+		t.Fatalf("prefetch yield/restart opened another connection: %v", env.srv.Commands())
 	}
 	checkClean(t, env.tt)
 }

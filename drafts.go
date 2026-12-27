@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	draftSaveDelay    = 800 * time.Millisecond
+	draftSaveDelay    = time.Duration(mc.DefaultDraftDebounceMilliseconds) * time.Millisecond
 	chooseSenderLabel = "请选择发件身份"
 )
 
@@ -140,6 +140,26 @@ func (a *app) reportDraftProblem(msg string) {
 	a.win.Post(func() { a.status.Set(msg) })
 }
 
+func (a *app) draftDebounce() time.Duration {
+	if a.config == nil {
+		return draftSaveDelay
+	}
+	cfg := a.config.Peek()
+	if cfg == nil {
+		return draftSaveDelay
+	}
+	ms := cfg.EffectiveSync().DraftDebounceMilliseconds
+	return time.Duration(ms) * time.Millisecond
+}
+
+func (a *app) rescheduleDraftSaves() {
+	for _, c := range a.composers {
+		if c != nil {
+			c.rescheduleDraftSave()
+		}
+	}
+}
+
 func (c *composer) windowTitle() string {
 	mode := c.mode
 	if mode == "" {
@@ -213,7 +233,23 @@ func (c *composer) draftChanged() {
 	if c.app.disk == nil || c.ctx == nil {
 		return
 	}
-	c.saveTimer = c.ctx.After(draftSaveDelay, func() {
+	c.saveTimer = c.ctx.After(c.app.draftDebounce(), func() {
+		c.saveTimer = nil
+		c.flushDraft()
+	})
+}
+
+// rescheduleDraftSave applies a changed debounce delay to an edit that is
+// already waiting. Forced flushes (close, send, discard) still bypass it.
+func (c *composer) rescheduleDraftSave() {
+	if c.saveTimer == nil || c.finished || c.allowClose || c.closed {
+		return
+	}
+	c.cancelSaveTimer()
+	if c.app.disk == nil || c.ctx == nil {
+		return
+	}
+	c.saveTimer = c.ctx.After(c.app.draftDebounce(), func() {
 		c.saveTimer = nil
 		c.flushDraft()
 	})

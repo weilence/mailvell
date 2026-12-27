@@ -534,7 +534,9 @@ func (s *Server) handle(c *clientConn, r *bufio.Reader, tag, rest string) error 
 		_ = c.writeLine("* BYE mock logging out\r\n")
 		return c.writeLine(tag + " OK LOGOUT completed\r\n")
 	case strings.HasPrefix(upper, "LIST ") || strings.HasPrefix(upper, "LSUB "):
-		return s.handleList(c, tag)
+		return s.handleList(c, tag, rest)
+	case strings.HasPrefix(upper, "STATUS "):
+		return s.handleStatus(c, tag, rest)
 	case strings.HasPrefix(upper, "EXAMINE ") || strings.HasPrefix(upper, "SELECT "):
 		return s.handleSelect(c, tag, rest, strings.HasPrefix(upper, "EXAMINE "))
 	case strings.HasPrefix(upper, "UID FETCH "):
@@ -559,7 +561,50 @@ func (s *Server) handle(c *clientConn, r *bufio.Reader, tag, rest string) error 
 	}
 }
 
-func (s *Server) handleList(c *clientConn, tag string) error {
+func unseenCount(msg *Message) uint32 {
+	for _, flag := range msg.Flags {
+		if strings.EqualFold(flag, `\Seen`) {
+			return 0
+		}
+	}
+	return 1
+}
+
+func (s *Server) statusLineLocked(name string, m *mailbox, includeModSeq bool) string {
+	var unseen uint32
+	for _, msg := range m.messages {
+		unseen += unseenCount(msg)
+	}
+	line := fmt.Sprintf("* STATUS %s (MESSAGES %d UIDNEXT %d UIDVALIDITY %d UNSEEN %d",
+		quote(name), len(m.messages), m.nextUID, m.validity, unseen)
+	if includeModSeq && !s.opts.NoModSeq && !s.opts.OmitModSeq {
+		line += fmt.Sprintf(" HIGHESTMODSEQ %d", m.highestMod)
+	}
+	return line + ")\r\n"
+}
+
+func (s *Server) handleStatus(c *clientConn, tag, rest string) error {
+	args := rest[len("STATUS "):]
+	name := parseMailbox(args)
+	upper := strings.ToUpper(args)
+	s.mu.Lock()
+	m := s.mailboxes[name]
+	if m == nil {
+		s.mu.Unlock()
+		return c.writeLine(tag + " NO [NONEXISTENT] no such mailbox\r\n")
+	}
+	line := s.statusLineLocked(name, m, strings.Contains(upper, "HIGHESTMODSEQ"))
+	s.mu.Unlock()
+	if err := c.writeLine(line); err != nil {
+		return err
+	}
+	return c.writeLine(tag + " OK STATUS completed\r\n")
+}
+
+func (s *Server) handleList(c *clientConn, tag, rest string) error {
+	upper := strings.ToUpper(rest)
+	returnStatus := strings.Contains(upper, "RETURN") && strings.Contains(upper, "STATUS")
+	includeModSeq := returnStatus && strings.Contains(upper, "HIGHESTMODSEQ")
 	s.mu.Lock()
 	names := make([]string, 0, len(s.mailboxes))
 	for name := range s.mailboxes {
@@ -569,6 +614,9 @@ func (s *Server) handleList(c *clientConn, tag string) error {
 	lines := make([]string, 0, len(names))
 	for _, name := range names {
 		lines = append(lines, "* LIST () \"/\" "+quote(name)+"\r\n")
+		if returnStatus {
+			lines = append(lines, s.statusLineLocked(name, s.mailboxes[name], includeModSeq))
+		}
 	}
 	s.mu.Unlock()
 	for _, line := range lines {

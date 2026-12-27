@@ -138,6 +138,8 @@ type app struct {
 	textSize             *ui.Signal[string]
 	prefsOpen            *ui.Signal[bool]
 	storageOpen          *ui.Signal[bool]
+	syncOpen             *ui.Signal[bool]
+	syncPanel            *syncSettingsPanel
 	cachePanels          map[string]*cachePanel
 	cacheQueue           []string
 	cacheSaving          bool
@@ -216,6 +218,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 		textSize:        ui.NewSignal(defaultTextSize),
 		prefsOpen:       ui.NewSignal(false),
 		storageOpen:     ui.NewSignal(false),
+		syncOpen:        ui.NewSignal(false),
 		cachePanels:     map[string]*cachePanel{},
 		queuePending:    ui.NewSignal(0),
 		queueFailed:     ui.NewSignal(0),
@@ -342,6 +345,7 @@ func (a *app) openNow(ac mc.Account, folder string, force bool) {
 		expanded.Set(true)
 	}
 	b := &mailbox{Account: ac, Folder: folder}
+	oldBox := a.box.Peek()
 	a.syncFailed.Set(false)
 	hadCached := false
 	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil {
@@ -352,8 +356,8 @@ func (a *app) openNow(ac mc.Account, folder string, force bool) {
 	// per-account cache settings and prefetch windows take effect immediately.
 	b.Account = ac
 	b.Folders = a.directories[ac.ID]
-	if old := a.box.Peek(); old.Account.ID == ac.ID && old.Account.Incoming == ac.Incoming {
-		b.Folders = old.Folders
+	if oldBox.Account.ID == ac.ID && oldBox.Account.Incoming == ac.Incoming {
+		b.Folders = oldBox.Folders
 	}
 	a.chosen.Set(key{})
 	a.message.Set(nil)
@@ -371,6 +375,12 @@ func (a *app) openNow(ac mc.Account, folder string, force bool) {
 	}
 	if a.queuePending.Peek() > 0 {
 		a.kickQueue()
+	}
+	if a.syncs != nil {
+		if oldBox.Account.ID != "" && oldBox.Account.ID != ac.ID {
+			a.syncs.setSelected(oldBox.Account.ID, "")
+		}
+		a.syncs.setSelected(ac.ID, folder)
 	}
 	a.requestFolderSync(ac, folder, force)
 }
@@ -411,7 +421,7 @@ func (a *app) sync(more bool) {
 	a.status.Set("同步…")
 	if more {
 		a.syncs.request(b.Account.ID, b.Folder, folderSyncRequest{
-			more: true, offset: len(b.Items), keep: len(b.Items),
+			more: true, offset: len(b.Items), keep: len(b.Items), priority: 3,
 		})
 		return
 	}

@@ -17,7 +17,10 @@ import (
 // syncPolicy keeps background timing explicit and testable. Folder message
 // freshness and folder-list metadata freshness are deliberately separate.
 type syncPolicy struct {
-	FolderFresh     time.Duration
+	InboxIdleSafety time.Duration
+	InboxPoll       time.Duration
+	SelectedFolder  time.Duration
+	OtherFolder     time.Duration
 	FolderListFresh time.Duration
 	JobTimeout      time.Duration
 	BackoffBase     time.Duration
@@ -26,13 +29,20 @@ type syncPolicy struct {
 }
 
 func defaultSyncPolicy() syncPolicy {
+	return syncPolicyFromSettings(mc.DefaultSyncSettings())
+}
+
+func syncPolicyFromSettings(settings mc.SyncSettings) syncPolicy {
 	return syncPolicy{
-		FolderFresh:     3 * time.Minute,
-		FolderListFresh: 15 * time.Minute,
-		JobTimeout:      3 * time.Minute,
-		BackoffBase:     5 * time.Second,
-		BackoffMax:      5 * time.Minute,
-		IdleWait:        20 * time.Minute,
+		InboxIdleSafety: time.Duration(settings.InboxIdleSafetySeconds) * time.Second,
+		InboxPoll:       time.Duration(settings.InboxPollSeconds) * time.Second,
+		SelectedFolder:  time.Duration(settings.SelectedFolderSeconds) * time.Second,
+		OtherFolder:     time.Duration(settings.OtherFolderSeconds) * time.Second,
+		FolderListFresh: time.Duration(settings.FolderListSeconds) * time.Second,
+		JobTimeout:      time.Duration(settings.JobTimeoutSeconds) * time.Second,
+		BackoffBase:     time.Duration(settings.BackoffBaseSeconds) * time.Second,
+		BackoffMax:      time.Duration(settings.BackoffMaxSeconds) * time.Second,
+		IdleWait:        time.Duration(settings.IdleWaitSeconds) * time.Second,
 	}
 }
 
@@ -40,19 +50,33 @@ type syncCoordinator struct {
 	app     *app
 	ctx     context.Context
 	cancel  context.CancelFunc
-	policy  syncPolicy
 	mu      sync.Mutex
 	workers map[string]*accountSyncWorker
 	stopped atomic.Bool
 	wg      sync.WaitGroup
+	// policyOverride is used by deterministic tests. Production workers read
+	// the latest persisted settings from queueCfg on every decision.
+	policyOverride *syncPolicy
 }
 
 func newSyncCoordinator(a *app) *syncCoordinator {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &syncCoordinator{
-		app: a, ctx: ctx, cancel: cancel, policy: defaultSyncPolicy(),
+		app: a, ctx: ctx, cancel: cancel,
 		workers: make(map[string]*accountSyncWorker),
 	}
+}
+
+func (c *syncCoordinator) policyNow() syncPolicy {
+	if c != nil && c.policyOverride != nil {
+		return *c.policyOverride
+	}
+	if c != nil && c.app != nil {
+		if cfg := c.app.queueCfg.Load(); cfg != nil {
+			return syncPolicyFromSettings(cfg.EffectiveSync())
+		}
+	}
+	return defaultSyncPolicy()
 }
 
 func (c *syncCoordinator) stop() {
@@ -122,6 +146,17 @@ func (c *syncCoordinator) configChanged(oldCfg, newCfg mc.Config) {
 			}
 		}
 	}
+	if oldCfg.EffectiveSync() != newCfg.EffectiveSync() {
+		c.mu.Lock()
+		workers := make([]*accountSyncWorker, 0, len(c.workers))
+		for _, w := range c.workers {
+			workers = append(workers, w)
+		}
+		c.mu.Unlock()
+		for _, w := range workers {
+			w.applyPolicyChange()
+		}
+	}
 }
 
 func (c *syncCoordinator) ensureWorker(accountID string) *accountSyncWorker {
@@ -141,14 +176,14 @@ func (c *syncCoordinator) ensureWorker(accountID string) *accountSyncWorker {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
-	policy := c.policy
 	w := &accountSyncWorker{
 		app: c.app, accountID: accountID, ctx: ctx, cancel: cancel,
-		policy: policy, wake: make(chan struct{}, 1),
+		wake:     make(chan struct{}, 1),
 		requests: make(map[string]folderSyncRequest),
 		watched:  make(map[string]bool),
 		loaded:   make(map[string]int),
 		states:   make(map[string]*folderSyncState),
+		access:   make(map[string]uint64),
 	}
 	c.workers[accountID] = w
 	c.wg.Add(1)
@@ -157,6 +192,27 @@ func (c *syncCoordinator) ensureWorker(accountID string) *accountSyncWorker {
 		w.run()
 	}()
 	return w
+}
+
+// setSelected records which folder is currently visible for an account. The
+// previous folder is downgraded immediately to its low-frequency role, and
+// other accounts are explicitly cleared when the UI switches accounts.
+func (c *syncCoordinator) setSelected(accountID, folder string) {
+	if c == nil || accountID == "" || c.stopped.Load() {
+		return
+	}
+	c.mu.Lock()
+	w := c.workers[accountID]
+	c.mu.Unlock()
+	if w == nil {
+		if folder == "" {
+			return
+		}
+		w = c.ensureWorker(accountID)
+	}
+	if w != nil {
+		w.setSelected(folder)
+	}
 }
 
 func (c *syncCoordinator) request(accountID, folder string, req folderSyncRequest) {
@@ -177,6 +233,7 @@ type folderSyncRequest struct {
 	offset       int
 	keep         int
 	seq          uint64
+	priority     int
 }
 
 type folderSyncState struct {
@@ -192,24 +249,43 @@ type accountSyncWorker struct {
 	accountID string
 	ctx       context.Context
 	cancel    context.CancelFunc
-	policy    syncPolicy
 	wake      chan struct{}
 
 	mu       sync.Mutex
 	nextSeq  uint64
+	access   map[string]uint64
+	accessID uint64
 	requests map[string]folderSyncRequest
 	watched  map[string]bool
 	loaded   map[string]int
 	states   map[string]*folderSyncState
 	inflight string
+	selected string
+	wakeAt   time.Time
 
-	session         *mc.Session
-	foldersAt       time.Time
-	foldersNext     time.Time
-	foldersErr      error
-	foldersFailures int
-	idleBroken      bool
+	session           *mc.Session
+	foldersAt         time.Time
+	foldersFailedAt   time.Time
+	foldersNext       time.Time
+	foldersErr        error
+	foldersFailures   int
+	idleRejected      atomic.Bool
+	idleUsable        atomic.Bool
+	prefetchQueue     []prefetchTask
+	prefetchSeq       uint64
+	prefetchCancel    context.CancelFunc
+	prefetchActiveKey string
 }
+
+type prefetchTask struct {
+	folder string
+	items  []mc.Summary
+	seq    uint64
+}
+
+const (
+	maxTrackedFolders = 12
+)
 
 func (w *accountSyncWorker) signal() {
 	select {
@@ -218,16 +294,129 @@ func (w *accountSyncWorker) signal() {
 	}
 }
 
-func (w *accountSyncWorker) addRequest(folder string, req folderSyncRequest) {
-	w.mu.Lock()
+func (w *accountSyncWorker) policyNow() syncPolicy {
+	if w != nil && w.app != nil && w.app.syncs != nil {
+		return w.app.syncs.policyNow()
+	}
+	return defaultSyncPolicy()
+}
+
+func (w *accountSyncWorker) intervalForLocked(folder string, p syncPolicy) time.Duration {
+	if folder == w.selected {
+		return p.SelectedFolder
+	}
+	if folder == "INBOX" {
+		if w.idleUsable.Load() {
+			return p.InboxIdleSafety
+		}
+		return p.InboxPoll
+	}
+	return p.OtherFolder
+}
+
+func (w *accountSyncWorker) trackLocked(folder string) {
+	if folder == "" {
+		return
+	}
 	w.watched[folder] = true
+	w.accessID++
+	w.access[folder] = w.accessID
+	for len(w.watched) > maxTrackedFolders {
+		victim := ""
+		var oldest uint64
+		for candidate := range w.watched {
+			if candidate == "INBOX" || candidate == w.selected || candidate == w.inflight {
+				continue
+			}
+			if _, pending := w.requests[candidate]; pending {
+				continue
+			}
+			if victim == "" || w.access[candidate] < oldest {
+				victim, oldest = candidate, w.access[candidate]
+			}
+		}
+		if victim == "" {
+			break
+		}
+		delete(w.watched, victim)
+		delete(w.access, victim)
+	}
+}
+
+func (w *accountSyncWorker) setSelected(folder string) {
+	p := w.policyNow()
+	now := time.Now()
+	w.mu.Lock()
+	if w.selected == folder {
+		w.mu.Unlock()
+		return
+	}
+	oldSelected := w.selected
+	w.selected = folder
+	if folder != "" {
+		w.trackLocked(folder)
+	}
+	wakeAt := w.wakeAt
+	w.mu.Unlock()
+	// A newly selected folder becomes high-frequency immediately. If it is
+	// stale under the selected role, addRequest queues one pass; if it is
+	// still fresh, no IMAP wake is generated for rapid cached switches.
+	if folder != "" {
+		w.addRequest(folder, folderSyncRequest{priority: 2})
+	}
+	w.mu.Lock()
+	p = w.policyNow()
+	shouldWake := false
+	for _, candidate := range []string{folder, oldSelected} {
+		if candidate == "" {
+			continue
+		}
+		interval := w.intervalForLocked(candidate, p)
+		due := folderDue(w.states[candidate], now, interval)
+		threshold := time.Second
+		if interval/4 < threshold {
+			threshold = interval / 4
+		}
+		if !due.After(now) {
+			shouldWake = true
+		} else if !wakeAt.IsZero() && due.Before(wakeAt) && wakeAt.Sub(due) > threshold {
+			shouldWake = true
+		}
+	}
+	w.mu.Unlock()
+	if shouldWake {
+		w.signal()
+	}
+}
+
+func (w *accountSyncWorker) applyPolicyChange() {
+	p := w.policyNow()
+	w.mu.Lock()
+	for _, st := range w.states {
+		if st.lastError != nil && !st.lastAttempt.IsZero() {
+			st.nextAttempt = st.lastAttempt.Add(backoffDuration(p, st.failures))
+		}
+	}
+	if w.foldersErr != nil && !w.foldersFailedAt.IsZero() {
+		w.foldersNext = w.foldersFailedAt.Add(backoffDuration(p, w.foldersFailures))
+	}
+	w.mu.Unlock()
+	// Wake an IDLE wait once so it recomputes the next due time with the new
+	// settings. The session and pending requests remain intact.
+	w.signal()
+}
+
+func (w *accountSyncWorker) addRequest(folder string, req folderSyncRequest) {
+	p := w.policyNow()
+	w.mu.Lock()
+	w.trackLocked(folder)
 	if req.keep > w.loaded[folder] {
 		w.loaded[folder] = req.keep
 	}
 	if !req.force && !req.more {
 		if st := w.states[folder]; st != nil {
 			now := time.Now()
-			if st.lastError == nil && !st.lastSuccess.IsZero() && now.Before(st.lastSuccess.Add(w.policy.FolderFresh)) {
+			if st.lastError == nil && !st.lastSuccess.IsZero() && now.Before(st.lastSuccess.Add(w.intervalForLocked(folder, p))) {
 				w.mu.Unlock()
 				return
 			}
@@ -247,6 +436,9 @@ func (w *accountSyncWorker) addRequest(folder string, req folderSyncRequest) {
 		if req.keep > old.keep {
 			old.keep = req.keep
 		}
+		if req.priority > old.priority {
+			old.priority = req.priority
+		}
 		w.requests[folder] = old
 	} else if w.inflight == folder && !req.force && !req.more {
 		// The pass already running for this folder will leave it fresh.
@@ -256,6 +448,10 @@ func (w *accountSyncWorker) addRequest(folder string, req folderSyncRequest) {
 		w.nextSeq++
 		req.seq = w.nextSeq
 		w.requests[folder] = req
+	}
+	if w.prefetchCancel != nil {
+		// Yield a background body batch to a real folder request.
+		w.prefetchCancel()
 	}
 	w.mu.Unlock()
 	w.signal()
@@ -279,20 +475,21 @@ func (w *accountSyncWorker) run() {
 			return
 		}
 		now := time.Now()
-		if folder, req, ok := w.takeReady(now); ok {
-			w.execute(folder, req)
-			continue
-		}
-		if due, _ := w.folderListDue(now); due {
-			w.refreshFoldersOnly()
+		if task, ok := w.nextTask(now); ok {
+			w.clearWakeAt()
+			w.executeTask(task)
 			continue
 		}
 		wait := w.nextWait(now)
 		if wait <= 0 {
 			wait = time.Millisecond
 		}
+		w.mu.Lock()
+		w.wakeAt = now.Add(wait)
+		w.mu.Unlock()
 		if w.canIdle() {
 			w.waitIdle(wait)
+			w.clearWakeAt()
 			continue
 		}
 		timer := time.NewTimer(wait)
@@ -304,17 +501,60 @@ func (w *accountSyncWorker) run() {
 			timer.Stop()
 		case <-timer.C:
 		}
+		w.clearWakeAt()
 	}
 }
 
-func (w *accountSyncWorker) takeReady(now time.Time) (string, folderSyncRequest, bool) {
+type syncTaskKind int
+
+const (
+	taskFolder syncTaskKind = iota
+	taskFolderList
+	taskPrefetch
+)
+
+type syncTask struct {
+	kind   syncTaskKind
+	folder string
+	req    folderSyncRequest
+	items  []mc.Summary
+}
+
+func (w *accountSyncWorker) clearWakeAt() {
+	w.mu.Lock()
+	w.wakeAt = time.Time{}
+	w.mu.Unlock()
+}
+
+func (w *accountSyncWorker) nextTask(now time.Time) (syncTask, bool) {
+	if folder, req, ok := w.takeRequest(); ok {
+		return syncTask{kind: taskFolder, folder: folder, req: req}, true
+	}
+	dueFolder, dueAt, req, hasFolder := w.takeDueFolder(now)
+	dueList, listAt := w.folderListDue(now)
+	if dueList && (!hasFolder || !listAt.After(dueAt)) {
+		if hasFolder {
+			w.clearInflight(dueFolder)
+		}
+		return syncTask{kind: taskFolderList}, true
+	}
+	if hasFolder {
+		return syncTask{kind: taskFolder, folder: dueFolder, req: req}, true
+	}
+	if folder, items, ok := w.takePrefetch(); ok {
+		return syncTask{kind: taskPrefetch, folder: folder, items: items}, true
+	}
+	return syncTask{}, false
+}
+
+func (w *accountSyncWorker) takeRequest() (string, folderSyncRequest, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var chosen string
 	var req folderSyncRequest
 	found := false
 	for folder, r := range w.requests {
-		if !found || r.seq < req.seq {
+		if !found || r.priority > req.priority || (r.priority == req.priority && r.seq < req.seq) {
 			chosen, req, found = folder, r, true
 		}
 	}
@@ -326,14 +566,25 @@ func (w *accountSyncWorker) takeReady(now time.Time) (string, folderSyncRequest,
 		}
 		return chosen, req, true
 	}
+	return "", folderSyncRequest{}, false
+}
+
+func (w *accountSyncWorker) takeDueFolder(now time.Time) (string, time.Time, folderSyncRequest, bool) {
+	p := w.policyNow()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var chosen string
 	var dueAt time.Time
+	var req folderSyncRequest
+	found := false
 	for folder := range w.watched {
 		st := w.states[folder]
-		due := folderDue(st, now, w.policy.FolderFresh)
+		due := folderDue(st, now, w.intervalForLocked(folder, p))
 		if due.After(now) {
 			continue
 		}
-		if !found || due.Before(dueAt) || (due.Equal(dueAt) && folder < chosen) {
+		if !found || due.Before(dueAt) || (due.Equal(dueAt) && folderPriority(folder, w.selected) < folderPriority(chosen, w.selected)) ||
+			(due.Equal(dueAt) && folderPriority(folder, w.selected) == folderPriority(chosen, w.selected) && folder < chosen) {
 			chosen, dueAt, found = folder, due, true
 			req = folderSyncRequest{keep: w.loaded[folder]}
 			if st != nil && st.lastError != nil {
@@ -344,9 +595,19 @@ func (w *accountSyncWorker) takeReady(now time.Time) (string, folderSyncRequest,
 	}
 	if found {
 		w.inflight = chosen
-		return chosen, req, true
+		return chosen, dueAt, req, true
 	}
-	return "", folderSyncRequest{}, false
+	return "", time.Time{}, folderSyncRequest{}, false
+}
+
+func folderPriority(folder, selected string) int {
+	if folder == "INBOX" {
+		return 0
+	}
+	if folder == selected {
+		return 1
+	}
+	return 2
 }
 
 func folderDue(st *folderSyncState, now time.Time, fresh time.Duration) time.Time {
@@ -386,6 +647,7 @@ func (w *accountSyncWorker) loadedCount(folder string) int {
 }
 
 func (w *accountSyncWorker) recordFailure(folder string, err error, now time.Time) {
+	p := w.policyNow()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	st := w.states[folder]
@@ -396,7 +658,7 @@ func (w *accountSyncWorker) recordFailure(folder string, err error, now time.Tim
 	st.lastAttempt = now
 	st.lastError = err
 	st.failures++
-	st.nextAttempt = now.Add(w.backoff(st.failures))
+	st.nextAttempt = now.Add(backoffDuration(p, st.failures))
 }
 
 func (w *accountSyncWorker) recordSuccess(folder string, now time.Time) {
@@ -415,18 +677,22 @@ func (w *accountSyncWorker) recordSuccess(folder string, now time.Time) {
 }
 
 func (w *accountSyncWorker) backoff(failures int) time.Duration {
-	delay := w.policy.BackoffBase
+	return backoffDuration(w.policyNow(), failures)
+}
+
+func backoffDuration(p syncPolicy, failures int) time.Duration {
+	delay := p.BackoffBase
 	if delay <= 0 {
 		delay = time.Second
 	}
 	for i := 1; i < failures; i++ {
 		delay *= 2
-		if w.policy.BackoffMax > 0 && delay >= w.policy.BackoffMax {
+		if p.BackoffMax > 0 && delay >= p.BackoffMax {
 			break
 		}
 	}
-	if w.policy.BackoffMax > 0 && delay > w.policy.BackoffMax {
-		delay = w.policy.BackoffMax
+	if p.BackoffMax > 0 && delay > p.BackoffMax {
+		delay = p.BackoffMax
 	}
 	return delay
 }
@@ -441,7 +707,7 @@ func (w *accountSyncWorker) folderListDue(now time.Time) (bool, time.Time) {
 	if w.foldersAt.IsZero() {
 		return true, now
 	}
-	next := w.foldersAt.Add(w.policy.FolderListFresh)
+	next := w.foldersAt.Add(w.policyNow().FolderListFresh)
 	return !now.Before(next), next
 }
 
@@ -452,13 +718,14 @@ func (w *accountSyncWorker) nextWait(now time.Time) time.Duration {
 			earliest = t
 		}
 	}
+	p := w.policyNow()
 	w.mu.Lock()
 	if len(w.requests) > 0 {
 		w.mu.Unlock()
 		return time.Millisecond
 	}
 	for folder := range w.watched {
-		consider(folderDue(w.states[folder], now, w.policy.FolderFresh))
+		consider(folderDue(w.states[folder], now, w.intervalForLocked(folder, p)))
 	}
 	w.mu.Unlock()
 	if due, next := w.folderListDue(now); due {
@@ -467,8 +734,8 @@ func (w *accountSyncWorker) nextWait(now time.Time) time.Duration {
 		consider(next)
 	}
 	if earliest.IsZero() {
-		if w.policy.FolderFresh > 0 {
-			return w.policy.FolderFresh
+		if p.SelectedFolder > 0 {
+			return p.SelectedFolder
 		}
 		return time.Minute
 	}
@@ -484,6 +751,7 @@ func (w *accountSyncWorker) newSession(ac mc.Account) error {
 		return err
 	}
 	w.session = session
+	w.idleUsable.Store(session.SupportsIdle() && !w.idleRejected.Load())
 	return nil
 }
 
@@ -492,6 +760,7 @@ func (w *accountSyncWorker) dropSession() {
 		_ = w.session.Close()
 		w.session = nil
 	}
+	w.idleUsable.Store(false)
 }
 
 type localCacheError struct{ err error }
@@ -522,19 +791,31 @@ type folderUpdate struct {
 	more    bool
 }
 
+func (w *accountSyncWorker) executeTask(task syncTask) {
+	switch task.kind {
+	case taskFolder:
+		w.execute(task.folder, task.req)
+	case taskFolderList:
+		w.refreshFoldersOnly()
+	case taskPrefetch:
+		w.runPrefetchTask(task.folder, task.items)
+	}
+}
+
 func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 	defer w.clearInflight(folder)
 	ac, ok := w.currentAccount()
 	if !ok {
 		return
 	}
+	p := w.policyNow()
 	now := time.Now()
 	if !req.more && !req.force {
 		w.mu.Lock()
 		st := w.states[folder]
 		skip := false
 		if st != nil {
-			if st.lastError == nil && !st.lastSuccess.IsZero() && now.Before(st.lastSuccess.Add(w.policy.FolderFresh)) {
+			if st.lastError == nil && !st.lastSuccess.IsZero() && now.Before(st.lastSuccess.Add(w.intervalForLocked(folder, p))) {
 				skip = true
 			}
 			if st.lastError != nil && now.Before(st.nextAttempt) {
@@ -546,7 +827,7 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 			return
 		}
 	}
-	jobCtx, cancel := context.WithTimeout(w.ctx, w.policy.JobTimeout)
+	jobCtx, cancel := context.WithTimeout(w.ctx, p.JobTimeout)
 	defer cancel()
 	if w.session == nil {
 		if err := w.newSession(ac); err != nil {
@@ -565,6 +846,20 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 	if due, _ := w.folderListDue(now); req.foldersForce || due {
 		folderListErr = w.refreshFolders(jobCtx, ac)
 	}
+	w.mu.Lock()
+	selected := w.selected
+	w.mu.Unlock()
+	if !req.more && !req.force && folder != "INBOX" && folder != selected {
+		skip, err := w.probeOtherFolder(jobCtx, ac, folder)
+		if err == nil && skip {
+			// STATUS proved UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ are
+			// unchanged for this non-selected folder. No EXAMINE is needed.
+			w.recordSuccess(folder, time.Now())
+			return
+		}
+		// A status error or any difference falls through to the normal
+		// EXAMINE-based incremental/full reconciliation.
+	}
 	update, err := w.syncFolder(jobCtx, ac, folder, req)
 	at := time.Now()
 	if err != nil {
@@ -579,12 +874,44 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 	w.setLoaded(folder, len(update.items))
 	w.postSuccess(update, folderListErr)
 	if !req.more {
-		w.maybePrefetch(ac, folder, update.items)
+		w.enqueuePrefetch(ac, folder, update.items)
 	}
 }
 
+// probeOtherFolder cheaply verifies a non-selected, non-INBOX folder. It
+// returns (true, nil) only when a reliable UIDVALIDITY+UIDNEXT+HIGHESTMODSEQ
+// baseline and matching STATUS prove that no message state changed. Any
+// missing CONDSTORE/NOMODSEQ/error returns false so the caller reconciles
+// flags reliably with EXAMINE instead of trusting MESSAGES/UNSEEN counts.
+func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account, folder string) (bool, error) {
+	if w.app.disk == nil || w.session == nil || !w.session.SupportsCondStore() {
+		return false, nil
+	}
+	state, ok, err := w.app.disk.State(ctx, ac, folder)
+	if err != nil {
+		return false, cacheError(err)
+	}
+	if !ok || state.Validity == 0 || state.UIDNext == 0 || state.HighestModSeq == 0 {
+		return false, nil
+	}
+	var status mc.FolderStatus
+	status, err = w.session.Status(ctx, folder)
+	if err != nil {
+		// Never treat a failed probe as "unchanged". Fall back to the
+		// complete EXAMINE path below.
+		return false, nil
+	}
+	if status.Validity == 0 || status.UIDNext == 0 || status.HighestModSeq == 0 {
+		return false, nil
+	}
+	unchanged := status.Validity == state.Validity &&
+		status.UIDNext == state.UIDNext &&
+		status.HighestModSeq == state.HighestModSeq
+	return unchanged, nil
+}
+
 func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) error {
-	folders, err := w.session.Folders(ctx)
+	folders, statuses, combined, err := w.session.FoldersWithStatus(ctx)
 	now := time.Now()
 	if err != nil {
 		w.recordFoldersFailure(err, now)
@@ -592,9 +919,13 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) e
 		return err
 	}
 	w.foldersAt = now
+	w.foldersFailedAt = time.Time{}
 	w.foldersNext = time.Time{}
 	w.foldersErr = nil
 	w.foldersFailures = 0
+	if combined {
+		w.reconcileFolderStatuses(ctx, ac, statuses, now)
+	}
 	w.postFolders(ac, folders)
 	if w.app.disk != nil {
 		if err = w.app.disk.SaveFolders(ctx, ac, folders); err != nil {
@@ -604,12 +935,58 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) e
 	return nil
 }
 
+// reconcileFolderStatuses consumes LIST-STATUS metadata immediately at the
+// probe timestamp. Unchanged folders are marked verified; any change, missing
+// CONDSTORE/NOMODSEQ baseline or incomplete status queues a safe EXAMINE pass.
+// Selected folders, INBOX and the currently executing folder are excluded.
+func (w *accountSyncWorker) reconcileFolderStatuses(ctx context.Context, ac mc.Account, statuses map[string]mc.FolderStatus, now time.Time) {
+	if len(statuses) == 0 || w.app.disk == nil {
+		return
+	}
+	w.mu.Lock()
+	selected := w.selected
+	inflight := w.inflight
+	var folders []string
+	for folder := range w.watched {
+		if folder == "INBOX" || folder == selected || folder == inflight {
+			continue
+		}
+		if _, ok := statuses[folder]; ok {
+			folders = append(folders, folder)
+		}
+	}
+	w.mu.Unlock()
+	for _, folder := range folders {
+		status := statuses[folder]
+		state, ok, err := w.app.disk.State(ctx, ac, folder)
+		if err != nil {
+			continue
+		}
+		reliable := ok && state.Validity != 0 && state.UIDNext != 0 && state.HighestModSeq != 0 &&
+			status.Validity != 0 && status.UIDNext != 0 && status.HighestModSeq != 0
+		if !reliable {
+			// Without CONDSTORE/NOMODSEQ or a complete baseline, LIST-STATUS
+			// counts cannot prove flags unchanged. Leave the folder to its
+			// own low-frequency EXAMINE/UID-FLAGS reconciliation deadline.
+			continue
+		}
+		if status.Validity == state.Validity &&
+			status.UIDNext == state.UIDNext && status.HighestModSeq == state.HighestModSeq {
+			w.recordSuccess(folder, now)
+			continue
+		}
+		// A reliable baseline plus a reliable differing status is actionable
+		// immediately, within the low-frequency folder role.
+		w.addRequest(folder, folderSyncRequest{force: true, priority: 1})
+	}
+}
+
 func (w *accountSyncWorker) refreshFoldersOnly() {
 	ac, ok := w.currentAccount()
 	if !ok {
 		return
 	}
-	jobCtx, cancel := context.WithTimeout(w.ctx, w.policy.JobTimeout)
+	jobCtx, cancel := context.WithTimeout(w.ctx, w.policyNow().JobTimeout)
 	defer cancel()
 	if w.session == nil {
 		if err := w.newSession(ac); err != nil {
@@ -627,7 +1004,8 @@ func (w *accountSyncWorker) refreshFoldersOnly() {
 func (w *accountSyncWorker) recordFoldersFailure(err error, now time.Time) {
 	w.foldersFailures++
 	w.foldersErr = err
-	w.foldersNext = now.Add(w.backoff(w.foldersFailures))
+	w.foldersFailedAt = now
+	w.foldersNext = now.Add(backoffDuration(w.policyNow(), w.foldersFailures))
 }
 
 func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folder string, req folderSyncRequest) (folderUpdate, error) {
@@ -732,11 +1110,12 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 }
 
 func (w *accountSyncWorker) waitIdle(wait time.Duration) {
-	if wait > w.policy.IdleWait {
-		wait = w.policy.IdleWait
+	p := w.policyNow()
+	if wait > p.IdleWait {
+		wait = p.IdleWait
 	}
 	if w.session.Selected() != "INBOX" {
-		selectCtx, cancel := context.WithTimeout(w.ctx, w.policy.JobTimeout)
+		selectCtx, cancel := context.WithTimeout(w.ctx, p.JobTimeout)
 		err := w.session.SelectReadOnly(selectCtx, "INBOX")
 		cancel()
 		if err != nil {
@@ -749,13 +1128,15 @@ func (w *accountSyncWorker) waitIdle(wait time.Duration) {
 		w.handleIdleError(err)
 		return
 	}
+	w.idleUsable.Store(true)
 	if event {
-		w.addRequest("INBOX", folderSyncRequest{force: true})
+		w.addRequest("INBOX", folderSyncRequest{force: true, priority: 3})
 	}
 }
 
 func (w *accountSyncWorker) canIdle() bool {
-	if w.session == nil || w.idleBroken || w.policy.IdleWait <= 0 || !w.session.SupportsIdle() {
+	p := w.policyNow()
+	if w.session == nil || w.idleRejected.Load() || !w.idleUsable.Load() || p.IdleWait <= 0 || !w.session.SupportsIdle() {
 		return false
 	}
 	w.mu.Lock()
@@ -769,17 +1150,18 @@ func (w *accountSyncWorker) handleIdleError(err error) {
 		return
 	}
 	if errors.Is(err, mc.ErrIdleUnsupported) {
-		w.idleBroken = true
-		w.dropSession()
+		w.idleRejected.Store(true)
+		w.idleUsable.Store(false)
 		return
 	}
 	var imapErr *imap.Error
 	if errors.As(err, &imapErr) {
 		// A server that advertises IDLE but rejects it falls back to polling.
-		w.idleBroken = true
-		w.dropSession()
+		w.idleRejected.Store(true)
+		w.idleUsable.Store(false)
 		return
 	}
+	w.idleUsable.Store(false)
 	w.dropSession()
 	w.recordFailure("INBOX", err, time.Now())
 }
@@ -945,8 +1327,12 @@ func (a *app) requestFolderSync(ac mc.Account, folder string, force bool) {
 	if box := a.box.Peek(); box.Account.ID == ac.ID && box.Folder == folder {
 		keep = len(box.Items)
 	}
+	priority := 2
+	if force {
+		priority = 3
+	}
 	a.syncs.request(ac.ID, folder, folderSyncRequest{
-		force: force, foldersForce: force, keep: keep,
+		force: force, foldersForce: force, keep: keep, priority: priority,
 	})
 }
 

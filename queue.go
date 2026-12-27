@@ -40,6 +40,9 @@ func (a *app) updateConfig(next mc.Config) {
 	if a.syncs != nil {
 		a.syncs.configChanged(old, next)
 	}
+	if old.EffectiveSync().DraftDebounceMilliseconds != next.EffectiveSync().DraftDebounceMilliseconds {
+		a.rescheduleDraftSaves()
+	}
 	a.kickQueue()
 }
 

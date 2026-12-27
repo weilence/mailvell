@@ -13,11 +13,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 )
 
 const service = "mailvell"
+
+// configWriteMu serializes read-modify-write updates to mailboxes.json across
+// concurrent cache-setting, account and sync-setting saves.
+var configWriteMu sync.Mutex
 
 type Endpoint struct {
 	Host     string
@@ -63,6 +68,112 @@ const (
 	// account has no explicit limit.
 	DefaultCacheLimit = int64(5 << 30)
 )
+
+// SyncSettings holds global background-sync timing and draft autosave
+// debounce. Durations are stored as integer seconds or milliseconds to keep
+// mailboxes.json readable and validation explicit.
+type SyncSettings struct {
+	InboxIdleSafetySeconds    int `json:"InboxIdleSafetySeconds,omitempty"`
+	InboxPollSeconds          int `json:"InboxPollSeconds,omitempty"`
+	SelectedFolderSeconds     int `json:"SelectedFolderSeconds,omitempty"`
+	OtherFolderSeconds        int `json:"OtherFolderSeconds,omitempty"`
+	FolderListSeconds         int `json:"FolderListSeconds,omitempty"`
+	IdleWaitSeconds           int `json:"IdleWaitSeconds,omitempty"`
+	BackoffBaseSeconds        int `json:"BackoffBaseSeconds,omitempty"`
+	BackoffMaxSeconds         int `json:"BackoffMaxSeconds,omitempty"`
+	JobTimeoutSeconds         int `json:"JobTimeoutSeconds,omitempty"`
+	DraftDebounceMilliseconds int `json:"DraftDebounceMilliseconds,omitempty"`
+}
+
+const (
+	DefaultInboxIdleSafetySeconds    = 15 * 60
+	DefaultInboxPollSeconds          = 3 * 60
+	DefaultSelectedFolderSeconds     = 3 * 60
+	DefaultOtherFolderSeconds        = 15 * 60
+	DefaultFolderListSeconds         = 15 * 60
+	DefaultIdleWaitSeconds           = 20 * 60
+	DefaultBackoffBaseSeconds        = 5
+	DefaultBackoffMaxSeconds         = 5 * 60
+	DefaultJobTimeoutSeconds         = 3 * 60
+	DefaultDraftDebounceMilliseconds = 800
+)
+
+// DefaultSyncSettings returns the documented defaults. The IDLE wait cap is
+// intentionally below the RFC-recommended 29 minutes.
+func DefaultSyncSettings() SyncSettings {
+	return SyncSettings{
+		InboxIdleSafetySeconds:    DefaultInboxIdleSafetySeconds,
+		InboxPollSeconds:          DefaultInboxPollSeconds,
+		SelectedFolderSeconds:     DefaultSelectedFolderSeconds,
+		OtherFolderSeconds:        DefaultOtherFolderSeconds,
+		FolderListSeconds:         DefaultFolderListSeconds,
+		IdleWaitSeconds:           DefaultIdleWaitSeconds,
+		BackoffBaseSeconds:        DefaultBackoffBaseSeconds,
+		BackoffMaxSeconds:         DefaultBackoffMaxSeconds,
+		JobTimeoutSeconds:         DefaultJobTimeoutSeconds,
+		DraftDebounceMilliseconds: DefaultDraftDebounceMilliseconds,
+	}
+}
+
+func effectiveSyncValue(v, def, lo, hi int) int {
+	if v < lo || v > hi {
+		return def
+	}
+	return v
+}
+
+// Effective returns defaults for missing, out-of-range or reversed values.
+// This keeps hand-edited or older mailboxes.json files safe without writing
+// migration code; new values still go through Validate before saving.
+func (s SyncSettings) Effective() SyncSettings {
+	d := DefaultSyncSettings()
+	out := SyncSettings{
+		InboxIdleSafetySeconds:    effectiveSyncValue(s.InboxIdleSafetySeconds, d.InboxIdleSafetySeconds, 30, 86400),
+		InboxPollSeconds:          effectiveSyncValue(s.InboxPollSeconds, d.InboxPollSeconds, 5, 86400),
+		SelectedFolderSeconds:     effectiveSyncValue(s.SelectedFolderSeconds, d.SelectedFolderSeconds, 5, 86400),
+		OtherFolderSeconds:        effectiveSyncValue(s.OtherFolderSeconds, d.OtherFolderSeconds, 10, 86400),
+		FolderListSeconds:         effectiveSyncValue(s.FolderListSeconds, d.FolderListSeconds, 10, 86400),
+		IdleWaitSeconds:           effectiveSyncValue(s.IdleWaitSeconds, d.IdleWaitSeconds, 30, 1680),
+		BackoffBaseSeconds:        effectiveSyncValue(s.BackoffBaseSeconds, d.BackoffBaseSeconds, 1, 3600),
+		BackoffMaxSeconds:         effectiveSyncValue(s.BackoffMaxSeconds, d.BackoffMaxSeconds, 1, 86400),
+		JobTimeoutSeconds:         effectiveSyncValue(s.JobTimeoutSeconds, d.JobTimeoutSeconds, 5, 1800),
+		DraftDebounceMilliseconds: effectiveSyncValue(s.DraftDebounceMilliseconds, d.DraftDebounceMilliseconds, 100, 60000),
+	}
+	if out.BackoffBaseSeconds > out.BackoffMaxSeconds {
+		out.BackoffBaseSeconds = d.BackoffBaseSeconds
+		out.BackoffMaxSeconds = d.BackoffMaxSeconds
+	}
+	return out
+}
+
+// Validate checks the editor/persistence ranges and ordering constraints.
+func (s SyncSettings) Validate() error {
+	checks := []struct {
+		name, unit string
+		value      int
+		lo, hi     int
+	}{
+		{"收件箱 IDLE 安全核对", "秒", s.InboxIdleSafetySeconds, 30, 86400},
+		{"无 IDLE 收件箱轮询", "秒", s.InboxPollSeconds, 5, 86400},
+		{"当前文件夹检查", "秒", s.SelectedFolderSeconds, 5, 86400},
+		{"其他文件夹低频检查", "秒", s.OtherFolderSeconds, 10, 86400},
+		{"文件夹列表刷新", "秒", s.FolderListSeconds, 10, 86400},
+		{"IDLE 单次最长等待", "秒", s.IdleWaitSeconds, 30, 1680},
+		{"失败退避起点", "秒", s.BackoffBaseSeconds, 1, 3600},
+		{"失败退避上限", "秒", s.BackoffMaxSeconds, 1, 86400},
+		{"同步任务超时", "秒", s.JobTimeoutSeconds, 5, 1800},
+		{"草稿自动保存防抖", "毫秒", s.DraftDebounceMilliseconds, 100, 60000},
+	}
+	for _, check := range checks {
+		if check.value < check.lo || check.value > check.hi {
+			return fmt.Errorf("%s需为 %d–%d %s（当前 %d）", check.name, check.lo, check.hi, check.unit, check.value)
+		}
+	}
+	if s.BackoffBaseSeconds > s.BackoffMaxSeconds {
+		return fmt.Errorf("失败退避上限不能小于起点（%d 秒 < %d 秒）", s.BackoffMaxSeconds, s.BackoffBaseSeconds)
+	}
+	return nil
+}
 
 var (
 	offlineDayOptions = []int{0, 7, 30, 90, 180, 365}
@@ -113,6 +224,16 @@ type Identity struct {
 type Config struct {
 	Accounts   []Account
 	Identities []Identity
+	Sync       *SyncSettings `json:"Sync,omitempty"`
+}
+
+// EffectiveSync returns the safe global synchronization settings, applying
+// defaults when older configurations do not contain this section yet.
+func (c Config) EffectiveSync() SyncSettings {
+	if c.Sync == nil {
+		return DefaultSyncSettings()
+	}
+	return c.Sync.Effective()
 }
 
 type SecretStore interface {
@@ -163,6 +284,12 @@ func (s Store) Load() (Config, error) {
 }
 
 func (s Store) Save(c Config) error {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	return s.saveUnlocked(c)
+}
+
+func (s Store) saveUnlocked(c Config) error {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -248,7 +375,7 @@ func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, e
 		}
 		staged = append(staged, w.key)
 	}
-	if err := s.Save(next); err != nil {
+	if err := s.saveUnlocked(next); err != nil {
 		return rollback(err)
 	}
 	var cleanup error
@@ -273,6 +400,15 @@ func (e *CleanupError) Error() string {
 }
 
 func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Config, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	if latest, exists, err := s.loadExisting(); err != nil {
+		return c, err
+	} else if exists {
+		// Keep concurrently saved global settings even when the caller holds
+		// an older configuration snapshot.
+		c.Sync = latest.Sync
+	}
 	if err := validateEmail(a.Email); err != nil {
 		return c, err
 	}
@@ -331,12 +467,57 @@ func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Conf
 	return s.commit(c, next, credentialWrite{a.secretKey(), oldIn, inSecret}, credentialWrite{a.DefaultSender().secretKey(), oldOut, outSecret})
 }
 
+// PutSyncSettings persists only global scheduling and autosave timings. It
+// leaves accounts, identities and credentials untouched.
+func (s Store) PutSyncSettings(c Config, settings SyncSettings) (Config, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	if err := settings.Validate(); err != nil {
+		return c, err
+	}
+	next := c
+	if latest, exists, err := s.loadExisting(); err != nil {
+		return c, err
+	} else if exists {
+		// Accounts/identities may have been saved by another page while the
+		// sync form was open. Only the Sync section belongs to this update.
+		next.Accounts = latest.Accounts
+		next.Identities = latest.Identities
+	}
+	copy := settings
+	next.Sync = &copy
+	if err := s.saveUnlocked(next); err != nil {
+		return c, err
+	}
+	return next, nil
+}
+
+func (s Store) loadExisting() (Config, bool, error) {
+	if _, err := os.Stat(s.Path); errors.Is(err, os.ErrNotExist) {
+		return Config{}, false, nil
+	} else if err != nil {
+		return Config{}, false, err
+	}
+	c, err := s.Load()
+	if err != nil {
+		return Config{}, true, err
+	}
+	return c, true, nil
+}
+
 func (s Store) AddIdentity(c Config, i Identity, secret string) (Config, error) {
 	i.ID = ""
 	return s.PutIdentity(c, i, secret)
 }
 
 func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	if latest, exists, err := s.loadExisting(); err != nil {
+		return c, err
+	} else if exists {
+		c.Sync = latest.Sync
+	}
 	if err := validateEmail(i.Email); err != nil {
 		return c, err
 	}
