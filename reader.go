@@ -9,6 +9,8 @@ import (
 )
 
 func (a *app) reader() {
+	scroll := ui.NewScrollState()
+	a.readerScroll = scroll
 	// A background download for another message must not reset the scroll
 	// position or close the recipient details of the open message.
 	type selection struct {
@@ -44,11 +46,16 @@ func (a *app) reader() {
 			}
 			r := b.Items[j]
 			m := a.message.Get()
+			inline := a.inline.Get()
 			ready := m != nil && b.key(m.Summary) == k
 			a.toolbar(size, b, r, ready)
 			ui.Divider()
-			ui.ScrollView().Style(wide, grow).Children(func() {
+			ui.ScrollView().TrackScroll(scroll).Style(wide, grow).Children(func() {
 				ui.Column().Style(wide, s.Gap(14)).Children(func() {
+					if inline != nil && inline.target == k {
+						inline.inlineView()
+						ui.Divider()
+					}
 					ui.Text(title(r.Subject)).Style(heading, wide).Selectable()
 					ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
 						ui.Text(r.From).Style(grow, s.FontWeight(s.Bold)).Selectable()
@@ -130,6 +137,17 @@ func (a *app) moveMenu(menu *ui.Menu, b *mailbox, k key) {
 
 func (a *app) toolbar(size ui.Reader[ui.Size], b *mailbox, r mc.Summary, ready bool) {
 	k := b.key(r)
+	act := func(v string) {
+		if a.chosen.Peek() != k {
+			return
+		}
+		switch v {
+		case "回复", "全部回复":
+			a.replyInline(v)
+		case "转发":
+			a.forwardMessage()
+		}
+	}
 	ui.Row().Disabled(a.locked).Style(wide, s.Align(s.Center), s.Gap(2)).Children(func() {
 		iconAction(folderIcons["归档"], "归档邮件").OnClick(func() { a.change("", "archive") })
 		iconAction(folderIcons["已删除"], "移至废纸篓").OnClick(func() { a.change("", "trash") })
@@ -138,7 +156,7 @@ func (a *app) toolbar(size ui.Reader[ui.Size], b *mailbox, r mc.Summary, ready b
 		}).Style(flat).Disabled(!canMove(b))
 		ui.Button(markLabel(r.Seen)).Style(flat).OnClick(func() { a.change("", "") })
 		ui.Row().Style(grow)
-		ui.Button("").Label("回复").Style(flat).Disabled(!ready).OnClick(func() { a.switchMode("回复") }).Children(func() {
+		ui.Button("").Label("回复").Style(flat).Disabled(!ready).OnClick(func() { act("回复") }).Children(func() {
 			ui.Icon(replyIcon).Style(s.FontSize(16))
 			ui.Text("回复")
 		})
@@ -147,17 +165,13 @@ func (a *app) toolbar(size ui.Reader[ui.Size], b *mailbox, r mc.Summary, ready b
 			if compact {
 				ui.MenuButton("更多", func(menu *ui.Menu) {
 					for _, v := range actions {
-						menu.Item(v).OnClick(func() {
-							if a.chosen.Peek() == k {
-								a.switchMode(v)
-							}
-						})
+						menu.Item(v).OnClick(func() { act(v) })
 					}
 				}).Style(flat).Disabled(!ready)
 				return
 			}
 			for _, v := range actions {
-				ui.Button(v).Style(flat).Disabled(!ready).OnClick(func() { a.switchMode(v) })
+				ui.Button(v).Style(flat).Disabled(!ready).OnClick(func() { act(v) })
 			}
 		})
 	})

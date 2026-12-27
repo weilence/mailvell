@@ -90,7 +90,7 @@ func iconAction(icon *ui.SVG, label string) ui.Element {
 
 func (a *app) sidebar() {
 	ui.Column().Style(full, s.Background(s.Palette.Surface), s.Padding(12), s.Gap(10)).Children(func() {
-		ui.PrimaryButton("写邮件").Style(wide, s.Height(36)).Tooltip("Ctrl + N").Disabled(a.locked).OnClick(func() { a.switchMode("写邮件") })
+		ui.PrimaryButton("写邮件").Style(wide, s.Height(36)).Tooltip("Ctrl + N").Disabled(a.locked).OnClick(func() { a.newMessage() })
 		ui.ScrollView().Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(2)).Children(func() {
 				ui.Dynamic(func() {

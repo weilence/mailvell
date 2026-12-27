@@ -51,14 +51,20 @@ func (a *app) switchMode(v string) {
 }
 
 // enterMode switches the page and remembers where a form's Cancel returns.
+// A dirty inline reply needs confirmation before leaving it behind.
 func (a *app) enterMode(v, back string) {
 	if a.locked.Peek() {
 		return
 	}
-	a.stop()
-	if v == "写邮件" && len(a.config.Peek().Accounts) == 0 {
-		v, back = "添加邮箱", ""
+	if a.inline.Peek() != nil {
+		a.askDiscardInline(func() { a.enterModeNow(v, back) })
+		return
 	}
+	a.enterModeNow(v, back)
+}
+
+func (a *app) enterModeNow(v, back string) {
+	a.stop()
 	a.status.Set("")
 	a.back = back
 	a.mode.Set(v)
@@ -73,7 +79,7 @@ func (a *app) view() {
 	ui.OnCleanup(a.stopPrefetch)
 	ui.Shortcut(ui.Ctrl, ui.KeyN, func() {
 		if a.mode.Peek() == "" {
-			a.switchMode("写邮件")
+			a.newMessage()
 		}
 	})
 	ui.Shortcut(ui.Ctrl, ui.KeyR, func() {
@@ -93,8 +99,6 @@ func (a *app) view() {
 				a.addMailbox()
 			case "添加发件身份", "编辑邮箱", "编辑发件身份":
 				a.setup(v, "", "")
-			default:
-				a.compose(v)
 			}
 		})
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
@@ -138,6 +142,23 @@ func (a *app) view() {
 				})
 			})
 		})
+		ui.Watch(a.discard.Get, func(open, _ bool) {
+			if !open {
+				a.discardAction = nil
+			}
+		})
+		ui.AlertDialog(a.discard, "放弃未发送的回复？", "回复内容尚未发送，放弃后无法恢复。",
+			ui.AlertButton{Label: "继续编辑"},
+			ui.AlertButton{Label: "放弃修改", Destructive: true, OnClick: func() {
+				next := a.discardAction
+				a.discardAction = nil
+				a.discard.Set(false)
+				a.inline.Set(nil)
+				if next != nil {
+					next()
+				}
+			}},
+		)
 	})
 }
 
@@ -145,15 +166,34 @@ func (a *app) inbox() {
 	ui.Split(a.sideWidth, a.sidebar, func() {
 		ui.Split(a.listWidth, a.messageList, a.reader).Limits(ui.SplitLimits{FirstMin: 280, FirstMax: 580, SecondMin: 440}).Reset(defaultList).Label("邮件列表宽度").Style(full)
 	}).Limits(ui.SplitLimits{FirstMin: 174, FirstMax: 360, SecondMin: 724}).Reset(defaultSide).Label("邮箱导航宽度").Style(wide, grow)
-	ui.Watch(a.chosen.Get, func(k, prev key) {
-		if k.UID != 0 && k != prev && (a.message.Peek() == nil || prev.UID != 0) {
-			if a.locked.Peek() {
-				a.message.Set(nil)
-				return
-			}
-			a.read(k)
+	ui.Watch(a.chosen.Get, a.selectionChanged)
+}
+
+// selectionChanged loads the chosen mail after guarding a dirty inline
+// reply. Changing the selection away from the replied mail asks first and
+// puts the highlight back until the user decides.
+func (a *app) selectionChanged(k, prev key) {
+	if inline := a.inline.Peek(); inline != nil && k != prev && k.UID != 0 && k != inline.target {
+		if inline.dirty() {
+			a.chosen.Set(prev)
+			a.askDiscardInline(func() { a.chosen.Set(k) })
+			return
 		}
-	})
+		a.inline.Set(nil)
+	}
+	if k != prev && a.readerScroll != nil {
+		a.readerScroll.ScrollTo(0, 0)
+	}
+	if k.UID != 0 && k != prev && (a.message.Peek() == nil || prev.UID != 0) {
+		if m := a.message.Peek(); m != nil && a.box.Peek().key(m.Summary) == k {
+			return
+		}
+		if a.locked.Peek() {
+			a.message.Set(nil)
+			return
+		}
+		a.read(k)
+	}
 }
 
 func (a *app) saveFile(f mc.Attachment) {

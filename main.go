@@ -117,6 +117,13 @@ type app struct {
 	cache                map[[2]string]*mailbox
 	editID               string
 	pending              *ui.Signal[*copyJob]
+	inline               *ui.Signal[*composer]
+	discard              *ui.Signal[bool]
+	discardAction        func()
+	allowMainClose       bool
+	readerScroll         *ui.ScrollState
+	deliverMail          func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
+	openComposer         func(*composer)
 }
 
 type copyJob struct {
@@ -132,7 +139,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 	if len(c.Accounts) > 0 {
 		b.Account = c.Accounts[0]
 	}
-	return &app{
+	a := &app{
 		sideWidth:   ui.NewSignal(float32(defaultSide)),
 		listWidth:   ui.NewSignal(float32(defaultList)),
 		settingsID:  ui.NewSignal(""),
@@ -151,7 +158,12 @@ func newApp(st mc.Store, c mc.Config) *app {
 		locked:      ui.NewSignal(false),
 		cache:       map[[2]string]*mailbox{},
 		pending:     ui.NewSignal[*copyJob](nil),
+		inline:      ui.NewSignal[*composer](nil),
+		discard:     ui.NewSignal(false),
 	}
+	a.deliverMail = a.deliverMessage
+	a.openComposer = a.showComposeWindow
+	return a
 }
 
 func (a *app) stop() {
@@ -213,6 +225,14 @@ func (a *app) open(ac mc.Account, folder string) {
 	if a.locked.Peek() {
 		return
 	}
+	if a.inline.Peek() != nil {
+		a.askDiscardInline(func() { a.openNow(ac, folder) })
+		return
+	}
+	a.openNow(ac, folder)
+}
+
+func (a *app) openNow(ac mc.Account, folder string) {
 	if expanded := a.expanded[ac.ID]; expanded != nil {
 		expanded.Set(true)
 	}
@@ -242,6 +262,9 @@ func (a *app) publish(b *mailbox) {
 	if b.find(a.chosen.Peek()) < 0 {
 		a.chosen.Set(key{})
 		a.message.Set(nil)
+	}
+	if inline := a.inline.Peek(); inline != nil && b.find(inline.target) < 0 {
+		a.inline.Set(nil)
 	}
 }
 
@@ -429,9 +452,7 @@ func (b *mailbox) adjustUnread(folder string, delta int) {
 
 func (a *app) changeMessage(target key, dest, role string) {
 	b := *a.box.Peek()
-	original := a.chosen.Peek()
-	j := b.find(target)
-	if j < 0 {
+	if b.find(target) < 0 {
 		return
 	}
 	if role != "" {
@@ -440,6 +461,24 @@ func (a *app) changeMessage(target key, dest, role string) {
 			a.status.Set("未识别目标文件夹，请手动选择移动位置")
 			return
 		}
+	}
+	if dest != "" {
+		// Moving the replied mail away closes its inline reply; a dirty
+		// draft needs confirmation first.
+		if inline := a.inline.Peek(); inline != nil && inline.target == target {
+			a.askDiscardInline(func() { a.changeMessageNow(target, dest) })
+			return
+		}
+	}
+	a.changeMessageNow(target, dest)
+}
+
+func (a *app) changeMessageNow(target key, dest string) {
+	b := *a.box.Peek()
+	original := a.chosen.Peek()
+	j := b.find(target)
+	if j < 0 {
+		return
 	}
 	a.run("更新邮件", true, func(ctx context.Context) (func(), error) {
 		err := a.client.Change(ctx, b.Account, b.Folder, b.Items[j], dest)
@@ -556,6 +595,7 @@ func main() {
 			Width: 1280, Height: 820, MinWidth: 1080, MinHeight: 700,
 			Content: ui.View(a.start),
 		})
+		w.OnClose(func(e *mygo.CloseEvent) { a.mainClosing(w, e) })
 		hideWindowBorder(w.NativeHandle())
 	})
 	if err = mygo.App.Run(); err != nil {
