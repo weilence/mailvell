@@ -31,6 +31,24 @@ func DefaultDir() (string, error) {
 	return filepath.Join(d, "Mailvell"), nil
 }
 
+var errSchema = errors.New("unsupported cache schema")
+
+// OpenCurrent keeps incompatible caches (including unsaved sent copies)
+// separate from this build's index and message files.
+func OpenCurrent(dir string) (*Cache, error) {
+	separate := filepath.Join(dir, "cache-v1")
+	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
+		return Open(separate)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	c, err := Open(dir)
+	if errors.Is(err, errSchema) {
+		return Open(separate)
+	}
+	return c, err
+}
+
 func Open(dir string) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
@@ -51,6 +69,13 @@ func Open(dir string) (*Cache, error) {
 func (c *Cache) Close() error { return c.db.Close() }
 
 func initSchema(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v != 0 && v != 1 {
+		return fmt.Errorf("%w %d", errSchema, v)
+	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return err
 	}
@@ -59,7 +84,6 @@ func initSchema(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	var v int
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
@@ -67,7 +91,7 @@ func initSchema(db *sql.DB) error {
 		return tx.Commit()
 	}
 	if v != 0 {
-		return fmt.Errorf("unsupported cache schema %d", v)
+		return fmt.Errorf("%w %d", errSchema, v)
 	}
 	_, err = tx.Exec(`
  CREATE TABLE folders (
@@ -111,17 +135,27 @@ type Page struct {
 	More    bool
 }
 
+func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) {
+	var data []byte
+	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", scope(a)).Scan(&data)
+	if err != nil {
+		return nil, err
+	}
+	var folders []mc.Folder
+	if err := json.Unmarshal(data, &folders); err != nil {
+		return nil, err
+	}
+	return folders, nil
+}
+
 func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, limit int) (Page, error) {
 	var p Page
-	key := scope(a)
 	var data []byte
-	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", key).Scan(&data)
-	if err != nil {
+	var err error
+	if p.Folders, err = c.Folders(ctx, a); err != nil {
 		return p, err
 	}
-	if err = json.Unmarshal(data, &p.Folders); err != nil {
-		return p, err
-	}
+	key := scope(a)
 	err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
 	if err != nil {
 		return p, err

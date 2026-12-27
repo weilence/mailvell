@@ -73,7 +73,6 @@ func (a *app) setup(label, initialEmail, initialName string) {
 	cfg := *a.config.Peek()
 	target := mc.Account{Name: initialName, Email: initialEmail, Incoming: mc.Endpoint{Port: "993", Security: "TLS"}, Outgoing: mc.Endpoint{Port: "465", Security: "TLS"}}
 	if extra {
-		target.Email = ac.Email
 		if edit {
 			for _, i := range cfg.Identities {
 				if i.AccountID == ac.ID && i.ID == a.editID {
@@ -92,11 +91,18 @@ func (a *app) setup(label, initialEmail, initialName string) {
 		target.Outgoing.Username = ""
 	}
 	a.form(label, func() {
+		var addr, name *ui.Signal[string]
 		if extra {
-			ui.Text("关联邮箱 · " + ac.Email + "   此身份只用于发信，归档到关联邮箱。").Style(muted)
+			ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text("邮箱账户").Style(muted, s.Width(120))
+				ui.Text(ac.Email).Selectable().Style(grow)
+			})
+			addr = field("发件邮箱地址", target.Email)
+			name = field("显示名称（可选）", target.Name)
+		} else {
+			name = field("显示名称", target.Name)
+			addr = field("邮件地址", target.Email)
 		}
-		name := field("显示名称", target.Name)
-		addr := field("邮件地址", target.Email)
 		var in, out serverFields
 		ui.Row().Style(wide, s.Gap(12)).Children(func() {
 			if !extra {
@@ -105,6 +111,9 @@ func (a *app) setup(label, initialEmail, initialName string) {
 			out = serverPanel("SMTP", target.Outgoing)
 		})
 		note := "登录名留空时使用邮件地址。"
+		if extra {
+			note = "发件邮箱地址必填，可以与当前邮箱相同。发信登录名留空时使用发件邮箱地址。"
+		}
 		if edit && !extra {
 			note += "服务器和地址不变时，密码留空沿用已保存的凭证。"
 		}
@@ -114,6 +123,10 @@ func (a *app) setup(label, initialEmail, initialName string) {
 		ui.Checkbox(auto, "服务商自动保存已发送邮件，跳过 IMAP 追加")
 		ui.PrimaryButton("保存").Disabled(a.locked).OnClick(func() {
 			email := strings.TrimSpace(addr.Peek())
+			if extra && email == "" {
+				a.status.Set("请填写发件邮箱地址")
+				return
+			}
 			item := target
 			item.Name = strings.TrimSpace(name.Peek())
 			item.Email = email

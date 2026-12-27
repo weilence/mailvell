@@ -55,9 +55,6 @@ func (a *app) switchMode(v string) {
 	if v == "写邮件" && len(a.config.Peek().Accounts) == 0 {
 		v = "添加邮箱"
 	}
-	if v == "添加发件身份" && len(a.config.Peek().Accounts) == 0 {
-		v = "添加邮箱"
-	}
 	a.status.Set("")
 	a.mode.Set(v)
 }
@@ -163,7 +160,7 @@ func (a *app) inbox() {
 					})
 				})
 			})
-			for _, v := range []string{"添加邮箱", "添加发件身份", "账户设置"} {
+			for _, v := range []string{"添加邮箱", "账户设置"} {
 				ui.Button(v).Style(wide).Disabled(a.locked).OnClick(func() { a.switchMode(v) })
 			}
 		})

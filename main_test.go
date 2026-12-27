@@ -230,8 +230,11 @@ func TestInboxThroughView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.restoreFolders()
 	tt = ui.NewTester(a.start, 1200, 750)
-	wait("Archive")
+	if !tt.HasText("Archive") {
+		t.Fatal("cached folders missing from first frame", tt.Texts())
+	}
 	if tt.HasText("Project") {
 		t.Fatal("moved mail resurrected")
 	}
@@ -328,14 +331,18 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 			t.Fatal(tt.Texts())
 		}
 	}
-	click("添加邮箱")
-	click("手动设置")
-	fill("邮件地址", "local@example.org")
-	fill("IMAP 服务器", "127.0.0.1")
-	fill("SMTP 服务器", "127.0.0.1")
-	fill("收信密码", "read-code")
-	fill("发信密码", "send-code")
-	save()
+	addAccount := func(email string) {
+		t.Helper()
+		click("添加邮箱")
+		click("手动设置")
+		fill("邮件地址", email)
+		fill("IMAP 服务器", "127.0.0.1")
+		fill("SMTP 服务器", "127.0.0.1")
+		fill("收信密码", "read-code")
+		fill("发信密码", "send-code")
+		save()
+	}
+	addAccount("local@example.org")
 	cfg, err := st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 || len(keys) != 2 {
 		t.Fatal("incomplete account", err)
@@ -347,12 +354,53 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	click("取消")
 	click("账户设置")
 	click("添加发件身份")
+	if !tt.HasText("邮箱账户") || tt.HasText("邮件地址") {
+		t.Fatal(tt.Texts())
+	}
+	fields := strings.Join(tt.Texts(), " ")
+	if !tt.HasText("发件邮箱地址") || strings.Index(fields, "发件邮箱地址") >= strings.Index(fields, "显示名称（可选）") {
+		t.Fatal("expected sender address before optional name", fields)
+	}
 	fill("SMTP 服务器", "relay.example.org")
 	fill("发信密码", "additional")
+	click("保存")
+	if !tt.HasText("请填写发件邮箱地址") || a.locked.Peek() || len(keys) != 2 {
+		t.Fatal("missing sender address should block saving", tt.Texts())
+	}
+	fill("发件邮箱地址", "alias@example.org")
 	save()
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 || len(keys) != 3 || cfg.Identities[0].AccountID != cfg.Accounts[0].ID {
 		t.Fatal("extra sender not attached", err)
+	}
+	if cfg.Identities[0].Email != "alias@example.org" {
+		t.Fatal("missing sender alias")
+	}
+	addAccount("second@example.org")
+	if tt.HasText("添加发件身份") {
+		t.Fatal("unexpected identity shortcut in inbox")
+	}
+	click("账户设置")
+	click("添加发件身份")
+	if !tt.HasText("second@example.org") {
+		t.Fatal(tt.Texts())
+	}
+	click("second@example.org")
+	tt.Type("changed")
+	if tt.HasText("local@example.org") || !tt.HasText("second@example.org") {
+		t.Fatal("mailbox must be read-only", tt.Texts())
+	}
+	fill("发件邮箱地址", "second@example.org")
+	fill("SMTP 服务器", "other.example.org")
+	fill("发信密码", "other")
+	save()
+	cfg, err = st.Load()
+	if err != nil || len(cfg.Identities) != 2 {
+		t.Fatal("missing second identity", err)
+	}
+	sender := cfg.Identities[1]
+	if sender.AccountID != cfg.Accounts[1].ID || sender.Email != "second@example.org" || sender.Outgoing.Username != sender.Email {
+		t.Fatal("wrong mailbox or SMTP login", sender)
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())

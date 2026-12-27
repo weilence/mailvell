@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -264,6 +265,13 @@ func (a *app) sync(more bool) {
 				return nil, fmt.Errorf("无法刷新文件夹 · %w", err)
 			}
 			b.Folders = fs
+			post(func() {
+				current := *a.box.Peek()
+				if !slices.Equal(current.Folders, fs) {
+					current.Folders = fs
+					a.publish(&current)
+				}
+			})
 		}
 		items, err := a.client.List(ctx, b.Account, b.Folder, uint32(offset), 100)
 		if err != nil {
@@ -416,10 +424,28 @@ func (a *app) change(dest, role string) {
 	})
 }
 
+// Read just the sidebar before creating the window. Message pages still
+// load in the background.
+func (a *app) restoreFolders() {
+	b := *a.box.Peek()
+	if b.Account.ID == "" {
+		return
+	}
+	if folders, err := a.disk.Folders(context.Background(), b.Account); err == nil {
+		b.Folders = folders
+		a.box.Set(&b)
+	}
+}
+
 func (a *app) start() {
 	a.view()
-	a.sync(false)
 	c := ui.Current()
+	id := a.serial
+	c.Post(func() {
+		if a.serial == id {
+			a.sync(false)
+		}
+	})
 	var tick func()
 	var cancel func()
 	tick = func() {
@@ -446,13 +472,14 @@ func main() {
 	a := newApp(st, cfg)
 	dir, cacheErr := mailcache.DefaultDir()
 	if cacheErr == nil {
-		a.disk, cacheErr = mailcache.Open(dir)
+		a.disk, cacheErr = mailcache.OpenCurrent(dir)
 	}
 	if cacheErr != nil {
 		a.diskFailure = true
 		log.Printf("mail cache unavailable: %v", cacheErr)
 	} else {
 		defer a.disk.Close()
+		a.restoreFolders()
 		pending, e := a.disk.PendingSent(context.Background(), cfg)
 		if e != nil {
 			log.Printf("load pending sent copies: %v", e)

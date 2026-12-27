@@ -23,7 +23,7 @@
 
 ### 启动和同步
 
-`main` 加载配置，打开本地库并恢复待归档任务。`app.start` 构建原生 UI、发起首次同步并安排空闲刷新。每个文件夹先通过 `Cache.Load` 分页读取本地快照，再执行 IMAP LIST 和只读选择。成功后用 `StorePage` 在事务内更新当前 UID 区间，保留匹配正文。已有缓存时网络错误不清空列表。
+`main` 加载配置，通过 `mailcache.OpenCurrent` 打开本地库，在创建窗口前读取首个账户的文件夹并恢复待归档任务。`app.start` 构建原生 UI，通过窗口上下文的 `Post` 在构建完成后发起首次同步，并安排空闲刷新。每个文件夹先通过 `Cache.Load` 分页读取本地快照。IMAP LIST 返回后立即显示更新的目录，再等待邮件列表。成功后用 `StorePage` 在事务内更新当前 UID 区间，保留匹配正文。已有缓存时网络错误不清空列表。
 
 `runProgress` 为交互请求分配序号。读取本地快照可以先发布一次，网络结果稍后发布。切换目标会取消旧请求，过期回调无法覆盖新视图。发送和移动等写操作进行时锁定入口。后台预取有独立取消函数，只发送 EXAMINE 和 BODY.PEEK，完成后按消息键更新本地可用标记。
 
@@ -35,7 +35,7 @@
 
 ## 验证命令
 
-在 Windows PowerShell 中从 worktree 根目录运行，使用 Go 1.27.3 和项目固定的 MyGo 工具。
+直接在主仓库的 `master` 分支开发，无需额外的 worktree。在 Windows PowerShell 中从仓库根目录运行以下命令，使用 Go 1.27.3 和项目固定的 MyGo 工具。
 
 ```powershell
 $env:CGO_ENABLED = '0'

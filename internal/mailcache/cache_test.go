@@ -27,6 +27,31 @@ func must(t *testing.T, err error) {
 	}
 }
 
+func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
+	dir := t.TempDir()
+	original := openTest(t, dir)
+	_, err := original.db.Exec("PRAGMA user_version=2")
+	must(t, err)
+	must(t, original.Close())
+
+	a := mc.Account{ID: "test"}
+	c, err := OpenCurrent(dir)
+	must(t, err)
+	must(t, c.StorePage(t.Context(), a, "INBOX", Page{Folders: []mc.Folder{{Name: "Archive"}}}, true))
+	must(t, c.Close())
+	if _, err := Open(dir); !errors.Is(err, errSchema) {
+		t.Fatalf("original schema replaced: %v", err)
+	}
+	c, err = OpenCurrent(dir)
+	must(t, err)
+	defer c.Close()
+	folders, err := c.Folders(t.Context(), a)
+	must(t, err)
+	if len(folders) != 1 || folders[0].Name != "Archive" {
+		t.Fatal(folders)
+	}
+}
+
 func TestReopenAndIsolation(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
