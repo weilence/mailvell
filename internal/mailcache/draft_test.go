@@ -28,8 +28,8 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 	c := openTest(t, dir)
 	var version int
 	must(t, c.db.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 5 {
-		t.Fatalf("schema version %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("schema version %d, want 6", version)
 	}
 	first, err := c.SaveDraft(ctx, Draft{
 		AccountID: "a", SenderID: "sender-a", AccountSignature: "account-sig-a", SenderSignature: "sender-sig-a",

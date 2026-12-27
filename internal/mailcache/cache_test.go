@@ -32,7 +32,7 @@ func must(t *testing.T, err error) {
 func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	dir := t.TempDir()
 	original := openTest(t, dir)
-	_, err := original.db.Exec("PRAGMA user_version=6")
+	_, err := original.db.Exec("PRAGMA user_version=7")
 	must(t, err)
 	must(t, original.Close())
 
@@ -44,8 +44,8 @@ func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	if _, err := Open(dir); !errors.Is(err, errSchema) {
 		t.Fatalf("original schema replaced: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "cache-v5", "mail.db")); err != nil {
-		t.Fatalf("isolated cache-v5 database missing: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "cache-v6", "mail.db")); err != nil {
+		t.Fatalf("isolated cache-v6 database missing: %v", err)
 	}
 	c, err = OpenCurrent(dir)
 	must(t, err)
@@ -259,6 +259,88 @@ func TestIncrementalCacheSync(t *testing.T) {
 	}
 	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Added: []mc.Summary{{UID: 14, Validity: 5}}}); err == nil {
 		t.Fatal("stale validity accepted")
+	}
+}
+
+func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
+	ctx := t.Context()
+	c := openTest(t, t.TempDir())
+	a := mc.Account{ID: "a"}
+	s1 := mc.Summary{UID: 10, Validity: 4, Subject: "ten"}
+	s2 := mc.Summary{UID: 11, Validity: 4, Subject: "eleven"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{
+		Items: []mc.Summary{s2, s1}, More: true,
+		Validity: 4, UIDNext: 12, HighestModSeq: 50,
+	}, true))
+	state, ok, err := c.State(ctx, a, "INBOX")
+	must(t, err)
+	if !ok || state.Validity != 4 || state.UIDNext != 12 || state.HighestModSeq != 50 ||
+		!slices.Equal(state.UIDs, []imap.UID{10, 11}) {
+		t.Fatalf("initial sync baseline: %+v ok=%v", state, ok)
+	}
+	// A failed merge must leave both messages and the modseq/UIDNEXT baseline
+	// untouched. The caller can retry from the last complete pass.
+	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{
+		Validity: 99, UIDNext: 30, HighestModSeq: 999,
+		Added: []mc.Summary{{UID: 12, Validity: 99}},
+	}); err == nil {
+		t.Fatal("stale UIDVALIDITY accepted")
+	}
+	state, ok, err = c.State(ctx, a, "INBOX")
+	must(t, err)
+	if !ok || state.Validity != 4 || state.UIDNext != 12 || state.HighestModSeq != 50 ||
+		!slices.Equal(state.UIDs, []imap.UID{10, 11}) {
+		t.Fatalf("baseline changed after failed merge: %+v", state)
+	}
+	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{
+		Validity: 4, UIDNext: 13, HighestModSeq: 55,
+		Added:    []mc.Summary{{UID: 12, Validity: 4, Subject: "twelve"}},
+		Existing: map[imap.UID]bool{11: true},
+		Removed:  []imap.UID{10},
+	}))
+	state, ok, err = c.State(ctx, a, "INBOX")
+	must(t, err)
+	if !ok || state.UIDNext != 13 || state.HighestModSeq != 55 ||
+		!slices.Equal(state.UIDs, []imap.UID{11, 12}) {
+		t.Fatalf("baseline after successful merge: %+v", state)
+	}
+
+	// An empty mailbox with a recorded UIDVALIDITY is still incremental state.
+	empty := mc.Account{ID: "empty"}
+	must(t, c.StorePage(ctx, empty, "INBOX", Page{Validity: 9, UIDNext: 1, HighestModSeq: 7}, true))
+	state, ok, err = c.State(ctx, empty, "INBOX")
+	must(t, err)
+	if !ok || state.Validity != 9 || state.UIDNext != 1 || state.HighestModSeq != 7 || len(state.UIDs) != 0 {
+		t.Fatalf("empty mailbox state: %+v ok=%v", state, ok)
+	}
+	must(t, c.ApplySync(ctx, empty, "INBOX", mc.SyncChanges{
+		Validity: 9, UIDNext: 2, HighestModSeq: 8,
+		Added: []mc.Summary{{UID: 1, Validity: 9, Subject: "first"}},
+	}))
+	page, err := c.Load(ctx, empty, "INBOX", 0, 10)
+	must(t, err)
+	if len(page.Items) != 1 || page.Items[0].Subject != "first" {
+		t.Fatalf("empty mailbox did not accept first UID: %+v", page)
+	}
+}
+
+func TestOpenCurrentPreservesOldV5Cache(t *testing.T) {
+	dir := t.TempDir()
+	old := openTest(t, dir)
+	_, err := old.db.Exec("PRAGMA user_version=5")
+	must(t, err)
+	must(t, old.Close())
+	current, err := OpenCurrent(dir)
+	must(t, err)
+	defer current.Close()
+	if _, err := os.Stat(filepath.Join(dir, "cache-v6", "mail.db")); err != nil {
+		t.Fatalf("cache-v6 was not created: %v", err)
+	}
+	kept, err := Open(filepath.Join(dir, "cache-v6"))
+	must(t, err)
+	must(t, kept.Close())
+	if _, err := os.Stat(filepath.Join(dir, "mail.db")); err != nil {
+		t.Fatalf("old database disappeared: %v", err)
 	}
 }
 

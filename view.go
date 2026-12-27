@@ -101,6 +101,7 @@ func (a *app) view() {
 	a.win = ui.Current()
 	a.applyCacheLimits()
 	ui.OnCleanup(a.stop)
+	ui.OnCleanup(a.stopSync)
 	ui.OnCleanup(a.stopPrefetch)
 	ui.OnCleanup(a.stopQueue)
 	ui.OnCleanup(a.stopSearch)

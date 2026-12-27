@@ -4,84 +4,153 @@ import (
 	"context"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
+// stopPrefetch cancels every account's in-flight background body batch. It
+// is used when automatic offline settings change or the window closes, never
+// merely because the user moves to another folder.
 func (a *app) stopPrefetch() {
-	if a.cancelPrefetch != nil {
-		a.cancelPrefetch()
-		a.cancelPrefetch = nil
+	a.prefetchMu.Lock()
+	a.prefetchGeneration++
+	for key, cancel := range a.prefetchCancels {
+		cancel()
+		delete(a.prefetchCancels, key)
 	}
+	a.cancelPrefetch = nil
+	a.prefetchMu.Unlock()
 }
 
-// Switching folders cancels the batch without tying up interactive reads.
-func (a *app) prefetch(b mailbox) {
-	if a.disk == nil {
+func (a *app) prefetchEpoch() uint64 {
+	a.prefetchMu.Lock()
+	defer a.prefetchMu.Unlock()
+	return a.prefetchGeneration
+}
+
+func (a *app) beginPrefetch(key string, cancel context.CancelFunc, epoch uint64) bool {
+	a.prefetchMu.Lock()
+	defer a.prefetchMu.Unlock()
+	if epoch != a.prefetchGeneration {
+		return false
+	}
+	if a.prefetchCancels == nil {
+		a.prefetchCancels = make(map[string]context.CancelFunc)
+	}
+	a.prefetchCancels[key] = cancel
+	a.cancelPrefetch = cancel
+	return true
+}
+
+func (a *app) endPrefetch(key string) {
+	a.prefetchMu.Lock()
+	delete(a.prefetchCancels, key)
+	if len(a.prefetchCancels) == 0 {
+		a.cancelPrefetch = nil
+	}
+	a.prefetchMu.Unlock()
+}
+
+// maybePrefetch runs after a successful folder sync on the same read-only
+// session. A single 100-message / 25 MiB batch is fetched with EXAMINE and
+// BODY.PEEK, so background caching cannot change unseen flags.
+func (w *accountSyncWorker) maybePrefetch(ac mc.Account, folder string, items []mc.Summary) {
+	if w.app.disk == nil || w.session == nil || w.ctx.Err() != nil {
 		return
 	}
-	a.applyCacheLimits()
-	days := b.Account.OfflineWindow()
-	if latest, ok := accountByID(a.config.Peek().Accounts, b.Account.ID); ok {
-		days = latest.OfflineWindow()
+	epoch := w.app.prefetchEpoch()
+	cfg := w.app.queueCfg.Load()
+	if cfg == nil {
+		return
 	}
+	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+		ac = latest
+	}
+	days := ac.OfflineWindow()
 	if days <= 0 {
 		return
 	}
-	batch := prefetchBatch(b.Items, days, time.Now())
+	batch := prefetchBatch(items, days, time.Now())
 	if len(batch) == 0 {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cancelPrefetch = cancel
-	window := ui.Current()
-	go func() {
-		done := map[key]bool{}
-		err := a.client.Prefetch(ctx, b.Account, b.Folder, batch, func(s mc.Summary, raw []byte) error {
-			if err := a.disk.PutBody(ctx, b.Account, b.Folder, s, raw); err != nil {
-				return err
-			}
-			done[b.key(s)] = true
-			return nil
-		})
-		meta := map[key]mc.Summary{}
-		if len(done) > 0 {
-			if page, e := a.disk.Load(ctx, b.Account, b.Folder, 0, len(b.Items)); e == nil {
-				for _, s := range page.Items {
-					meta[b.key(s)] = s
-				}
+	ctx, cancel := context.WithCancel(w.ctx)
+	runKey := ac.ID + "\x00" + folder
+	if !w.app.beginPrefetch(runKey, cancel, epoch) {
+		cancel()
+		return
+	}
+	defer cancel()
+	defer w.app.endPrefetch(runKey)
+
+	done := map[key]bool{}
+	err := w.session.Prefetch(ctx, folder, batch, func(s mc.Summary, raw []byte) error {
+		if err := w.app.disk.PutBody(ctx, ac, folder, s, raw); err != nil {
+			return cacheError(err)
+		}
+		done[key{ac.ID, folder, s.Validity, uint32(s.UID)}] = true
+		return nil
+	})
+	if err != nil && !isCacheError(err) {
+		// A cancelled/failed command may have invalidated the session.
+		w.dropSession()
+	}
+	if ctx.Err() != nil || w.ctx.Err() != nil {
+		return
+	}
+	meta := map[key]mc.Summary{}
+	if len(done) > 0 {
+		if page, loadErr := w.app.disk.Load(ctx, ac, folder, 0, max(100, w.loadedCount(folder))); loadErr == nil {
+			for _, s := range page.Items {
+				meta[key{ac.ID, folder, s.Validity, uint32(s.UID)}] = s
 			}
 		}
-		window.Post(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			cancel()
-			a.cancelPrefetch = nil
-			next := *a.box.Peek()
-			if next.Account.ID != b.Account.ID || next.Folder != b.Folder {
-				return
-			}
+	}
+	w.app.postUI(func() {
+		current, ok := w.app.configAccountUI(ac.ID)
+		if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+			return
+		}
+		box := w.app.box.Peek()
+		if box.Account.ID == ac.ID && box.Folder == folder {
+			next := *box
 			if len(done) > 0 {
-				next.Items = append([]mc.Summary(nil), next.Items...)
+				next.Items = append([]mc.Summary(nil), box.Items...)
 				for j, s := range next.Items {
 					k := next.key(s)
 					if !done[k] {
 						continue
 					}
 					next.Items[j].Cached = true
-					if m, ok := meta[k]; ok {
+					if m, found := meta[k]; found {
 						next.Items[j].Preview = m.Preview
 						next.Items[j].HasAttachments = m.HasAttachments
 					}
 				}
-				a.publish(&next)
+				w.app.publish(&next)
 			}
-			if err != nil && a.status.Peek() == "同步完成" {
-				a.status.Set("后台缓存未完成，下次同步时重试")
+		} else if len(done) > 0 {
+			if cached := w.app.cache[[2]string{ac.ID, folder}]; cached != nil {
+				next := *cached
+				next.Items = append([]mc.Summary(nil), cached.Items...)
+				for j, s := range next.Items {
+					k := next.key(s)
+					if !done[k] {
+						continue
+					}
+					next.Items[j].Cached = true
+					if m, found := meta[k]; found {
+						next.Items[j].Preview = m.Preview
+						next.Items[j].HasAttachments = m.HasAttachments
+					}
+				}
+				w.app.storeCachedSnapshot(&next)
 			}
-		})
-	}()
+		}
+		if err != nil && w.app.status.Peek() == "同步完成" {
+			w.app.status.Set("后台缓存未完成，下次同步时重试")
+		}
+	})
 }
 
 // prefetchBatch picks the automatic background batch for an account's offline

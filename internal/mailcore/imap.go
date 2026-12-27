@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -60,6 +61,7 @@ var (
 	ErrSourceFolderMissing = errors.New("source folder does not exist")
 	ErrInvalidTarget       = errors.New("invalid message target")
 	ErrAuthFailed          = errors.New("authentication failed")
+	ErrIdleUnsupported     = errors.New("server does not advertise IDLE")
 )
 
 // PermanentError marks an operation that retrying the same target cannot fix.
@@ -112,12 +114,23 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 }
 
 func (c Client) loginIMAP(ctx context.Context, ep Endpoint, secret string) (*imapclient.Client, error) {
+	return c.loginIMAPWith(ctx, ep, secret, nil, false)
+}
+
+func (c Client) loginIMAPWith(ctx context.Context, ep Endpoint, secret string, handler *imapclient.UnilateralDataHandler, persistent bool) (*imapclient.Client, error) {
 	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
 	if err != nil {
 		return nil, err
 	}
-	conn = guard(ctx, conn)
-	opts := &imapclient.Options{TLSConfig: &tls.Config{RootCAs: c.Roots, ServerName: ep.Host, MinVersion: tls.VersionTLS12}}
+	if persistent {
+		conn = guardLifetime(ctx, conn)
+	} else {
+		conn = guard(ctx, conn)
+	}
+	opts := &imapclient.Options{
+		TLSConfig:             &tls.Config{RootCAs: c.Roots, ServerName: ep.Host, MinVersion: tls.VersionTLS12},
+		UnilateralDataHandler: handler,
+	}
 	var cl *imapclient.Client
 	if ep.Security == "TLS" {
 		tc := tls.Client(conn, opts.TLSConfig)
@@ -150,23 +163,155 @@ func (c Client) loginIMAP(ctx context.Context, ep Endpoint, secret string) (*ima
 	return cl, nil
 }
 
-func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
-	cl, err := c.connect(ctx, a)
+// Session is one authenticated, persistent IMAP connection. All methods that
+// inspect mailbox state use EXAMINE and therefore never alter read state.
+type Session struct {
+	client   *imapclient.Client
+	events   chan struct{}
+	close    sync.Once
+	selected string
+}
+
+// NewSession opens one persistent read-only session. The supplied context
+// owns the transport lifetime; invalidating it closes the connection.
+func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
+	if err := a.Incoming.Validate(); err != nil {
+		return nil, err
+	}
+	secret, err := c.Secrets.Get(a.secretKey())
 	if err != nil {
 		return nil, err
 	}
-	defer cl.Close()
-	var opts imap.ListOptions
-	if cl.Caps().Has(imap.CapListStatus) {
-		opts.ReturnStatus = &imap.StatusOptions{NumUnseen: true}
+	events := make(chan struct{}, 1)
+	signal := func() {
+		select {
+		case events <- struct{}{}:
+		default:
+		}
 	}
-	data, err := cl.List("", "*", &opts).Collect()
-	if err != nil && opts.ReturnStatus != nil && ctx.Err() == nil {
-		data, err = cl.List("", "*", nil).Collect()
+	handler := &imapclient.UnilateralDataHandler{
+		Expunge: func(uint32) { signal() },
+		Fetch:   func(*imapclient.FetchMessageData) { signal() },
+		Mailbox: func(d *imapclient.UnilateralDataMailbox) {
+			if d != nil && (d.NumMessages != nil || d.Flags != nil || d.PermanentFlags != nil) {
+				signal()
+			}
+		},
 	}
+	cl, err := c.loginIMAPWith(ctx, a.Incoming, secret, handler, true)
 	if err != nil {
 		return nil, err
 	}
+	return &Session{client: cl, events: events}, nil
+}
+
+// Close terminates the session transport. It is safe to call more than once.
+func (s *Session) Close() error {
+	if s == nil || s.client == nil {
+		return nil
+	}
+	var err error
+	s.close.Do(func() {
+		err = s.client.Close()
+	})
+	return err
+}
+
+// run closes the transport if ctx is cancelled while an IMAP command is
+// blocked. A cancelled command therefore cannot leave a wedged session behind.
+func (s *Session) run(ctx context.Context, fn func() error) error {
+	stop := context.AfterFunc(ctx, func() { s.client.Close() })
+	err := fn()
+	stop()
+	return err
+}
+
+func (s *Session) examineLocked(folder string) (*imap.SelectData, error) {
+	opts := &imap.SelectOptions{ReadOnly: true}
+	if s.client.Caps().Has(imap.CapCondStore) {
+		opts.CondStore = true
+	}
+	sel, err := s.client.Select(folder, opts).Wait()
+	if err == nil {
+		s.selected = folder
+	}
+	return sel, err
+}
+
+// Selected returns the mailbox currently opened by this session, if any.
+func (s *Session) Selected() string {
+	if s == nil {
+		return ""
+	}
+	return s.selected
+}
+
+// SupportsIdle reports whether the server advertised IDLE for this session.
+func (s *Session) SupportsIdle() bool {
+	return s != nil && s.client.Caps().Has(imap.CapIdle)
+}
+
+// SelectReadOnly enters EXAMINE for folder. The session never changes flags
+// or expunges messages; callers use it before entering IDLE.
+func (s *Session) SelectReadOnly(ctx context.Context, folder string) error {
+	return s.run(ctx, func() error {
+		_, err := s.examineLocked(folder)
+		return err
+	})
+}
+
+func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (FolderPage, error) {
+	page := FolderPage{Validity: sel.UIDValidity, UIDNext: sel.UIDNext, HighestModSeq: sel.HighestModSeq}
+	if offset >= sel.NumMessages {
+		return page, nil
+	}
+	end := sel.NumMessages - offset
+	start := uint32(1)
+	if end > limit {
+		start = end - limit + 1
+	}
+	var set imap.SeqSet
+	set.AddRange(start, end)
+	data, err := s.client.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+	if err != nil {
+		return page, err
+	}
+	page.Items = make([]Summary, 0, len(data))
+	for _, m := range data {
+		page.Items = append(page.Items, summaryFromFetch(m, sel.UIDValidity))
+	}
+	sort.SliceStable(page.Items, func(i, j int) bool { return page.Items[i].UID > page.Items[j].UID })
+	page.More = sel.NumMessages > offset+uint32(len(page.Items))
+	return page, nil
+}
+
+// Folders lists selectable folders and optional unseen counts. It never
+// selects a mailbox.
+func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
+	var out []Folder
+	err := s.run(ctx, func() error {
+		var opts imap.ListOptions
+		if s.client.Caps().Has(imap.CapListStatus) {
+			opts.ReturnStatus = &imap.StatusOptions{NumUnseen: true}
+		}
+		data, err := s.client.List("", "*", &opts).Collect()
+		if err != nil && opts.ReturnStatus != nil && ctx.Err() == nil {
+			data, err = s.client.List("", "*", nil).Collect()
+		}
+		if err != nil {
+			return err
+		}
+		converted, err := foldersFromList(data)
+		if err != nil {
+			return err
+		}
+		out = converted
+		return nil
+	})
+	return out, err
+}
+
+func foldersFromList(data []*imap.ListData) ([]Folder, error) {
 	out := make([]Folder, 0, len(data))
 	for _, f := range data {
 		v := Folder{Name: f.Mailbox, Selectable: true}
@@ -204,6 +349,15 @@ func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
 	return out, nil
 }
 
+func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
+	session, err := c.NewSession(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	return session.Folders(ctx)
+}
+
 func firstAddress(as []imap.Address) string {
 	if len(as) == 0 {
 		return ""
@@ -216,38 +370,43 @@ func firstAddress(as []imap.Address) string {
 }
 
 func (c Client) List(ctx context.Context, a Account, folder string, offset, limit uint32) ([]Summary, error) {
+	page, err := c.ListPage(ctx, a, folder, offset, limit)
+	return page.Items, err
+}
+
+// FolderPage is a read-only page plus the mailbox synchronization metadata
+// observed when the page was selected.
+type FolderPage struct {
+	Validity      uint32
+	UIDNext       imap.UID
+	HighestModSeq uint64
+	Items         []Summary
+	More          bool
+}
+
+func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uint32) (FolderPage, error) {
 	if limit == 0 || limit > 200 {
 		limit = 100
 	}
-	cl, err := c.connect(ctx, a)
+	var page FolderPage
+	err := s.run(ctx, func() error {
+		sel, err := s.examineLocked(folder)
+		if err != nil {
+			return err
+		}
+		page, err = s.listPageLocked(sel, offset, limit)
+		return err
+	})
+	return page, err
+}
+
+func (c Client) ListPage(ctx context.Context, a Account, folder string, offset, limit uint32) (FolderPage, error) {
+	session, err := c.NewSession(ctx, a)
 	if err != nil {
-		return nil, err
+		return FolderPage{}, err
 	}
-	defer cl.Close()
-	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
-	if err != nil {
-		return nil, err
-	}
-	if offset >= sel.NumMessages {
-		return nil, nil
-	}
-	end := sel.NumMessages - offset
-	start := uint32(1)
-	if end > limit {
-		start = end - limit + 1
-	}
-	var set imap.SeqSet
-	set.AddRange(start, end)
-	data, err := cl.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Summary, 0, len(data))
-	for _, m := range data {
-		out = append(out, summaryFromFetch(m, sel.UIDValidity))
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].UID > out[j].UID })
-	return out, nil
+	defer session.Close()
+	return session.ListPage(ctx, folder, offset, limit)
 }
 
 func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary {
@@ -269,19 +428,16 @@ func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary
 			v.Date = m.Envelope.Date
 		}
 	}
-	for _, f := range m.Flags {
-		if f == imap.FlagSeen {
-			v.Seen = true
-			break
-		}
-	}
+	v.Seen = flagsSeen(m.Flags)
 	return v
 }
 
 // SyncState identifies the cached messages of one folder at a UIDVALIDITY.
 type SyncState struct {
-	Validity uint32
-	UIDs     []imap.UID
+	Validity      uint32
+	UIDNext       imap.UID
+	HighestModSeq uint64
+	UIDs          []imap.UID
 }
 
 // SyncChanges describes what an incremental refresh found. Full asks the
@@ -289,112 +445,205 @@ type SyncState struct {
 // or more than limit messages are new. Existing holds the seen flag for every
 // cached UID still present; Removed lists cached UIDs that vanished.
 type SyncChanges struct {
-	Validity uint32
-	Full     bool
-	More     bool
-	Added    []Summary
-	Existing map[imap.UID]bool
-	Removed  []imap.UID
+	Validity      uint32
+	Full          bool
+	More          bool
+	Added         []Summary
+	Existing      map[imap.UID]bool
+	Removed       []imap.UID
+	UIDNext       imap.UID
+	HighestModSeq uint64
+	FullPage      *FolderPage
 }
 
 // Sync compares the cached UIDs with the mailbox without downloading
 // envelopes for messages already cached. It fetches flags for the cached
 // UIDs and envelopes only for UIDs newer than the highest cached one.
 func (c Client) Sync(ctx context.Context, a Account, folder string, state SyncState, limit uint32) (SyncChanges, error) {
+	session, err := c.NewSession(ctx, a)
+	if err != nil {
+		return SyncChanges{Validity: state.Validity}, err
+	}
+	defer session.Close()
+	return session.Sync(ctx, folder, state, limit)
+}
+
+// Sync performs a read-only incremental refresh. When CONDSTORE is
+// advertised and the mailbox has a nonzero HIGHESTMODSEQ, changed flags are
+// fetched with CHANGEDSINCE and expunges are reconciled with a separate UID
+// search: sparse CHANGEDSINCE results are never interpreted as deletion.
+// Without CONDSTORE, or when the server reports NOMODSEQ (represented by the
+// library as HighestModSeq == 0), it performs a full flag/UId reconciliation.
+func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limit uint32) (SyncChanges, error) {
 	changes := SyncChanges{Validity: state.Validity}
 	if limit == 0 || limit > 200 {
 		limit = 100
 	}
-	if state.Validity == 0 || len(state.UIDs) == 0 {
+	if state.Validity == 0 {
 		changes.Full = true
 		return changes, nil
 	}
 	var known imap.UIDSet
+	highest := imap.UID(0)
 	for _, uid := range state.UIDs {
 		if uid == 0 {
 			changes.Full = true
 			return changes, nil
 		}
 		known.AddNum(uid)
-	}
-	cl, err := c.connect(ctx, a)
-	if err != nil {
-		return changes, err
-	}
-	defer cl.Close()
-	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
-	if err != nil {
-		return changes, err
-	}
-	if sel.UIDValidity != state.Validity {
-		changes.Full = true
-		return changes, nil
-	}
-	fetched, err := cl.Fetch(known, &imap.FetchOptions{UID: true, Flags: true}).Collect()
-	if err != nil {
-		return changes, err
-	}
-	present := make(map[imap.UID]bool, len(fetched))
-	changes.Existing = make(map[imap.UID]bool, len(fetched))
-	for _, m := range fetched {
-		present[m.UID] = true
-		seen := false
-		for _, f := range m.Flags {
-			if f == imap.FlagSeen {
-				seen = true
-				break
-			}
-		}
-		changes.Existing[m.UID] = seen
-	}
-	highest := imap.UID(0)
-	for _, uid := range state.UIDs {
 		if uid > highest {
 			highest = uid
 		}
-		if !present[uid] {
-			changes.Removed = append(changes.Removed, uid)
-		}
 	}
-	if highest < ^imap.UID(0) {
-		var newer imap.UIDSet
-		newer.AddRange(highest+1, 0)
-		found, err := cl.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{newer}}, &imap.SearchOptions{}).Wait()
+	err := s.run(ctx, func() error {
+		cl := s.client
+		sel, err := s.examineLocked(folder)
 		if err != nil {
-			return changes, err
+			return err
 		}
-		var uids []imap.UID
-		for _, uid := range found.AllUIDs() {
-			// Some servers return the last message even when the range
-			// starts above it; it is already part of the cached state.
-			if uid > highest {
-				uids = append(uids, uid)
-			}
-		}
-		if len(uids) > int(limit) {
+		changes.Validity = sel.UIDValidity
+		if sel.UIDValidity != state.Validity {
 			changes.Full = true
-			changes.Added = nil
-			changes.Existing = nil
-			changes.Removed = nil
-			return changes, nil
-		}
-		if len(uids) > 0 {
-			var set imap.UIDSet
-			set.AddNum(uids...)
-			data, err := cl.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
-			if err != nil {
-				return changes, err
+			page, pageErr := s.listPageLocked(sel, 0, limit)
+			if pageErr != nil {
+				return pageErr
 			}
-			for _, m := range data {
-				if m.UID > highest {
-					changes.Added = append(changes.Added, summaryFromFetch(m, state.Validity))
+			changes.FullPage = &page
+			return nil
+		}
+		condStore := cl.Caps().Has(imap.CapCondStore) && sel.HighestModSeq > 0
+		baseline := condStore && state.HighestModSeq > 0 && sel.HighestModSeq >= state.HighestModSeq
+
+		// With a complete CONDSTORE baseline, an identical UIDNEXT and
+		// HIGHESTMODSEQ proves that nothing in the mailbox changed.
+		if baseline && state.UIDNext > 0 && sel.UIDNext == state.UIDNext && sel.HighestModSeq == state.HighestModSeq {
+			changes.UIDNext = sel.UIDNext
+			changes.HighestModSeq = sel.HighestModSeq
+			changes.More = int(sel.NumMessages) > len(state.UIDs)
+			return nil
+		}
+
+		present := make(map[imap.UID]bool, len(state.UIDs))
+		if baseline {
+			changes.Existing = make(map[imap.UID]bool)
+			if len(state.UIDs) > 0 {
+				fetched, fetchErr := cl.Fetch(known, &imap.FetchOptions{
+					UID: true, Flags: true, ModSeq: true, ChangedSince: state.HighestModSeq,
+				}).Collect()
+				if fetchErr != nil {
+					return fetchErr
+				}
+				for _, m := range fetched {
+					changes.Existing[m.UID] = flagsSeen(m.Flags)
+				}
+				// CHANGEDSINCE is sparse and does not report expunges.
+				// UID SEARCH is the authoritative presence check without QRESYNC.
+				found, searchErr := cl.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{known}}, &imap.SearchOptions{}).Wait()
+				if searchErr != nil {
+					return searchErr
+				}
+				for _, uid := range found.AllUIDs() {
+					if known.Contains(uid) {
+						present[uid] = true
+					}
+				}
+				for _, uid := range state.UIDs {
+					if !present[uid] {
+						changes.Removed = append(changes.Removed, uid)
+					}
 				}
 			}
-			sort.SliceStable(changes.Added, func(i, j int) bool { return changes.Added[i].UID > changes.Added[j].UID })
+		} else {
+			// Establish a baseline or degrade for servers without CONDSTORE /
+			// with NOMODSEQ: fetch the flags of every known UID.
+			changes.Existing = make(map[imap.UID]bool)
+			if len(state.UIDs) > 0 {
+				fetched, fetchErr := cl.Fetch(known, &imap.FetchOptions{UID: true, Flags: true}).Collect()
+				if fetchErr != nil {
+					return fetchErr
+				}
+				for _, m := range fetched {
+					present[m.UID] = true
+					changes.Existing[m.UID] = flagsSeen(m.Flags)
+				}
+				for _, uid := range state.UIDs {
+					if !present[uid] {
+						changes.Removed = append(changes.Removed, uid)
+					}
+				}
+			}
+		}
+		if condStore {
+			changes.HighestModSeq = sel.HighestModSeq
+		} else {
+			// Zero clears any stale baseline so the next pass also takes
+			// the safe full-flag reconciliation path.
+			changes.HighestModSeq = 0
+		}
+		changes.UIDNext = sel.UIDNext
+
+		// UIDs are allocated monotonically. UIDNEXT from the selection proves
+		// the absence of newer mail and avoids an unnecessary search.
+		searchNew := highest < ^imap.UID(0) &&
+			(sel.UIDNext == 0 || uint64(sel.UIDNext) > uint64(highest)+1)
+		if searchNew {
+			var newer imap.UIDSet
+			newer.AddRange(highest+1, 0)
+			found, searchErr := cl.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{newer}}, &imap.SearchOptions{}).Wait()
+			if searchErr != nil {
+				return searchErr
+			}
+			var uids []imap.UID
+			for _, uid := range found.AllUIDs() {
+				// Some servers return the last message even when the range
+				// starts above it; it is already part of the cached state.
+				if uid > highest {
+					uids = append(uids, uid)
+				}
+			}
+			if len(uids) > int(limit) {
+				changes.Full = true
+				changes.Added = nil
+				changes.Existing = nil
+				changes.Removed = nil
+				changes.More = false
+				changes.UIDNext = 0
+				changes.HighestModSeq = 0
+				page, pageErr := s.listPageLocked(sel, 0, limit)
+				if pageErr != nil {
+					return pageErr
+				}
+				changes.FullPage = &page
+				return nil
+			}
+			if len(uids) > 0 {
+				var set imap.UIDSet
+				set.AddNum(uids...)
+				data, fetchErr := cl.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+				if fetchErr != nil {
+					return fetchErr
+				}
+				for _, m := range data {
+					if m.UID > highest {
+						changes.Added = append(changes.Added, summaryFromFetch(m, state.Validity))
+					}
+				}
+				sort.SliceStable(changes.Added, func(i, j int) bool { return changes.Added[i].UID > changes.Added[j].UID })
+			}
+		}
+		changes.More = int(sel.NumMessages) > len(present)+len(changes.Added)
+		return nil
+	})
+	return changes, err
+}
+
+func flagsSeen(flags []imap.Flag) bool {
+	for _, f := range flags {
+		if f == imap.FlagSeen {
+			return true
 		}
 	}
-	changes.More = len(present)+len(changes.Added) < int(sel.NumMessages)
-	return changes, nil
+	return false
 }
 
 const MaxMessageSize = 25 << 20
@@ -537,7 +786,20 @@ type guarded struct {
 
 func (g *guarded) Close() error { g.stop(); g.cancel(); return g.Conn.Close() }
 func guard(ctx context.Context, c net.Conn) net.Conn {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	return guardConn(ctx, c, 90*time.Second)
+}
+
+func guardLifetime(ctx context.Context, c net.Conn) net.Conn {
+	return guardConn(ctx, c, 0)
+}
+
+func guardConn(ctx context.Context, c net.Conn, timeout time.Duration) net.Conn {
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
 	return &guarded{c, cancel, context.AfterFunc(ctx, func() { c.Close() })}
 }
 
@@ -681,35 +943,86 @@ func fetchRaw(cl *imapclient.Client, s Summary, limit int64) ([]byte, error) {
 	return raw, nil
 }
 
-// Prefetch uses EXAMINE + BODY.PEEK and one connection for the batch.
+// Prefetch uses EXAMINE + BODY.PEEK on the existing read-only session.
 // An unseen message must stay unseen until the user actually opens it.
+func (s *Session) Prefetch(ctx context.Context, folder string, items []Summary, save func(Summary, []byte) error) error {
+	if len(items) == 0 {
+		return nil
+	}
+	return s.run(ctx, func() error {
+		sel, err := s.examineLocked(folder)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			if item.UID == 0 || item.Validity == 0 || item.Validity != sel.UIDValidity {
+				return errors.New("mailbox changed during prefetch")
+			}
+			raw, err := fetchRaw(s.client, item, 5<<20)
+			if err != nil {
+				return err
+			}
+			if err = save(item, raw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (c Client) Prefetch(ctx context.Context, a Account, folder string, items []Summary, save func(Summary, []byte) error) error {
 	if len(items) == 0 {
 		return nil
 	}
-	cl, err := c.connect(ctx, a)
+	session, err := c.NewSession(ctx, a)
 	if err != nil {
 		return err
 	}
-	defer cl.Close()
-	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	defer session.Close()
+	return session.Prefetch(ctx, folder, items, save)
+}
+
+// Idle waits for server events, a wake signal, cancellation, or max. The
+// selected mailbox must already have been opened with EXAMINE. It returns
+// (true, nil) when the server reported an unsolicited mailbox/flag event.
+func (s *Session) Idle(ctx context.Context, wake <-chan struct{}, max time.Duration) (bool, error) {
+	if !s.client.Caps().Has(imap.CapIdle) {
+		return false, ErrIdleUnsupported
+	}
+	if max <= 0 {
+		max = time.Minute
+	}
+	cmd, err := s.client.Idle()
 	if err != nil {
-		return err
+		return false, err
 	}
-	for _, s := range items {
-		if err = ctx.Err(); err != nil {
-			return err
+	stop := context.AfterFunc(ctx, func() { s.client.Close() })
+	defer stop()
+	timer := time.NewTimer(max)
+	defer timer.Stop()
+	stopIdle := func() error {
+		closeErr := cmd.Close()
+		waitErr := cmd.Wait()
+		if closeErr != nil {
+			return closeErr
 		}
-		if s.UID == 0 || s.Validity == 0 || s.Validity != sel.UIDValidity {
-			return errors.New("mailbox changed during prefetch")
-		}
-		raw, err := fetchRaw(cl, s, 5<<20)
-		if err != nil {
-			return err
-		}
-		if err = save(s, raw); err != nil {
-			return err
-		}
+		return waitErr
 	}
-	return nil
+	select {
+	case <-ctx.Done():
+		_ = stopIdle()
+		return false, ctx.Err()
+	case <-s.client.Closed():
+		_ = stopIdle()
+		return false, errors.New("IMAP connection closed during IDLE")
+	case <-wake:
+		return false, stopIdle()
+	case <-s.events:
+		return true, stopIdle()
+	case <-timer.C:
+		return false, stopIdle()
+	}
 }

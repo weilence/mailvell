@@ -219,6 +219,7 @@ func closeOfflineApp(a *app) {
 	}
 	a.stop()
 	a.stopPrefetch()
+	a.stopSync()
 	a.stopQueue()
 	if a.disk != nil {
 		a.disk.Close()

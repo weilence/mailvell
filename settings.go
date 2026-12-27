@@ -72,7 +72,7 @@ func (a *app) refreshAccount(ac mc.Account) {
 		a.sync(false)
 		return
 	}
-	a.open(ac, "INBOX")
+	a.openForced(ac, "INBOX")
 }
 
 func (a *app) settings() {

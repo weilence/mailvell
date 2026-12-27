@@ -296,6 +296,7 @@ func testInboxAction(t *testing.T, action string) {
 	defer func() {
 		a.stop()
 		a.stopPrefetch()
+		a.stopSync()
 		a.stopQueue()
 		a.disk.Close()
 	}()
@@ -409,6 +410,7 @@ func testInboxAction(t *testing.T, action string) {
 	// Close both server and database, then start a fresh UI with no network.
 	a.stop()
 	a.stopPrefetch()
+	a.stopSync()
 	a.stopQueue()
 	srv.Close()
 	if err = a.disk.Close(); err != nil {
@@ -482,6 +484,7 @@ func TestIncrementalRefresh(t *testing.T) {
 	defer func() {
 		a.stop()
 		a.stopPrefetch()
+		a.stopSync()
 		a.stopQueue()
 		a.disk.Close()
 	}()
@@ -592,6 +595,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	keys := testKeyring{}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	a := newApp(st, mc.Config{})
+	defer a.stopSync()
 	defer a.stop()
 	tt := ui.NewTester(a.view, 1080, 700)
 	click := func(label string) {
@@ -807,6 +811,7 @@ func TestAccountMenuRefresh(t *testing.T) {
 	first := mc.Account{ID: "a", Name: "甲邮箱", Email: "a@example.org"}
 	second := mc.Account{ID: "b", Name: "乙邮箱", Email: "b@example.org"}
 	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{first, second}})
+	defer a.stopSync()
 	a.box.Set(&mailbox{Account: first, Folder: "INBOX"})
 	tt := ui.NewTester(a.view, 1080, 700)
 	tt.SetSystemMenus(true)

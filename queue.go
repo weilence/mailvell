@@ -29,10 +29,17 @@ type queueTarget struct {
 }
 
 func (a *app) updateConfig(next mc.Config) {
+	old := mc.Config{}
+	if prev := a.queueCfg.Load(); prev != nil {
+		old = *prev
+	}
 	a.config.Set(&next)
 	cp := next
 	a.queueCfg.Store(&cp)
 	a.applyCacheLimits()
+	if a.syncs != nil {
+		a.syncs.configChanged(old, next)
+	}
 	a.kickQueue()
 }
 

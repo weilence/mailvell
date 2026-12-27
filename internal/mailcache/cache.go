@@ -38,7 +38,7 @@ var errSchema = errors.New("unsupported cache schema")
 // OpenCurrent keeps incompatible caches (including unsaved sent copies and
 // local drafts) separate from this build's index and message files.
 func OpenCurrent(dir string) (*Cache, error) {
-	separate := filepath.Join(dir, "cache-v5")
+	separate := filepath.Join(dir, "cache-v6")
 	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
 		return Open(separate)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -116,7 +116,7 @@ func initSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v != 0 && v != 5 {
+	if v != 0 && v != 6 {
 		return fmt.Errorf("%w %d", errSchema, v)
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
@@ -130,7 +130,7 @@ func initSchema(db *sql.DB) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v == 5 {
+	if v == 6 {
 		return tx.Commit()
 	}
 	if v != 0 {
@@ -142,6 +142,13 @@ func initSchema(db *sql.DB) error {
  );
  CREATE TABLE mailboxes (
  scope TEXT NOT NULL, folder TEXT NOT NULL, more INTEGER NOT NULL,
+ PRIMARY KEY(scope,folder)
+ ) WITHOUT ROWID;
+ CREATE TABLE folder_sync (
+ scope TEXT NOT NULL, folder TEXT NOT NULL,
+ validity INTEGER NOT NULL DEFAULT 0,
+ uid_next INTEGER NOT NULL DEFAULT 0,
+ highest_modseq INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(scope,folder)
  ) WITHOUT ROWID;
  CREATE TABLE objects (
@@ -189,7 +196,7 @@ func initSchema(db *sql.DB) error {
  );
  CREATE INDEX by_draft_account ON drafts(account_id, position DESC);
  CREATE INDEX by_draft_position ON drafts(position DESC);
- PRAGMA user_version=5;`)
+ PRAGMA user_version=6;`)
 	if err != nil {
 		return err
 	}
@@ -204,14 +211,20 @@ func Scope(a mc.Account) string {
 }
 
 type Page struct {
-	Folders []mc.Folder
-	Items   []mc.Summary
-	More    bool
+	Folders       []mc.Folder
+	Items         []mc.Summary
+	More          bool
+	Validity      uint32
+	UIDNext       imap.UID
+	HighestModSeq uint64
 }
 
 func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) {
 	var data []byte
 	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", Scope(a)).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -270,9 +283,10 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	return p, rows.Err()
 }
 
-// State returns the cached UIDs of a folder in ascending order for an
-// incremental refresh. ok is false when the folder has no cached page or its
-// rows disagree about UIDVALIDITY; the caller then reloads the newest page.
+// State returns the cached UIDs and synchronization baseline of a folder.
+// ok is false when the folder has no cached state or its rows disagree about
+// UIDVALIDITY; the caller then reloads the newest page. An empty mailbox with
+// a recorded UIDVALIDITY is valid state and can be synced incrementally.
 func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.SyncState, bool, error) {
 	var state mc.SyncState
 	key := Scope(a)
@@ -282,6 +296,15 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 		return state, false, nil
 	}
 	if err != nil {
+		return state, false, err
+	}
+	var rowValidity, uidNext uint32
+	var modSeq uint64
+	rowFound := true
+	err = c.db.QueryRowContext(ctx, "SELECT validity,uid_next,highest_modseq FROM folder_sync WHERE scope=? AND folder=?", key, folder).Scan(&rowValidity, &uidNext, &modSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		rowFound = false
+	} else if err != nil {
 		return state, false, err
 	}
 	rows, err := c.db.QueryContext(ctx, "SELECT validity,uid FROM messages WHERE scope=? AND folder=? ORDER BY uid", key, folder)
@@ -305,7 +328,16 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 		return state, false, err
 	}
 	if len(state.UIDs) == 0 {
+		if !rowFound || rowValidity == 0 {
+			return mc.SyncState{}, false, nil
+		}
+		state.Validity = rowValidity
+	} else if rowFound && rowValidity != 0 && rowValidity != state.Validity {
 		return mc.SyncState{}, false, nil
+	}
+	if rowFound {
+		state.UIDNext = imap.UID(uidNext)
+		state.HighestModSeq = modSeq
 	}
 	return state, true, nil
 }
@@ -322,6 +354,16 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		return err
 	}
 	defer tx.Rollback()
+	// A cached pass from another UIDVALIDITY must never be merged into this
+	// one. The caller handles the full-page replacement separately.
+	var recordedValidity uint32
+	err = tx.QueryRowContext(ctx, "SELECT validity FROM folder_sync WHERE scope=? AND folder=?", key, folder).Scan(&recordedValidity)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && recordedValidity != 0 && recordedValidity != changes.Validity {
+		return errors.New("stale mailbox UIDVALIDITY")
+	}
 	for _, uid := range changes.Removed {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", key, folder, changes.Validity, uint32(uid)); err != nil {
 			return err
@@ -368,6 +410,11 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
  ON CONFLICT(scope,folder) DO UPDATE SET more=excluded.more`, key, folder, changes.More); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO folder_sync(scope,folder,validity,uid_next,highest_modseq) VALUES(?,?,?,?,?)
+ ON CONFLICT(scope,folder) DO UPDATE SET validity=excluded.validity,uid_next=excluded.uid_next,highest_modseq=excluded.highest_modseq`,
+		key, folder, changes.Validity, uint32(changes.UIDNext), changes.HighestModSeq); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -381,31 +428,43 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 	}
 	defer tx.Rollback()
 	if first {
-		data, err := json.Marshal(p.Folders)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO folders VALUES(?,?)", key, data); err != nil {
-			return err
+		if p.Folders != nil {
+			data, err := json.Marshal(p.Folders)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO folders VALUES(?,?)", key, data); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO mailboxes VALUES(?,?,?)", key, folder, p.More); err != nil {
 		return err
+	}
+	validity := p.Validity
+	for _, s := range p.Items {
+		if validity == 0 {
+			validity = s.Validity
+		}
+		if validity == 0 || s.Validity != validity || s.UID == 0 {
+			return errors.New("invalid mailbox UID")
+		}
 	}
 	if len(p.Items) == 0 {
 		if first {
 			if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=?", key, folder); err != nil {
 				return err
 			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO folder_sync(scope,folder,validity,uid_next,highest_modseq) VALUES(?,?,?,?,?)
+ ON CONFLICT(scope,folder) DO UPDATE SET validity=excluded.validity,uid_next=excluded.uid_next,highest_modseq=excluded.highest_modseq`,
+				key, folder, validity, uint32(p.UIDNext), p.HighestModSeq); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	}
-	validity := p.Items[0].Validity
 	uids := make([]uint32, 0, len(p.Items))
 	for _, s := range p.Items {
-		if validity == 0 || s.Validity != validity || s.UID == 0 {
-			return errors.New("invalid mailbox UID")
-		}
 		uids = append(uids, uint32(s.UID))
 	}
 	ids, err := json.Marshal(uids)
@@ -435,6 +494,13 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 			return err
 		}
 		if _, err = stmt.ExecContext(ctx, key, folder, s.Validity, s.UID, data, summarySearch(s)); err != nil {
+			return err
+		}
+	}
+	if first {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO folder_sync(scope,folder,validity,uid_next,highest_modseq) VALUES(?,?,?,?,?)
+ ON CONFLICT(scope,folder) DO UPDATE SET validity=excluded.validity,uid_next=excluded.uid_next,highest_modseq=excluded.highest_modseq`,
+			key, folder, validity, uint32(p.UIDNext), p.HighestModSeq); err != nil {
 			return err
 		}
 	}
