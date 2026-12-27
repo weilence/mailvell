@@ -56,7 +56,7 @@ main.go
 | `internal/drafts` | 草稿串行保存/删除 worker（`service.go`）、防抖编辑状态机（`editor.go`）、身份指纹与模式归一化（`signature.go`）；不导入 MyGo |
 | `internal/mailcore` | 配置、系统凭证、服务商预设；IMAP 分为 `client.go`（连接与会话）、`folders.go`（目录、列表与 STATUS）、`sync.go`（增量同步）、`message.go`（正文解析与读取）、`mutations.go`（显式已读与移动）、`prefetch.go`（BODY.PEEK 预取与 IDLE），另有 SMTP 与 MIME |
 | `internal/mailcache` | SQLite 初始化与表结构（`schema.go`）、每账户缓存上限（`limits.go`）、摘要、分页与去重（`cache.go`）、同步事务（`sync.go`）、Zstd 文件、淘汰、已发送待办、离线操作队列和本地草稿 |
-| `internal/imapmock` | 仅测试使用的可观察合成 IMAP 服务器（不进入应用运行路径） |
+| `internal/testutil/imapmock` | 仅测试使用的可观察合成 IMAP 服务器（不进入应用运行路径） |
 
 测试随职责放置：`internal/app` 保留 MyGo Tester 驱动的端到端和故障用例；`internal/mailsync`、`internal/outbox`、`internal/drafts`、`internal/ui` 覆盖策略/预取、失败原因/待归档栈、防抖状态机/串行顺序和纯视图模型；`internal/mailcore`、`internal/mailcache` 保持协议与存储测试。
 

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/weilence/mailvell/internal/imapmock"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, Client, Account) {
