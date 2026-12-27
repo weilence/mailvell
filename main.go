@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -132,6 +133,16 @@ type app struct {
 	applyTheme           func(string)
 	deliverMail          func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
 	openComposer         func(*composer)
+	composers            []*composer
+	draftMu              sync.Mutex
+	draftQueue           []draftJob
+	draftWake            chan struct{}
+	draftDone            chan struct{}
+	draftClosed          bool
+	draftStopOnce        sync.Once
+	draftsLoaded         bool
+	saveDraft            func(context.Context, mailcache.Draft) (mailcache.Draft, error)
+	deleteDraft          func(context.Context, string) error
 	queuePending         *ui.Signal[int]
 	queueFailed          *ui.Signal[int]
 	queueReason          *ui.Signal[string]
@@ -203,6 +214,21 @@ func newApp(st mc.Store, c mc.Config) *app {
 	}
 	a.deliverMail = a.deliverMessage
 	a.openComposer = a.showComposeWindow
+	a.draftWake = make(chan struct{}, 1)
+	a.draftDone = make(chan struct{})
+	a.saveDraft = func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+		if a.disk == nil {
+			return mailcache.Draft{}, errors.New("本地缓存不可用")
+		}
+		return a.disk.SaveDraft(ctx, d)
+	}
+	a.deleteDraft = func(ctx context.Context, id string) error {
+		if a.disk == nil {
+			return errors.New("本地缓存不可用")
+		}
+		return a.disk.DeleteDraft(ctx, id)
+	}
+	go a.runDraftWorker()
 	return a
 }
 
@@ -308,6 +334,16 @@ func (a *app) publish(b *mailbox) {
 	}
 	if inline := a.inline.Peek(); inline != nil && b.find(inline.target) < 0 {
 		a.inline.Set(nil)
+		if inline.dirty() {
+			inline.inline = false
+			inline.target = key{}
+			inline.recovered = true
+			inline.originInline = true
+			inline.recoveryInfo.Set("原邮件已不在当前列表，已恢复为独立写信窗口。")
+			a.openComposer(inline)
+		} else {
+			inline.discardLocalDraft()
+		}
 	}
 }
 
@@ -581,6 +617,7 @@ func (a *app) start() {
 			a.sync(false)
 		}
 		a.kickQueue()
+		a.restoreDrafts(c)
 	})
 	var tick func()
 	var cancel func()
@@ -640,6 +677,7 @@ func main() {
 		log.Fatal(err)
 	}
 	a.stopQueue()
+	a.stopDrafts()
 	if err := a.saveLayout(); err != nil {
 		log.Print("window layout could not be saved")
 	}

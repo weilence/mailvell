@@ -34,10 +34,10 @@ func DefaultDir() (string, error) {
 
 var errSchema = errors.New("unsupported cache schema")
 
-// OpenCurrent keeps incompatible caches (including unsaved sent copies)
-// separate from this build's index and message files.
+// OpenCurrent keeps incompatible caches (including unsaved sent copies and
+// local drafts) separate from this build's index and message files.
 func OpenCurrent(dir string) (*Cache, error) {
-	separate := filepath.Join(dir, "cache-v3")
+	separate := filepath.Join(dir, "cache-v4")
 	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
 		return Open(separate)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -74,7 +74,7 @@ func initSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v != 0 && v != 3 {
+	if v != 0 && v != 4 {
 		return fmt.Errorf("%w %d", errSchema, v)
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
@@ -88,7 +88,7 @@ func initSchema(db *sql.DB) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v == 3 {
+	if v == 4 {
 		return tx.Commit()
 	}
 	if v != 0 {
@@ -125,7 +125,28 @@ func initSchema(db *sql.DB) error {
  failed INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT ''
  );
  CREATE INDEX by_operation_scope ON operations(scope, seq);
- PRAGMA user_version=3;`)
+ CREATE TABLE drafts (
+ id TEXT PRIMARY KEY,
+ position INTEGER NOT NULL,
+ account_id TEXT NOT NULL,
+ sender_id TEXT NOT NULL,
+ account_signature TEXT NOT NULL,
+ sender_signature TEXT NOT NULL,
+ mode TEXT NOT NULL,
+ in_reply_to TEXT NOT NULL DEFAULT '',
+ to_addr TEXT NOT NULL DEFAULT '',
+ cc TEXT NOT NULL DEFAULT '',
+ bcc TEXT NOT NULL DEFAULT '',
+ subject TEXT NOT NULL DEFAULT '',
+ body TEXT NOT NULL DEFAULT '',
+ inline_origin INTEGER NOT NULL DEFAULT 0,
+ attachments BLOB NOT NULL,
+ created INTEGER NOT NULL,
+ updated INTEGER NOT NULL
+ );
+ CREATE INDEX by_draft_account ON drafts(account_id, position DESC);
+ CREATE INDEX by_draft_position ON drafts(position DESC);
+ PRAGMA user_version=4;`)
 	if err != nil {
 		return err
 	}

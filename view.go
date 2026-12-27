@@ -206,12 +206,15 @@ func (a *app) view() {
 				a.discardAction = nil
 			}
 		})
-		ui.AlertDialog(a.discard, "放弃未发送的回复？", "回复内容尚未发送，放弃后无法恢复。",
+		ui.AlertDialog(a.discard, "放弃未发送的回复？", "回复内容尚未发送，放弃后将删除本地草稿，无法恢复。",
 			ui.AlertButton{Label: "继续编辑"},
 			ui.AlertButton{Label: "放弃修改", Destructive: true, OnClick: func() {
 				next := a.discardAction
 				a.discardAction = nil
 				a.discard.Set(false)
+				if inline := a.inline.Peek(); inline != nil {
+					inline.discardLocalDraft()
+				}
 				a.inline.Set(nil)
 				if next != nil {
 					next()

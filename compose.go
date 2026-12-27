@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -64,8 +65,8 @@ func readFile(path string) (mc.Attachment, error) {
 		return mc.Attachment{}, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, (18<<20)+1))
-	if len(data) > 18<<20 {
+	data, err := io.ReadAll(io.LimitReader(f, mailcache.MaxDraftAttachmentBytes+1))
+	if len(data) > mailcache.MaxDraftAttachmentBytes {
 		return mc.Attachment{}, fmt.Errorf("附件超过 18 MiB")
 	}
 	return mc.Attachment{Name: filepath.Base(path), Data: data}, err
@@ -128,33 +129,55 @@ type composerValues struct {
 // captured when it opens, so switching mailboxes in the main window can
 // never move the draft to another sender or archive mailbox.
 type composer struct {
-	app          *app
-	account      mc.Account
-	senders      []mc.Identity
-	labels       []string
-	mode         string
-	inline       bool
-	target       key
-	inReplyTo    string
-	initial      composerValues
-	initialFiles []mc.Attachment
-	from         *ui.Signal[string]
-	to           *ui.Signal[string]
-	cc           *ui.Signal[string]
-	bcc          *ui.Signal[string]
-	subject      *ui.Signal[string]
-	body         *ui.Signal[string]
-	ccOpen       *ui.Signal[bool]
-	attachments  *ui.Signal[*[]mc.Attachment]
-	sending      *ui.Signal[bool]
-	failure      *ui.Signal[string]
-	confirming   *ui.Signal[bool]
-	allowClose   bool
-	closed       bool
-	window       *mygo.Window
+	app             *app
+	account         mc.Account
+	senders         []mc.Identity
+	senderAccounts  []mc.Account
+	labels          []string
+	mode            string
+	inline          bool
+	target          key
+	inReplyTo       string
+	initial         composerValues
+	initialFiles    []mc.Attachment
+	from            *ui.Signal[string]
+	to              *ui.Signal[string]
+	cc              *ui.Signal[string]
+	bcc             *ui.Signal[string]
+	subject         *ui.Signal[string]
+	body            *ui.Signal[string]
+	ccOpen          *ui.Signal[bool]
+	attachments     *ui.Signal[*[]mc.Attachment]
+	sending         *ui.Signal[bool]
+	failure         *ui.Signal[string]
+	confirming      *ui.Signal[bool]
+	saveError       *ui.Signal[string]
+	recoveryInfo    *ui.Signal[string]
+	allowClose      bool
+	closed          bool
+	recovered       bool
+	finished        bool
+	originInline    bool
+	draftID         string
+	identityWarning string
+	origin          draftOrigin
+	ctx             *ui.Context
+	saveTimer       func()
+	saveVersion     int
+	queuedVersion   int
+	savedVersion    int
+	window          *mygo.Window
 }
 
 func (a *app) buildComposer(ac mc.Account, senders []mc.Identity, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
+	accounts := make([]mc.Account, len(senders))
+	for j := range accounts {
+		accounts[j] = ac
+	}
+	return a.newComposer(ac, senders, accounts, selected, mode, d, files, inline, target)
+}
+
+func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts []mc.Account, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
 	labels := senderLabels(senders)
 	if selected < 0 || selected >= len(labels) {
 		selected = 0
@@ -163,31 +186,42 @@ func (a *app) buildComposer(ac mc.Account, senders []mc.Identity, selected int, 
 	if len(labels) > 0 {
 		from = labels[selected]
 	}
+	if len(senderAccounts) != len(senders) {
+		senderAccounts = make([]mc.Account, len(senders))
+		for j := range senderAccounts {
+			senderAccounts[j] = ac
+		}
+	}
 	initial := append([]mc.Attachment(nil), files...)
 	current := append([]mc.Attachment(nil), files...)
 	c := &composer{
-		app:          a,
-		account:      ac,
-		senders:      senders,
-		labels:       labels,
-		mode:         mode,
-		inline:       inline,
-		target:       target,
-		inReplyTo:    d.InReplyTo,
-		initialFiles: initial,
-		from:         ui.NewSignal(from),
-		to:           ui.NewSignal(d.To),
-		cc:           ui.NewSignal(d.Cc),
-		bcc:          ui.NewSignal(d.Bcc),
-		subject:      ui.NewSignal(d.Subject),
-		body:         ui.NewSignal(d.Body),
-		ccOpen:       ui.NewSignal(strings.TrimSpace(d.Cc) != "" || strings.TrimSpace(d.Bcc) != ""),
-		attachments:  ui.NewSignal(&current),
-		sending:      ui.NewSignal(false),
-		failure:      ui.NewSignal(""),
-		confirming:   ui.NewSignal(false),
+		app:            a,
+		account:        ac,
+		senders:        senders,
+		senderAccounts: append([]mc.Account(nil), senderAccounts...),
+		labels:         labels,
+		mode:           mode,
+		inline:         inline,
+		originInline:   inline,
+		target:         target,
+		inReplyTo:      d.InReplyTo,
+		initialFiles:   initial,
+		from:           ui.NewSignal(from),
+		to:             ui.NewSignal(d.To),
+		cc:             ui.NewSignal(d.Cc),
+		bcc:            ui.NewSignal(d.Bcc),
+		subject:        ui.NewSignal(d.Subject),
+		body:           ui.NewSignal(d.Body),
+		ccOpen:         ui.NewSignal(strings.TrimSpace(d.Cc) != "" || strings.TrimSpace(d.Bcc) != ""),
+		attachments:    ui.NewSignal(&current),
+		sending:        ui.NewSignal(false),
+		failure:        ui.NewSignal(""),
+		confirming:     ui.NewSignal(false),
+		saveError:      ui.NewSignal(""),
+		recoveryInfo:   ui.NewSignal(""),
 	}
 	c.initial = c.values()
+	a.composers = append(a.composers, c)
 	return c
 }
 
@@ -197,6 +231,9 @@ func (c *composer) values() composerValues {
 
 // dirty reports whether the draft has unsent changes from when it opened.
 func (c *composer) dirty() bool {
+	if c.recovered && !c.allowClose && !c.finished {
+		return true
+	}
 	if c.values() != c.initial {
 		return true
 	}
@@ -212,14 +249,29 @@ func (c *composer) dirty() bool {
 	return false
 }
 
-func (c *composer) sender() (mc.Identity, bool) {
-	label := c.from.Peek()
+func (c *composer) senderIndex(label string) int {
 	for j, l := range c.labels {
 		if l == label {
-			return c.senders[j], true
+			return j
 		}
 	}
-	return mc.Identity{}, false
+	return -1
+}
+
+func (c *composer) sender() (mc.Identity, bool) {
+	j := c.senderIndex(c.from.Peek())
+	if j < 0 || j >= len(c.senders) {
+		return mc.Identity{}, false
+	}
+	return c.senders[j], true
+}
+
+func (c *composer) senderSelection() (mc.Account, mc.Identity, bool) {
+	j := c.senderIndex(c.from.Peek())
+	if j < 0 || j >= len(c.senders) || j >= len(c.senderAccounts) {
+		return mc.Account{}, mc.Identity{}, false
+	}
+	return c.senderAccounts[j], c.senders[j], true
 }
 
 // send posts one submission and ignores repeated input while it runs. A
@@ -228,9 +280,9 @@ func (c *composer) send(win *ui.Context) {
 	if c.sending.Peek() {
 		return
 	}
-	identity, ok := c.sender()
+	account, identity, ok := c.senderSelection()
 	if !ok {
-		c.failure.Set("发件身份无效，请重新打开写信")
+		c.failure.Set("请选择有效的发件身份")
 		return
 	}
 	draft := mc.Draft{
@@ -238,8 +290,8 @@ func (c *composer) send(win *ui.Context) {
 		Subject: c.subject.Peek(), Body: c.body.Peek(), InReplyTo: c.inReplyTo,
 		Attachments: append([]mc.Attachment(nil), *c.attachments.Peek()...),
 	}
-	account := c.account
 	deliver := c.app.deliverMail
+	c.flushDraft()
 	c.sending.Set(true)
 	c.failure.Set("")
 	go func() {
@@ -247,19 +299,20 @@ func (c *composer) send(win *ui.Context) {
 		defer cancel()
 		id, raw, archiveErr, err := deliver(ctx, account, identity, draft)
 		win.Post(func() {
-			c.finish(identity, id, raw, archiveErr, err)
+			c.finish(account, identity, id, raw, archiveErr, err)
 		})
 	}()
 }
 
-func (c *composer) finish(identity mc.Identity, id string, raw []byte, archiveErr, err error) {
+func (c *composer) finish(account mc.Account, identity mc.Identity, id string, raw []byte, archiveErr, err error) {
 	c.sending.Set(false)
 	if err != nil {
 		c.failure.Set("发送失败 · " + err.Error())
+		c.flushDraft()
 		return
 	}
 	if archiveErr != nil {
-		job := &copyJob{id: id, account: c.account, identity: identity, next: c.app.pending.Peek()}
+		job := &copyJob{id: id, account: account, identity: identity, next: c.app.pending.Peek()}
 		if id == "" {
 			job.raw = raw
 		}
@@ -273,6 +326,7 @@ func (c *composer) finish(identity mc.Identity, id string, raw []byte, archiveEr
 		c.app.status.Set("SMTP 已接受邮件")
 	}
 	c.allowClose = true
+	c.discardLocalDraft()
 	if c.inline {
 		if c.app.inline.Peek() == c {
 			c.app.inline.Set(nil)
@@ -305,7 +359,7 @@ func (c *composer) addFiles(win *ui.Context) {
 				return
 			}
 			size += len(f.Data)
-			if size > 18<<20 {
+			if size > mailcache.MaxDraftAttachmentBytes {
 				win.Post(func() { c.failure.Set("添加附件失败 · 附件总计超过 18 MiB") })
 				return
 			}
@@ -377,10 +431,7 @@ func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, 
 }
 
 func (a *app) showComposeWindow(c *composer) {
-	title := c.mode
-	if title == "" {
-		title = "写邮件"
-	}
+	title := c.windowTitle()
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title: title, Frameless: true, StateKey: "compose",
 		Width: 880, Height: 720, MinWidth: 640, MinHeight: 520,
@@ -443,7 +494,11 @@ func (a *app) forwardMessage() {
 // window closes. The window closes again once the user confirms.
 func (a *app) mainClosing(w *mygo.Window, e *mygo.CloseEvent) {
 	inline := a.inline.Peek()
-	if a.allowMainClose || inline == nil || !inline.dirty() {
+	if a.allowMainClose || inline == nil {
+		return
+	}
+	if !inline.dirty() {
+		inline.discardLocalDraft()
 		return
 	}
 	e.PreventDefault()
@@ -507,25 +562,35 @@ func (a *app) askDiscardInline(next func()) {
 		a.discard.Set(true)
 		return
 	}
+	if inline != nil {
+		inline.discardLocalDraft()
+	}
 	a.inline.Set(nil)
 	next()
 }
 
 func (c *composer) windowView() {
-	ui.OnCleanup(func() { c.closed = true })
+	c.ctx = ui.Current()
+	ui.OnCleanup(func() {
+		c.closed = true
+		c.cancelSaveTimer()
+	})
+	c.watchDraft()
 	ui.Watch(c.app.textSize.Get, func(_, _ string) { c.app.applyTextTheme(ui.Current()) })
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
 		c.windowBar()
 		ui.Column().Style(wide, grow, s.Padding(20, 24), s.Gap(10), s.MinHeight(0)).Children(func() {
 			c.inputs(false)
+			c.draftNotices()
 			c.errorBanner()
 			c.actions()
 		})
-		ui.AlertDialog(c.confirming, "放弃未发送的邮件？", "邮件内容尚未发送，关闭后无法恢复。",
+		ui.AlertDialog(c.confirming, "放弃未发送的邮件？", "邮件内容尚未发送。放弃后将删除本地草稿，无法恢复。",
 			ui.AlertButton{Label: "继续编辑"},
 			ui.AlertButton{Label: "放弃并关闭", Destructive: true, OnClick: func() {
 				c.confirming.Set(false)
 				c.allowClose = true
+				c.discardLocalDraft()
 				c.close()
 			}},
 		)
@@ -536,7 +601,7 @@ func (c *composer) windowBar() {
 	ui.Row().Style(wide, s.Height(36), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().DragWindow().Style(grow, s.Height(s.Fill), s.PaddingLeft(14), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(mailIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
-			ui.Text(c.mode).Style(c.app.font(15), s.FontWeight(s.Bold))
+			ui.Text(c.windowTitle()).Style(c.app.font(15), s.FontWeight(s.Bold))
 		})
 		ui.Button("").Label("最小化").Tooltip("最小化").Style(flat, s.Width(46), s.Height(s.Fill), s.Radius(0)).OnClick(func() {
 			if c.window != nil {
@@ -550,12 +615,15 @@ func (c *composer) windowBar() {
 }
 
 func (c *composer) inlineView() {
+	c.ctx = ui.Current()
+	c.watchDraft()
 	ui.Column().Style(wide, s.Gap(10), s.Padding(16), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 			ui.Text(c.mode).Style(c.app.font(16), s.FontWeight(s.Bold), grow)
 			ui.Button("放弃").Style(flat).Disabled(c.sending).OnClick(func() { c.app.discardInline() })
 		})
 		c.inputs(true)
+		c.draftNotices()
 		c.errorBanner()
 		c.actions()
 	})

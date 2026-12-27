@@ -13,8 +13,8 @@ func TestQueuePersistsOrderAndReapply(t *testing.T) {
 	must(t, err)
 	var version int
 	must(t, c.db.QueryRow("PRAGMA user_version").Scan(&version))
-	if version != 3 {
-		t.Fatalf("schema version %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("schema version %d, want 4", version)
 	}
 	a := mc.Account{ID: "a", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
 	b := mc.Account{ID: "b", Incoming: mc.Endpoint{Host: "other.example.org", Port: "993", Username: "other"}}
