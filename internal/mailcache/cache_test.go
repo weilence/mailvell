@@ -143,8 +143,8 @@ func TestPaginationAndQuota(t *testing.T) {
 	}
 	must(t, c.PutBody(ctx, a, "INBOX", last.Items[0], []byte("a")))
 	must(t, c.PutBody(ctx, a, "INBOX", last.Items[1], []byte("b")))
-	c.quota = 1
-	must(t, c.trim(ctx))
+	c.SetCacheLimit(a, 1)
+	must(t, c.Trim(ctx))
 	page, err = c.Load(ctx, a, "INBOX", 0, 100)
 	must(t, err)
 	if len(page.Items) != 4 || page.Items[2].Cached || page.Items[3].Cached {
@@ -187,8 +187,8 @@ func TestCachedPreviewAndAttachmentFlag(t *testing.T) {
 		t.Fatalf("summary refresh dropped metadata: %+v", page.Items[0])
 	}
 	// Evicting the body clears Cached but keeps the cached preview metadata.
-	c.quota = 0
-	must(t, c.trim(ctx))
+	c.SetCacheLimit(a, 1)
+	must(t, c.Trim(ctx))
 	page, err = c.Load(ctx, a, "INBOX", 0, 10)
 	must(t, err)
 	if page.Items[0].Cached || page.Items[0].Preview != "第一行 第二行" || !page.Items[0].HasAttachments {
@@ -274,8 +274,7 @@ func TestPendingSentReopen(t *testing.T) {
 	must(t, err)
 	must(t, c.Close())
 	c = openTest(t, dir)
-	c.quota = 0
-	must(t, c.trim(ctx))
+	must(t, c.Trim(ctx))
 	pending, err := c.PendingSent(ctx, cfg)
 	must(t, err)
 	if len(pending) != 1 || pending[0].ID != id {

@@ -132,6 +132,12 @@ type app struct {
 	appearance           *ui.Signal[string]
 	textSize             *ui.Signal[string]
 	prefsOpen            *ui.Signal[bool]
+	storageOpen          *ui.Signal[bool]
+	cachePanels          map[string]*cachePanel
+	cacheQueue           []string
+	cacheSaving          bool
+	cacheUsageSerial     int
+	cacheUsageCancel     context.CancelFunc
 	applyTheme           func(string)
 	deliverMail          func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
 	openComposer         func(*composer)
@@ -202,6 +208,8 @@ func newApp(st mc.Store, c mc.Config) *app {
 		appearance:   ui.NewSignal(defaultAppearance),
 		textSize:     ui.NewSignal(defaultTextSize),
 		prefsOpen:    ui.NewSignal(false),
+		storageOpen:  ui.NewSignal(false),
+		cachePanels:  map[string]*cachePanel{},
 		queuePending: ui.NewSignal(0),
 		queueFailed:  ui.NewSignal(0),
 		queueReason:  ui.NewSignal(""),
@@ -312,6 +320,9 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil {
 		*b = *cached
 	}
+	// Keep the mailbox snapshot on the account's current configuration so
+	// per-account cache settings and prefetch windows take effect immediately.
+	b.Account = ac
 	b.Folders = a.directories[ac.ID]
 	if old := a.box.Peek(); old.Account.ID == ac.ID && old.Account.Incoming == ac.Incoming {
 		b.Folders = old.Folders
@@ -494,6 +505,7 @@ func (a *app) read(k key) {
 	if a.locked.Peek() {
 		return
 	}
+	a.applyCacheLimits()
 	a.message.Set(nil)
 	b := *a.box.Peek()
 	s, ok := a.locate(k)
@@ -666,6 +678,10 @@ func main() {
 		log.Printf("mail cache unavailable: %v", cacheErr)
 	} else {
 		defer a.disk.Close()
+		a.applyCacheLimits()
+		if trimErr := a.disk.Trim(context.Background()); trimErr != nil {
+			log.Printf("trim mail cache: %v", trimErr)
+		}
 		a.restoreFolders()
 		pending, e := a.disk.PendingSent(context.Background(), cfg)
 		if e != nil {

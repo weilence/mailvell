@@ -32,6 +32,7 @@ func (a *app) updateConfig(next mc.Config) {
 	a.config.Set(&next)
 	cp := next
 	a.queueCfg.Store(&cp)
+	a.applyCacheLimits()
 	a.kickQueue()
 }
 

@@ -71,8 +71,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 		t.Fatalf("updated draft did not move to front: %+v", list)
 	}
 	// Draft attachments live in their own table row and ignore body eviction.
-	c.quota = 0
-	must(t, c.trim(ctx))
+	must(t, c.Trim(ctx))
 	beforeClose, err := c.Draft(ctx, first.ID)
 	must(t, err)
 	must(t, c.Close())

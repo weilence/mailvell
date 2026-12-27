@@ -99,10 +99,12 @@ func (a *app) cancelForm() {
 
 func (a *app) view() {
 	a.win = ui.Current()
+	a.applyCacheLimits()
 	ui.OnCleanup(a.stop)
 	ui.OnCleanup(a.stopPrefetch)
 	ui.OnCleanup(a.stopQueue)
 	ui.OnCleanup(a.stopSearch)
+	ui.OnCleanup(a.cancelCacheUsageReads)
 	ui.Watch(a.textSize.Get, func(_, _ string) { a.applyTextTheme(ui.Current()) })
 	ui.Watch(a.appearance.Get, func(v, prev string) {
 		if prev != "" && v != prev && a.applyTheme != nil {

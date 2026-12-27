@@ -206,8 +206,8 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 
 	// Evicting the compressed body keeps the preview and searchable text and
 	// does not count the search columns against the body quota.
-	c.quota = 0
-	must(t, c.trim(ctx))
+	c.SetCacheLimit(a, 1)
+	must(t, c.Trim(ctx))
 	page, err := c.Load(ctx, a, "INBOX", 0, 10)
 	must(t, err)
 	found := false

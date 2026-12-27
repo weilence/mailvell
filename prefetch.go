@@ -20,19 +20,15 @@ func (a *app) prefetch(b mailbox) {
 	if a.disk == nil {
 		return
 	}
-	var batch []mc.Summary
-	cutoff := time.Now().AddDate(0, 0, -90)
-	var size int64
-	for _, s := range b.Items {
-		if s.Cached || s.Date.Before(cutoff) || s.Size <= 0 || s.Size > 5<<20 {
-			continue
-		}
-		if size+s.Size > 25<<20 || len(batch) >= 100 {
-			break
-		}
-		batch = append(batch, s)
-		size += s.Size
+	a.applyCacheLimits()
+	days := b.Account.OfflineWindow()
+	if latest, ok := accountByID(a.config.Peek().Accounts, b.Account.ID); ok {
+		days = latest.OfflineWindow()
 	}
+	if days <= 0 {
+		return
+	}
+	batch := prefetchBatch(b.Items, days, time.Now())
 	if len(batch) == 0 {
 		return
 	}
@@ -86,4 +82,27 @@ func (a *app) prefetch(b mailbox) {
 			}
 		})
 	}()
+}
+
+// prefetchBatch picks the automatic background batch for an account's offline
+// window in days. Zero days disables automatic prefetch; opening a message
+// still caches its body on demand. The per-batch limits stay fixed.
+func prefetchBatch(items []mc.Summary, days int, now time.Time) []mc.Summary {
+	if days <= 0 {
+		return nil
+	}
+	cutoff := now.AddDate(0, 0, -days)
+	var batch []mc.Summary
+	var size int64
+	for _, s := range items {
+		if s.Cached || s.Date.Before(cutoff) || s.Size <= 0 || s.Size > 5<<20 {
+			continue
+		}
+		if size+s.Size > 25<<20 || len(batch) >= 100 {
+			break
+		}
+		batch = append(batch, s)
+		size += s.Size
+	}
+	return batch
 }

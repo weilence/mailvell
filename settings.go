@@ -35,6 +35,7 @@ func (a *app) openSettings(id string) {
 	}
 	a.settingsID.Set(id)
 	a.prefsOpen.Set(false)
+	a.storageOpen.Set(false)
 	a.enterMode("设置", "")
 }
 
@@ -88,6 +89,10 @@ func (a *app) settings() {
 						a.preferenceSettings()
 						return
 					}
+					if a.storageOpen.Get() {
+						a.cacheSettings()
+						return
+					}
 					_ = a.settingsID.Get()
 					ac, ok := a.settingsAccount()
 					if !ok {
@@ -111,6 +116,7 @@ func (a *app) settingsAccounts() {
 		ui.Dynamic(func() {
 			el := ui.Button("").Label("阅读与外观").Tooltip("列表密度、字号与主题").Style(item).Disabled(a.locked).OnClick(func() {
 				a.prefsOpen.Set(true)
+				a.storageOpen.Set(false)
 			})
 			if a.prefsOpen.Get() {
 				el.Style(active)
@@ -119,6 +125,22 @@ func (a *app) settingsAccounts() {
 				ui.Column().Style(grow, s.Gap(0)).Children(func() {
 					ui.Text("阅读与外观").Style(wide, s.MaxLines(1))
 					ui.Text("列表密度、字号与主题").Style(a.muted(), wide, s.MaxLines(1))
+				})
+			})
+		})
+		ui.Dynamic(func() {
+			el := ui.Button("").Label("存储与缓存").Tooltip("每个邮箱的自动离线范围与正文缓存上限").Style(item).Disabled(a.locked).OnClick(func() {
+				a.prefsOpen.Set(false)
+				a.storageOpen.Set(true)
+				a.refreshCacheUsage()
+			})
+			if a.storageOpen.Get() {
+				el.Style(active)
+			}
+			el.Children(func() {
+				ui.Column().Style(grow, s.Gap(0)).Children(func() {
+					ui.Text("存储与缓存").Style(wide, s.MaxLines(1))
+					ui.Text("自动离线范围与正文缓存上限").Style(a.muted(), wide, s.MaxLines(1))
 				})
 			})
 		})
@@ -133,8 +155,9 @@ func (a *app) settingsAccounts() {
 						el := ui.Button("").Label(accountName(ac)).Tooltip(ac.Email).Style(item).Disabled(a.locked).OnClick(func() {
 							a.settingsID.Set(ac.ID)
 							a.prefsOpen.Set(false)
+							a.storageOpen.Set(false)
 						})
-						if ac.ID == selected && !prefs {
+						if ac.ID == selected && !prefs && !a.storageOpen.Get() {
 							el.Style(active)
 						}
 						el.Children(func() {

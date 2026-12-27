@@ -170,37 +170,142 @@ func readObject(path string) ([]byte, error) {
 	return b, err
 }
 
-// Evict unreferenced and least recently opened bodies, never summaries.
-// The foreign key clears every reference to a shared object in one step.
+// Usage returns the compressed bytes of the distinct body objects referenced
+// by the account. A shared object counts once for every account using it.
+func (c *Cache) Usage(ctx context.Context, a mc.Account) (int64, error) {
+	var used int64
+	err := c.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(o.size),0) FROM objects o
+ WHERE o.hash IN (SELECT hash FROM messages WHERE scope=? AND hash IS NOT NULL)`, Scope(a)).Scan(&used)
+	return used, err
+}
+
+// Trim enforces every account's body budget and removes objects that no
+// message references anymore.
+func (c *Cache) Trim(ctx context.Context) error {
+	c.files.Lock()
+	defer c.files.Unlock()
+	return c.trim(ctx)
+}
+
+// trim evicts unreferenced and least recently opened bodies, never summaries.
+// Each account is measured separately; evicting for one account only clears
+// that account's references, and a shared object is deleted once its last
+// reference is gone. Database changes commit together before files are removed.
 func (c *Cache) trim(ctx context.Context) error {
-	var total int64
-	if err := c.db.QueryRowContext(ctx, "SELECT COALESCE(sum(size),0) FROM objects").Scan(&total); err != nil {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	for {
-		var hash string
-		var size int64
-		err := c.db.QueryRowContext(ctx, `SELECT hash,size FROM objects
- WHERE ? OR NOT EXISTS (SELECT 1 FROM messages WHERE messages.hash=objects.hash)
- ORDER BY touched LIMIT 1`, total > c.quota).Scan(&hash, &size)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
+	defer tx.Rollback()
+	var remove []string
+	schedule := func(hash string) error {
 		path, err := c.path(hash)
 		if err != nil {
 			return err
 		}
-		if _, err = c.db.ExecContext(ctx, "DELETE FROM objects WHERE hash=?", hash); err != nil {
-			return err
-		}
-		if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		total -= size
+		remove = append(remove, path)
+		return nil
 	}
+
+	// Objects without any reference are leftovers from removed or resynced
+	// messages; they belong to no account budget.
+	var orphans []string
+	rows, err := tx.QueryContext(ctx, `SELECT o.hash FROM objects o
+ WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.hash=o.hash)`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var hash string
+		if err = rows.Scan(&hash); err != nil {
+			rows.Close()
+			return err
+		}
+		orphans = append(orphans, hash)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, hash := range orphans {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM objects WHERE hash=?", hash); err != nil {
+			return err
+		}
+		if err = schedule(hash); err != nil {
+			return err
+		}
+	}
+
+	var scopes []string
+	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT scope FROM messages WHERE hash IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var scope string
+		if err = rows.Scan(&scope); err != nil {
+			rows.Close()
+			return err
+		}
+		scopes = append(scopes, scope)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	limits := c.limitsSnapshot()
+	for _, scope := range scopes {
+		limit := limits[scope]
+		if limit <= 0 {
+			limit = mc.DefaultCacheLimit
+		}
+		var used int64
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(o.size),0) FROM objects o
+ WHERE o.hash IN (SELECT hash FROM messages WHERE scope=? AND hash IS NOT NULL)`, scope).Scan(&used); err != nil {
+			return err
+		}
+		for used > limit {
+			var hash string
+			var size int64
+			err = tx.QueryRowContext(ctx, `SELECT o.hash,o.size FROM objects o
+ WHERE o.hash IN (SELECT hash FROM messages WHERE scope=? AND hash IS NOT NULL)
+ ORDER BY o.touched, o.hash LIMIT 1`, scope).Scan(&hash, &size)
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE messages SET hash=NULL WHERE scope=? AND hash=?", scope, hash); err != nil {
+				return err
+			}
+			var shared bool
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE hash=?)", hash).Scan(&shared); err != nil {
+				return err
+			}
+			if !shared {
+				if _, err = tx.ExecContext(ctx, "DELETE FROM objects WHERE hash=?", hash); err != nil {
+					return err
+				}
+				if err = schedule(hash); err != nil {
+					return err
+				}
+			}
+			used -= size
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	var failures []error
+	for _, path := range remove {
+		if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 func (c *Cache) Message(ctx context.Context, a mc.Account, folder string, s mc.Summary) (mc.Message, error) {
 	raw, err := c.Body(ctx, a, folder, s)
