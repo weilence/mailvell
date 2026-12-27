@@ -96,6 +96,8 @@ func (b mailbox) rows(query string) []row {
 
 type app struct {
 	sideWidth, listWidth *ui.Signal[float32]
+	settingsID           *ui.Signal[string]
+	back                 string
 	expanded             map[string]*ui.Signal[bool]
 	directories          map[string][]mc.Folder
 	syncFailed           *ui.Signal[bool]
@@ -133,6 +135,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 	return &app{
 		sideWidth:   ui.NewSignal(float32(defaultSide)),
 		listWidth:   ui.NewSignal(float32(defaultList)),
+		settingsID:  ui.NewSignal(""),
 		expanded:    make(map[string]*ui.Signal[bool]),
 		directories: make(map[string][]mc.Folder),
 		syncFailed:  ui.NewSignal(false),

@@ -30,7 +30,7 @@ func (a *app) form(label string, fn func()) {
 		ui.Column().Disabled(a.locked).Style(panel, s.Width(780), s.Padding(24)).Children(func() {
 			ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 				ui.Text(label).Style(heading, grow)
-				ui.Button("取消").Disabled(a.locked).OnClick(func() { a.switchMode("") })
+				ui.Button("取消").Disabled(a.locked).OnClick(func() { a.cancelForm() })
 			})
 			fn()
 		})
@@ -69,16 +69,30 @@ func (f serverFields) endpoint(email string) mc.Endpoint {
 func (a *app) setup(label, initialEmail, initialName string) {
 	extra := strings.HasSuffix(label, "发件身份")
 	edit := strings.HasPrefix(label, "编辑")
-	ac := a.box.Peek().Account
 	cfg := *a.config.Peek()
 	target := mc.Account{Name: initialName, Email: initialEmail, Incoming: mc.Endpoint{Port: "993", Security: "TLS"}, Outgoing: mc.Endpoint{Port: "465", Security: "TLS"}}
+	var ac mc.Account
+	if extra || edit {
+		var ok bool
+		ac, ok = a.settingsAccount()
+		if !ok {
+			a.form(label, func() { ui.Text("尚未添加邮箱账户").Style(muted) })
+			return
+		}
+	}
 	if extra {
 		if edit {
+			found := false
 			for _, i := range cfg.Identities {
 				if i.AccountID == ac.ID && i.ID == a.editID {
 					target.ID, target.Email, target.Name = i.ID, i.Email, i.Name
 					target.Outgoing, target.SentFolder, target.ServerSaves = i.Outgoing, i.SentFolder, i.ServerSaves
+					found = true
 				}
+			}
+			if !found {
+				a.form(label, func() { ui.Text("未找到要编辑的发件身份").Style(muted) })
+				return
 			}
 		}
 	} else if edit {
@@ -157,20 +171,33 @@ func (a *app) setup(label, initialEmail, initialName string) {
 						in.password.Set("")
 					}
 					a.config.Set(&next)
-					a.mode.Set("")
-					if !extra {
-						selected := next.Accounts[len(next.Accounts)-1]
-						if edit {
-							clear(a.cache)
-							delete(a.directories, item.ID)
-							for _, v := range next.Accounts {
-								if v.ID == item.ID {
-									selected = v
-								}
-							}
+					if extra {
+						// The identity form always returns to the account it belongs to.
+						a.settingsID.Set(ac.ID)
+						a.back = ""
+						a.mode.Set("设置")
+						if warning != nil {
+							a.status.Set(warning.Error())
 						}
-						a.open(selected, "INBOX")
+						return
 					}
+					if edit {
+						clear(a.cache)
+						delete(a.directories, item.ID)
+						a.editID = ""
+						a.settingsID.Set(item.ID)
+						a.enterMode("设置", "")
+						if a.box.Peek().Account.ID == item.ID {
+							a.open(item, "INBOX")
+						}
+						if warning != nil {
+							a.status.Set(warning.Error())
+						}
+						return
+					}
+					a.back = ""
+					a.mode.Set("")
+					a.open(next.Accounts[len(next.Accounts)-1], "INBOX")
 					if warning != nil {
 						a.status.Set(warning.Error())
 					}
@@ -349,6 +376,7 @@ func (a *app) compose(mode string) {
 						}
 					}
 					return func() {
+						a.back = ""
 						a.mode.Set("")
 						a.status.Set("SMTP 已接受邮件")
 						if err != nil {
@@ -365,34 +393,5 @@ func (a *app) compose(mode string) {
 				})
 			})
 		})
-	})
-}
-
-func (a *app) settings() {
-	ac := a.box.Peek().Account
-	a.form("账户设置", func() {
-		if ac.ID == "" {
-			ui.Text("请先添加邮箱")
-			return
-		}
-		ui.Text(accountName(ac) + "   ·   " + ac.Email).Style(heading)
-		ui.Text("收信 IMAP    " + ac.Incoming.Address()).Style(muted)
-		ui.Text("默认发信 SMTP    " + ac.Outgoing.Address()).Style(muted)
-		ui.Button("编辑邮箱").OnClick(func() { a.editID = ac.ID; a.switchMode("编辑邮箱") })
-		ui.Text("独立发件身份").Style(heading)
-		ui.ScrollView().Style(wide, grow).Children(func() {
-			ui.Column().Style(wide, s.Gap(10)).Children(func() {
-				for _, i := range a.config.Peek().Identities {
-					if i.AccountID != ac.ID {
-						continue
-					}
-					ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-						ui.Text(i.Email + "    ·    " + i.Outgoing.Address()).Style(grow)
-						ui.Button("编辑发件身份").OnClick(func() { a.editID = i.ID; a.switchMode("编辑发件身份") })
-					})
-				}
-			})
-		})
-		ui.Button("添加发件身份").OnClick(func() { a.switchMode("添加发件身份") })
 	})
 }

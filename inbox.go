@@ -15,6 +15,7 @@ var (
 	settingsIcon = glyph("M3 7 H7 M11 7 H21 M3 17 H13 M17 17 H21 M7 5 H11 V9 H7 Z M13 15 H17 V19 H13 Z")
 	refreshIcon  = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
 	replyIcon    = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
+	moreIcon     = glyph("M5 12 H5.01 M12 12 H12.01 M19 12 H19.01")
 	flat         = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
 	nav          = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
 	active       = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
@@ -115,6 +116,12 @@ func (a *app) sidebar() {
 									name.Style(s.TextColor(s.Palette.Accent))
 								}
 							})
+							more := ui.Button("").Label(accountName(ac)+" 账户菜单").Tooltip("账户设置与刷新").Style(flat, s.Width(28), s.Height(32), s.PaddingX(4)).Disabled(a.locked)
+							more.Children(func() { ui.Icon(moreIcon).Style(s.FontSize(17)) })
+							more.Menu(func(menu *ui.Menu) {
+								menu.Item("账户设置").OnClick(func() { a.openSettings(ac.ID) })
+								menu.Item("刷新").OnClick(func() { a.refreshAccount(ac) })
+							})
 						})
 						if !shown {
 							continue
@@ -150,15 +157,12 @@ func (a *app) sidebar() {
 			})
 		})
 		ui.Divider()
-		for _, action := range []struct {
-			label string
-			icon  *ui.SVG
-		}{{"添加邮箱", addIcon}, {"账户设置", settingsIcon}} {
-			ui.Button("").Label(action.label).Style(nav).Disabled(a.locked).OnClick(func() { a.switchMode(action.label) }).Children(func() {
-				ui.Icon(action.icon).Style(s.FontSize(17))
-				ui.Text(action.label)
-			})
-		}
+		ui.Button("").Label("设置").Tooltip("邮箱账户与发件身份").Style(nav).Disabled(a.locked).OnClick(func() {
+			a.openSettings(a.box.Peek().Account.ID)
+		}).Children(func() {
+			ui.Icon(settingsIcon).Style(s.FontSize(17))
+			ui.Text("设置")
+		})
 	})
 }
 

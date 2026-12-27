@@ -26,7 +26,7 @@ import (
 func TestView(t *testing.T) {
 	a := newApp(mc.Store{}, mc.Config{})
 	tt := ui.NewTester(a.view, 1280, 820)
-	if err := tt.Click("设置邮箱"); err != nil {
+	if err := tt.Click("添加邮箱"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	if tt.HasText("IMAP 服务器") || !tt.HasText("验证并添加") {
@@ -92,8 +92,11 @@ func TestWindowBar(t *testing.T) {
 		}
 	}
 	check(1080)
-	if err := tt.Click("设置邮箱"); err != nil {
+	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
+	}
+	if !tt.HasText("还没有邮箱账户") {
+		t.Fatal(tt.Texts())
 	}
 	tt.Resize(1280, 820)
 	check(1280)
@@ -223,7 +226,10 @@ func TestMailbox(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	click("取消")
-	click("账户设置")
+	click("设置")
+	if !tt.HasText("账户设置") || !tt.HasText("独立发件身份") || !tt.HasText("alias@example.net") || !tt.HasText("imap.example.org:993") || !tt.HasText("smtp.example.org:465") {
+		t.Fatal(tt.Texts())
+	}
 	capture(t, tt, "account")
 	click("添加发件身份")
 	capture(t, tt, "setup")
@@ -424,6 +430,7 @@ func TestQuickSetupDuplicate(t *testing.T) {
 			t.Fatal(err, tt.Texts())
 		}
 	}
+	click("设置")
 	click("添加邮箱")
 	click("邮件地址")
 	tt.Type("test@163.com")
@@ -485,7 +492,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		}
 	}
 	fill := func(label, value string) { t.Helper(); click(label); tt.Type(value) }
-	save := func() {
+	save := func(want string) {
 		t.Helper()
 		click("保存")
 		until := time.Now().Add(4 * time.Second)
@@ -493,7 +500,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 			runtime.Gosched()
 			tt.Frame()
 		}
-		if a.mode.Peek() != "" {
+		if a.mode.Peek() != want {
 			t.Fatal(tt.Texts())
 		}
 	}
@@ -506,7 +513,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		fill("SMTP 服务器", "127.0.0.1")
 		fill("收信密码", "read-code")
 		fill("发信密码", "send-code")
-		save()
+		save("")
 	}
 	addAccount("local@example.org")
 	cfg, err := st.Load()
@@ -518,7 +525,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	click("取消")
-	click("账户设置")
+	click("设置")
 	click("添加发件身份")
 	if !tt.HasText("邮箱账户") || tt.HasText("邮件地址") {
 		t.Fatal(tt.Texts())
@@ -534,7 +541,10 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		t.Fatal("missing sender address should block saving", tt.Texts())
 	}
 	fill("发件邮箱地址", "alias@example.org")
-	save()
+	save("设置")
+	if !tt.HasText("账户设置") || !tt.HasText("local@example.org") || a.settingsID.Peek() != cfg.Accounts[0].ID {
+		t.Fatal("identity form should return to its account detail", tt.Texts())
+	}
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 || len(keys) != 3 || cfg.Identities[0].AccountID != cfg.Accounts[0].ID {
 		t.Fatal("extra sender not attached", err)
@@ -546,7 +556,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	if tt.HasText("添加发件身份") {
 		t.Fatal("unexpected identity shortcut in inbox")
 	}
-	click("账户设置")
+	click("设置")
 	click("添加发件身份")
 	if !tt.HasText("second@example.org") {
 		t.Fatal(tt.Texts())
@@ -559,7 +569,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	fill("发件邮箱地址", "second@example.org")
 	fill("SMTP 服务器", "other.example.org")
 	fill("发信密码", "other")
-	save()
+	save("设置")
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Identities) != 2 {
 		t.Fatal("missing second identity", err)
@@ -567,6 +577,147 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	sender := cfg.Identities[1]
 	if sender.AccountID != cfg.Accounts[1].ID || sender.Email != "second@example.org" || sender.Outgoing.Username != sender.Email {
 		t.Fatal("wrong mailbox or SMTP login", sender)
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestSettingsAccountContext(t *testing.T) {
+	keys := testKeyring{}
+	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	newAccount := func(id, name, email string) mc.Account {
+		return mc.Account{ID: id, Name: name, Email: email,
+			Incoming: mc.Endpoint{Host: "imap." + id + ".example", Port: "993", Username: email, Security: "TLS"},
+			Outgoing: mc.Endpoint{Host: "smtp." + id + ".example", Port: "465", Username: email, Security: "TLS"}}
+	}
+	main, side := newAccount("main", "主邮箱", "main@example.org"), newAccount("side", "副邮箱", "side@example.org")
+	cfg := mc.Config{Accounts: []mc.Account{main, side}, Identities: []mc.Identity{
+		{ID: "a-main", AccountID: main.ID, Email: "main-alias@example.net", Outgoing: mc.Endpoint{Host: "smtp-main-alias.example", Port: "465", Security: "TLS"}},
+		{ID: "a-side", AccountID: side.ID, Name: "Side Alias", Email: "side-alias@example.net", Outgoing: mc.Endpoint{Host: "smtp-side-alias.example", Port: "587", Security: "STARTTLS"}},
+	}}
+	a := newApp(st, cfg)
+	b := &mailbox{Account: main, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
+	a.box.Set(b)
+	tt := ui.NewTester(a.view, 1200, 750)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	// The account menu opens settings for the account it belongs to, even
+	// when that is not the account open in the inbox.
+	tt.SetSystemMenus(true)
+	click("副邮箱 账户菜单")
+	if got := strings.Join(tt.Menu(), ","); got != "账户设置,刷新" {
+		t.Fatal(got)
+	}
+	if err := tt.ChooseMenuItem("账户设置"); err != nil {
+		t.Fatal(err)
+	}
+	if a.mode.Peek() != "设置" || a.settingsID.Peek() != side.ID {
+		t.Fatal(a.mode.Peek(), a.settingsID.Peek())
+	}
+	if !tt.HasText("side-alias@example.net") || tt.HasText("main-alias@example.net") {
+		t.Fatal(tt.Texts())
+	}
+	if !tt.HasText("imap.side.example:993") || !tt.HasText("smtp.side.example:465") {
+		t.Fatal(tt.Texts())
+	}
+	capture(t, tt, "settings")
+	// Selecting another account shows only that account's identities.
+	click("主邮箱")
+	if a.settingsID.Peek() != main.ID || !tt.HasText("main-alias@example.net") || tt.HasText("side-alias@example.net") {
+		t.Fatal(tt.Texts())
+	}
+	if !tt.HasText("imap.main.example:993") || !tt.HasText("smtp.main.example:465") {
+		t.Fatal(tt.Texts())
+	}
+	// Cancelling the identity form returns to the account detail it came from.
+	click("添加发件身份")
+	if !tt.HasText("main@example.org") || !tt.HasText("邮箱账户") {
+		t.Fatal(tt.Texts())
+	}
+	click("取消")
+	if a.mode.Peek() != "设置" || a.settingsID.Peek() != main.ID {
+		t.Fatal(a.mode.Peek(), a.settingsID.Peek(), tt.Texts())
+	}
+	// Editing an account also returns to settings when cancelled.
+	click("编辑邮箱")
+	if !tt.HasText("编辑邮箱") || !tt.HasText("IMAP 服务器") {
+		t.Fatal(tt.Texts())
+	}
+	click("取消")
+	if a.mode.Peek() != "设置" || a.settingsID.Peek() != main.ID {
+		t.Fatal(a.mode.Peek(), a.settingsID.Peek(), tt.Texts())
+	}
+	// Saving an identity attaches it to the selected account only.
+	click("副邮箱")
+	click("添加发件身份")
+	if !tt.HasText("side@example.org") {
+		t.Fatal(tt.Texts())
+	}
+	click("发件邮箱地址")
+	tt.Type("new-side@example.net")
+	click("SMTP 服务器")
+	tt.Type("smtp-new-side.example")
+	click("发信密码")
+	tt.Type("synthetic")
+	click("保存")
+	until := time.Now().Add(4 * time.Second)
+	for a.locked.Peek() && time.Now().Before(until) {
+		runtime.Gosched()
+		tt.Frame()
+	}
+	if a.mode.Peek() != "设置" || a.settingsID.Peek() != side.ID {
+		t.Fatal(a.mode.Peek(), a.settingsID.Peek(), tt.Texts())
+	}
+	next, err := st.Load()
+	if err != nil || len(next.Accounts) != 2 || len(next.Identities) != 3 {
+		t.Fatal("identity not saved", err, next)
+	}
+	added := next.Identities[2]
+	if added.AccountID != side.ID || added.Email != "new-side@example.net" || added.Outgoing.Host != "smtp-new-side.example" {
+		t.Fatal("identity attached to the wrong account", added)
+	}
+	if !tt.HasText("new-side@example.net") || !tt.HasText("side-alias@example.net") || tt.HasText("main-alias@example.net") {
+		t.Fatal(tt.Texts())
+	}
+	click("完成")
+	if a.mode.Peek() != "" {
+		t.Fatal(a.mode.Peek())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestAccountMenuRefresh(t *testing.T) {
+	first := mc.Account{ID: "a", Name: "甲邮箱", Email: "a@example.org"}
+	second := mc.Account{ID: "b", Name: "乙邮箱", Email: "b@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{first, second}})
+	a.box.Set(&mailbox{Account: first, Folder: "INBOX"})
+	tt := ui.NewTester(a.view, 1080, 700)
+	tt.SetSystemMenus(true)
+	if err := tt.Click("乙邮箱 账户菜单"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	if err := tt.ChooseMenuItem("刷新"); err != nil {
+		t.Fatal(err)
+	}
+	if a.mode.Peek() != "" || a.box.Peek().Account.ID != second.ID {
+		t.Fatal("refresh should open the selected account", a.mode.Peek(), a.box.Peek().Account.ID)
+	}
+	// The synthetic account has no server settings, so sync fails at
+	// validation; the UI must not stay locked behind a stopped request.
+	until := time.Now().Add(2 * time.Second)
+	for a.locked.Peek() && time.Now().Before(until) {
+		runtime.Gosched()
+		tt.Frame()
+	}
+	if a.locked.Peek() || !strings.Contains(a.status.Peek(), "同步失败") {
+		t.Fatal(a.locked.Peek(), a.status.Peek())
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())

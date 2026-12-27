@@ -47,15 +47,25 @@ func sender(v string) string {
 }
 
 func (a *app) switchMode(v string) {
+	a.enterMode(v, "")
+}
+
+// enterMode switches the page and remembers where a form's Cancel returns.
+func (a *app) enterMode(v, back string) {
 	if a.locked.Peek() {
 		return
 	}
 	a.stop()
 	if v == "写邮件" && len(a.config.Peek().Accounts) == 0 {
-		v = "添加邮箱"
+		v, back = "添加邮箱", ""
 	}
 	a.status.Set("")
+	a.back = back
 	a.mode.Set(v)
+}
+
+func (a *app) cancelForm() {
+	a.enterMode(a.back, "")
 }
 
 func (a *app) view() {
@@ -77,7 +87,7 @@ func (a *app) view() {
 			switch v {
 			case "":
 				a.inbox()
-			case "账户设置":
+			case "设置":
 				a.settings()
 			case "添加邮箱":
 				a.addMailbox()

@@ -88,6 +88,7 @@ func (a *app) addMailbox() {
 							return func() {
 								secret.Set("")
 								a.config.Set(&next)
+								a.back = ""
 								a.mode.Set("")
 								a.open(next.Accounts[len(next.Accounts)-1], "INBOX")
 							}, err

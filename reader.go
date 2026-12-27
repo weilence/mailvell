@@ -32,7 +32,7 @@ func (a *app) reader() {
 			if len(a.config.Get().Accounts) == 0 {
 				ui.Text("欢迎使用 Mailvell").Style(heading)
 				ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(muted, wide)
-				ui.PrimaryButton("设置邮箱").OnClick(func() { a.switchMode("添加邮箱") })
+				ui.PrimaryButton("添加邮箱").OnClick(func() { a.switchMode("添加邮箱") })
 				return
 			}
 			current := selected.Get()
