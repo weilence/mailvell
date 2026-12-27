@@ -559,12 +559,12 @@ func (a *app) restoreFolders() {
 }
 
 func (a *app) start() {
-	a.loadQueueState()
 	a.view()
 	c := ui.Current()
 	id := a.serial
 	c.Post(func() {
 		if a.serial == id {
+			a.loadQueueState()
 			if a.syncs != nil {
 				a.syncs.startAll()
 			}
