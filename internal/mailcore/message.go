@@ -1,0 +1,161 @@
+package mailcore
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"strings"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	messagemail "github.com/emersion/go-message/mail"
+	"golang.org/x/net/html"
+)
+
+const MaxMessageSize = 25 << 20
+
+func DecodeMessage(s Summary, raw []byte) (Message, error) {
+	m := Message{Summary: s}
+	if len(raw) == 0 || len(raw) > MaxMessageSize {
+		return m, errors.New("invalid message size")
+	}
+	var err error
+	m.Body, m.Attachments, err = parseBody(raw)
+	return m, err
+}
+
+func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (Message, error) {
+	v := Message{Summary: s}
+	if s.Size > MaxMessageSize {
+		return v, errors.New("message exceeds the 25 MiB preview limit")
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return v, err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return v, err
+	}
+	if s.UID == 0 || s.Validity == 0 || sel.UIDValidity != s.Validity {
+		return v, errors.New("mailbox changed; refresh the message list")
+	}
+	raw, err := fetchRaw(cl, s, MaxMessageSize)
+	if err != nil {
+		return v, err
+	}
+	v, err = DecodeMessage(s, raw)
+	v.Raw = raw
+	if err != nil {
+		return v, err
+	}
+	return v, nil
+}
+
+func parseBody(raw []byte) (string, []Attachment, error) {
+	r, err := messagemail.CreateReader(bytes.NewReader(raw))
+	if err != nil {
+		return "", nil, err
+	}
+	defer r.Close()
+	var plain, rich []string
+	var attachments []Attachment
+	for {
+		part, e := r.NextPart()
+		if errors.Is(e, io.EOF) {
+			break
+		}
+		if e != nil {
+			return "", nil, e
+		}
+		switch h := part.Header.(type) {
+		case *messagemail.InlineHeader:
+			typ, _, _ := h.ContentType()
+			if typ != "text/plain" && typ != "text/html" {
+				continue
+			}
+			b, e := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
+			if e != nil {
+				return "", nil, e
+			}
+			if typ == "text/plain" {
+				plain = append(plain, string(b))
+			} else {
+				rich = append(rich, HTMLText(string(b)))
+			}
+		case *messagemail.AttachmentHeader:
+			n, _ := h.Filename()
+			if n == "" {
+				n = "attachment.bin"
+			}
+			data, e := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
+			if e != nil {
+				return "", nil, e
+			}
+			attachments = append(attachments, Attachment{n, data})
+		}
+	}
+	if len(plain) > 0 {
+		return strings.Join(plain, "\n\n"), attachments, nil
+	}
+	return strings.Join(rich, "\n\n"), attachments, nil
+}
+
+// HTMLText extracts a safe plain-text preview. It never executes or loads anything.
+func HTMLText(src string) string {
+	z := html.NewTokenizer(strings.NewReader(src))
+	var out strings.Builder
+	skip := 0
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return strings.TrimSpace(out.String())
+		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
+			t := z.Token()
+			tag := strings.ToLower(t.Data)
+			if tag == "script" || tag == "style" || tag == "head" {
+				if t.Type == html.StartTagToken {
+					skip++
+				} else if t.Type == html.EndTagToken && skip > 0 {
+					skip--
+				}
+			}
+			if skip == 0 && (tag == "p" || tag == "br" || tag == "div" || tag == "li" || tag == "tr") {
+				out.WriteString("\n")
+			}
+		case html.TextToken:
+			if skip == 0 {
+				out.WriteString(z.Token().Data)
+			}
+		}
+	}
+}
+
+func addresses(list []imap.Address) string {
+	var names []string
+	for _, a := range list {
+		if v := firstAddress([]imap.Address{a}); v != "" {
+			names = append(names, v)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+func fetchRaw(cl *imapclient.Client, s Summary, limit int64) ([]byte, error) {
+	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: limit + 1}}
+	ms, err := cl.Fetch(imap.UIDSetNum(s.UID), &imap.FetchOptions{BodySection: []*imap.FetchItemBodySection{section}}).Collect()
+	if err != nil {
+		return nil, err
+	}
+	if len(ms) != 1 || ms[0].UID != s.UID {
+		return nil, errors.New("message no longer exists")
+	}
+	raw := ms[0].FindBodySection(section)
+	if len(raw) == 0 || int64(len(raw)) > limit {
+		return nil, errors.New("message exceeds preview limit")
+	}
+
+	return raw, nil
+}

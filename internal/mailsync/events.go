@@ -1,0 +1,76 @@
+package mailsync
+
+import (
+	"context"
+
+	mc "github.com/weilence/mailvell/internal/mailcore"
+)
+
+// Event is a typed background result published by the sync coordinator.
+// Consumers validate account scope and marshal UI updates to their own thread.
+type Event interface {
+	isSyncEvent()
+}
+
+// FoldersEvent carries a refreshed folder list for an account.
+type FoldersEvent struct {
+	Account mc.Account
+	Folders []mc.Folder
+}
+
+// FolderListErrorEvent reports a failed folder-list refresh.
+type FolderListErrorEvent struct {
+	Account mc.Account
+	Err     error
+}
+
+// FolderUpdateEvent carries a committed page update for one folder.
+type FolderUpdateEvent struct {
+	Account       mc.Account
+	Folder        string
+	Items         []mc.Summary
+	More          bool
+	FolderListErr error
+}
+
+// FolderErrorEvent reports a failed folder sync.
+type FolderErrorEvent struct {
+	Account       mc.Account
+	Folder        string
+	Err           error
+	FolderListErr error
+}
+
+// MessageRef identifies one cached message for prefetch result merging.
+type MessageRef struct {
+	AccountID string
+	Folder    string
+	Validity  uint32
+	UID       uint32
+}
+
+// PrefetchEvent reports which background-downloaded bodies are now available.
+// Meta contains the refreshed summaries for those messages when they could be
+// loaded back from local storage.
+type PrefetchEvent struct {
+	Account  mc.Account
+	Folder   string
+	Done     []MessageRef
+	Meta     []mc.Summary
+	Failed   bool
+	Canceled bool
+}
+
+func (FoldersEvent) isSyncEvent()         {}
+func (FolderListErrorEvent) isSyncEvent() {}
+func (FolderUpdateEvent) isSyncEvent()    {}
+func (FolderErrorEvent) isSyncEvent()     {}
+func (PrefetchEvent) isSyncEvent()        {}
+
+// Queue serializes offline-queue replay with a folder sync. FlushExclusive
+// holds the queue's replay lock, flushes pending operations, and invokes next
+// before releasing it. The callback receives the account associated with a
+// replay failure, if any.
+type Queue interface {
+	FlushExclusive(ctx context.Context, next func(accountID string, blocked error) error) error
+}

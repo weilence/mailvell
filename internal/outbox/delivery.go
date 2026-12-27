@@ -1,0 +1,181 @@
+package outbox
+
+import (
+	"context"
+	"errors"
+
+	mc "github.com/weilence/mailvell/internal/mailcore"
+)
+
+// PendingArchive is a message already accepted by SMTP whose local archive
+// copy still needs an IMAP append. Raw is set only when the copy could not be
+// persisted and is therefore valid for this process only.
+type PendingArchive struct {
+	ID       string
+	Account  mc.Account
+	Identity mc.Identity
+	Raw      []byte
+}
+
+// Delivery is the result of SMTP acceptance plus the first archive attempt.
+// ID identifies a durable pending copy; Raw is the sent MIME message.
+type Delivery struct {
+	ID         string
+	Raw        []byte
+	ArchiveErr error
+}
+
+// Deliver submits a draft once, queues a durable archive copy when possible,
+// then tries to append it to the sent folder. A failed append retains the copy
+// without another SMTP submission.
+func (s *Service) Deliver(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (Delivery, error) {
+	result, err := s.clientNow().Deliver(ctx, ac, i, d)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if !result.Accepted {
+		return Delivery{}, errors.New("SMTP 未接受邮件")
+	}
+	if len(result.Raw) == 0 {
+		return Delivery{}, nil
+	}
+	raw := result.Raw
+	id := ""
+	cache := s.cacheNow()
+	if cache != nil {
+		id, _ = cache.QueueSent(context.WithoutCancel(ctx), ac, i, raw)
+	}
+	archiveErr := s.clientNow().ArchiveSent(ctx, ac, i, raw)
+	if archiveErr == nil && id != "" && cache != nil {
+		archiveErr = cache.FinishSent(context.WithoutCancel(ctx), id)
+	}
+	return Delivery{ID: id, Raw: raw, ArchiveErr: archiveErr}, nil
+}
+
+// RecordArchiveFailure retains a sent copy after a failed archive append. The
+// raw MIME bytes are held only when no durable pending copy exists, so a
+// restart can retry durable copies without re-sending through SMTP.
+func (s *Service) RecordArchiveFailure(id string, ac mc.Account, i mc.Identity, raw []byte) {
+	pending := &PendingArchive{ID: id, Account: ac, Identity: i}
+	if id == "" {
+		pending.Raw = raw
+	}
+	s.pushPending(pending)
+}
+
+// RestorePending loads durable sent copies that still need an archive append.
+// The most recently stored pending copy is exposed at the top of the stack.
+func (s *Service) RestorePending(ctx context.Context) error {
+	cache := s.cacheNow()
+	if cache == nil {
+		return nil
+	}
+	cfg := mc.Config{}
+	if current := s.configNow(); current != nil {
+		cfg = *current
+	}
+	items, err := cache.PendingSent(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	s.pendingMu.Lock()
+	for _, p := range items {
+		s.pending = append(s.pending, &PendingArchive{
+			ID: p.ID, Account: p.Account, Identity: p.Identity,
+		})
+	}
+	s.pendingMu.Unlock()
+	return nil
+}
+
+func (s *Service) pushPending(p *PendingArchive) {
+	if s == nil || p == nil {
+		return
+	}
+	s.pendingMu.Lock()
+	s.pending = append(s.pending, p)
+	s.pendingMu.Unlock()
+}
+
+func (s *Service) topArchive() *PendingArchive {
+	if s == nil {
+		return nil
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if len(s.pending) == 0 {
+		return nil
+	}
+	return s.pending[len(s.pending)-1]
+}
+
+func (s *Service) popArchive(target *PendingArchive) {
+	if s == nil || target == nil {
+		return
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	for i := len(s.pending) - 1; i >= 0; i-- {
+		if s.pending[i] == target {
+			s.pending = append(s.pending[:i], s.pending[i+1:]...)
+			return
+		}
+	}
+}
+
+// HasPending reports whether any accepted message is still waiting to be
+// archived.
+func (s *Service) HasPending() bool {
+	return s.topArchive() != nil
+}
+
+// Pending returns a snapshot of the current archive-retry job, or nil.
+func (s *Service) Pending() *PendingArchive {
+	top := s.topArchive()
+	if top == nil {
+		return nil
+	}
+	cp := *top
+	return &cp
+}
+
+// RetryArchive retries only the archive append of the pending sent copy. It
+// resolves the latest matching account and identity from configuration and
+// removes the job only after a successful append.
+func (s *Service) RetryArchive(ctx context.Context) error {
+	target := s.topArchive()
+	if target == nil {
+		return nil
+	}
+	ac, i := target.Account, target.Identity
+	if cfg := s.configNow(); cfg != nil {
+		if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+			ac = latest
+		}
+		if latest, ok := senderByID(*cfg, ac, i.ID); ok {
+			i = latest
+		}
+	}
+	raw := target.Raw
+	cache := s.cacheNow()
+	if target.ID != "" {
+		if cache == nil {
+			return errors.New("本地缓存不可用")
+		}
+		var err error
+		raw, err = cache.SentBytes(ctx, target.ID, ac, i)
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.clientNow().SaveSent(ctx, ac, i, raw); err != nil {
+		return err
+	}
+	if target.ID != "" {
+		if err := cache.FinishSent(context.WithoutCancel(ctx), target.ID); err != nil {
+			return err
+		}
+	}
+	s.popArchive(target)
+	return nil
+}

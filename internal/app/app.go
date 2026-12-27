@@ -1,0 +1,292 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mailcache"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/outbox"
+	view "github.com/weilence/mailvell/internal/ui"
+)
+
+type app struct {
+	*view.State
+
+	back             string
+	directories      map[string][]mc.Folder
+	disk             *mailcache.Cache
+	diskFailure      bool
+	store            mc.Store
+	client           mc.Client
+	searchSerial     int
+	searchCancel     context.CancelFunc
+	searchCache      func(context.Context, mc.Account, string, string, int) (mailcache.SearchResult, error)
+	cancel           context.CancelFunc
+	serial           int
+	cache            map[[2]string]*mailbox
+	folderRevision   map[[2]string]uint64
+	syncs            *mailsync.Coordinator
+	editID           string
+	discardAction    func()
+	allowMainClose   bool
+	cacheQueue       []string
+	cacheSaving      bool
+	cacheUsageSerial int
+	cacheUsageCancel context.CancelFunc
+	applyTheme       func(string)
+	deliverMail      func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
+	openComposer     func(*composer)
+	composers        []*composer
+	draftService     *drafts.Service
+	draftsLoaded     bool
+	saveDraft        func(context.Context, mailcache.Draft) (mailcache.Draft, error)
+	deleteDraft      func(context.Context, string) error
+	outbox           *outbox.Service
+	views            *view.View
+}
+
+func newApp(st mc.Store, c mc.Config) *app {
+	b := &view.Mailbox{Folder: "INBOX"}
+	if len(c.Accounts) > 0 {
+		b.Account = c.Accounts[0]
+	}
+	a := &app{
+		State:          view.NewState(&c, b),
+		directories:    make(map[string][]mc.Folder),
+		store:          st,
+		client:         mc.Client{Secrets: st.Secrets},
+		cache:          map[[2]string]*mailbox{},
+		folderRevision: map[[2]string]uint64{},
+	}
+	a.applyTheme = func(v string) {
+		if mygo.App.IsReady() {
+			mygo.Theme.SetSource(view.ThemeSource(v))
+		}
+	}
+	a.saveDraft = func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+		if a.disk == nil {
+			return mailcache.Draft{}, errors.New("本地缓存不可用")
+		}
+		return a.disk.SaveDraft(ctx, d)
+	}
+	a.deleteDraft = func(ctx context.Context, id string) error {
+		if a.disk == nil {
+			return errors.New("本地缓存不可用")
+		}
+		return a.disk.DeleteDraft(ctx, id)
+	}
+	a.deliverMail = a.deliverMessage
+	a.openComposer = a.showComposeWindow
+	a.draftService = drafts.NewService(drafts.Backend{
+		Save: func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+			return a.saveDraft(ctx, d)
+		},
+		Delete: func(ctx context.Context, id string) error {
+			return a.deleteDraft(ctx, id)
+		},
+		Load: func(ctx context.Context, after string) ([]mailcache.Draft, error) {
+			if a.disk == nil {
+				return nil, errors.New("本地缓存不可用")
+			}
+			return a.disk.Drafts(ctx, after)
+		},
+	}, a.draftDebounce)
+	a.outbox = outbox.New(outbox.Options{
+		Cache:  func() *mailcache.Cache { return a.disk },
+		Client: func() mc.Client { return a.client },
+		Config: c,
+		Events: a.handleOutboxEvent,
+	})
+	a.syncs = mailsync.New(mailsync.Options{
+		Cache:  func() *mailcache.Cache { return a.disk },
+		Client: func() mc.Client { return a.client },
+		Config: c,
+		Queue:  a.outbox,
+		Events: a.handleSyncEvent,
+	})
+	a.views = view.NewView(a.State, a.actions())
+	return a
+}
+
+func (a *app) actions() view.Actions {
+	return view.Actions{
+		NewMessage:           a.newMessage,
+		Sync:                 a.sync,
+		RetryQueue:           a.retryQueue,
+		AbandonQueue:         a.abandonQueue,
+		RetryArchive:         a.retryArchive,
+		SaveAttachment:       a.saveFile,
+		ConfirmDiscardInline: a.confirmDiscardInline,
+		DiscardInline:        a.discardInline,
+		DiscardDismissed:     func() { a.discardAction = nil },
+		OpenFolder:           a.open,
+		RefreshAccount:       a.refreshAccount,
+		OpenSettings:         a.openSettings,
+		EnterMode:            a.enterMode,
+		SearchChanged:        a.searchChanged,
+		SelectionChanged:     a.selectionChanged,
+		Read:                 a.read,
+		SetSeen: func(k key, seen bool) {
+			a.setSeen(k, seen)
+		},
+		Move:        a.move,
+		ReplyInline: a.replyInline,
+		Forward:     a.forwardMessage,
+		Folders: func(accountID string) []mc.Folder {
+			return a.directories[accountID]
+		},
+		SetStatus: func(text string) {
+			a.setStatus(statusPlain, text)
+		},
+		SetupModel:   a.setupModel,
+		SaveSetup:    a.saveSetup,
+		AddPreset:    a.addPreset,
+		EditAccount:  func(id string) { a.editID = id; a.enterMode("编辑邮箱", "设置") },
+		AddIdentity:  func() { a.editID = ""; a.enterMode("添加发件身份", "设置") },
+		EditIdentity: func(id string) { a.editID = id; a.enterMode("编辑发件身份", "设置") },
+		CancelForm:   a.cancelForm,
+		CacheAvailable: func() bool {
+			return a.disk != nil
+		},
+		RefreshCacheUsage:          a.refreshCacheUsage,
+		QueueCacheSave:             a.queueCacheSave,
+		SaveSyncSettings:           a.saveSyncSettingsFromPanel,
+		RestoreDefaultSyncSettings: a.restoreDefaultSyncSettings,
+		ComposerSend:               a.composerSend,
+		ComposerAddFiles:           a.composerAddFiles,
+		ComposerRequestClose:       a.composerRequestClose,
+		ComposerDiscard:            a.composerDiscard,
+		ComposerEdited:             a.composerEdited,
+		ComposerClosed:             a.composerClosed,
+		ApplyTheme: func(v string) {
+			if a.applyTheme != nil {
+				a.applyTheme(v)
+			}
+		},
+		Cleanups: []func(){
+			a.stop, a.stopSync, a.stopPrefetch, a.stopQueue, a.stopSearch, a.cancelCacheUsageReads,
+		},
+	}
+}
+
+func (a *app) view() { a.views.Root() }
+
+func (a *app) stop() {
+	a.serial++
+	if a.cancel != nil {
+		a.cancel()
+		a.cancel = nil
+	}
+}
+
+func (a *app) stopSync() {
+	if a.syncs != nil {
+		a.syncs.Stop()
+	}
+}
+
+func (a *app) stopPrefetch() {
+	if a.syncs != nil {
+		a.syncs.StopPrefetch()
+	}
+}
+
+func (a *app) stopQueue() {
+	if a.outbox != nil {
+		a.outbox.Stop()
+	}
+}
+
+func (a *app) stopDrafts() {
+	if a.draftService != nil {
+		a.draftService.Stop(a.flushOpenDrafts)
+	}
+}
+
+func (a *app) setStatus(kind statusKind, text string) {
+	a.StatusKind.Set(kind)
+	a.Status.Set(text)
+}
+
+// Browse requests supersede one another. Mutations hold the UI lock until
+// their completion so navigation cannot hide a delivery or move result.
+func (a *app) run(label string, lock bool, work func(context.Context) (func(), error)) {
+	a.runProgress(statusPlain, label, lock, func(ctx context.Context, _ func(func())) (func(), error) { return work(ctx) })
+}
+
+func (a *app) runProgress(kind statusKind, label string, lock bool, work func(context.Context, func(func())) (func(), error)) {
+	if a.Locked.Peek() {
+		return
+	}
+	a.stop()
+	id := a.serial
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	a.cancel = cancel
+	a.setStatus(kind, label+"…")
+	a.Locked.Set(lock)
+	c := ui.Current()
+	go func() {
+		defer cancel()
+		post := func(update func()) {
+			c.Post(func() {
+				if a.serial == id {
+					update()
+				}
+			})
+		}
+		apply, err := work(ctx, post)
+		c.Post(func() {
+			if id != a.serial {
+				return
+			}
+			a.cancel = nil
+			a.Locked.Set(false)
+			if err != nil {
+				a.setStatus(statusPlain, label+"失败 · "+err.Error())
+				return
+			}
+			a.setStatus(statusPlain, label+"完成")
+			if apply != nil {
+				apply()
+			}
+		})
+	}()
+}
+
+func (a *app) start() {
+	a.view()
+	c := ui.Current()
+	id := a.serial
+	c.Post(func() {
+		if a.serial == id {
+			a.loadQueueState()
+			if a.syncs != nil {
+				a.syncs.StartAll()
+			}
+			b := *a.Box.Peek()
+			if b.Account.ID != "" {
+				a.openNow(b.Account, b.Folder, false)
+			}
+		}
+		a.kickQueue()
+		a.restoreDrafts(c)
+	})
+}
+
+func (a *app) draftDebounce() time.Duration {
+	if a.Config == nil {
+		return drafts.DefaultDebounce
+	}
+	cfg := a.Config.Peek()
+	if cfg == nil {
+		return drafts.DefaultDebounce
+	}
+	ms := cfg.EffectiveSync().DraftDebounceMilliseconds
+	return time.Duration(ms) * time.Millisecond
+}

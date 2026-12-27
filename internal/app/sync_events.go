@@ -1,0 +1,269 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/weilence/mailvell/internal/mailcache"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mailsync"
+)
+
+func (a *app) handleSyncEvent(ev mailsync.Event) {
+	switch e := ev.(type) {
+	case mailsync.FoldersEvent:
+		ac := e.Account
+		folders := e.Folders
+		a.postSyncUI(func() {
+			current, ok := a.currentAccount(ac.ID)
+			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+				return
+			}
+			a.applyFolders(current, folders)
+		})
+	case mailsync.FolderListErrorEvent:
+		ac, err := e.Account, e.Err
+		if err == nil {
+			return
+		}
+		a.postSyncUI(func() {
+			current, ok := a.currentAccount(ac.ID)
+			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+				return
+			}
+			if a.Box.Peek().Account.ID == ac.ID {
+				a.SyncFailed.Set(true)
+				a.setStatus(statusPlain, "文件夹列表刷新失败 · "+err.Error())
+			}
+		})
+	case mailsync.FolderUpdateEvent:
+		ac := e.Account
+		folder, items, more, folderListErr := e.Folder, e.Items, e.More, e.FolderListErr
+		a.postSyncUI(func() {
+			current, ok := a.currentAccount(ac.ID)
+			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+				return
+			}
+			if a.showFolder(current, folder, a.directories[current.ID], items, more) {
+				if folderListErr != nil {
+					a.SyncFailed.Set(true)
+					a.setStatus(statusPlain, "同步完成，"+folderListFailureText(folderListErr))
+				} else {
+					a.SyncFailed.Set(false)
+					a.setStatus(statusSyncDone, "同步完成")
+				}
+			}
+		})
+	case mailsync.FolderErrorEvent:
+		ac, folder, err, folderListErr := e.Account, e.Folder, e.Err, e.FolderListErr
+		if err == nil {
+			return
+		}
+		a.postSyncUI(func() {
+			current, ok := a.currentAccount(ac.ID)
+			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+				return
+			}
+			box := a.Box.Peek()
+			if box.Account.ID != ac.ID || box.Folder != folder {
+				return
+			}
+			msg := "同步失败 · " + err.Error()
+			if folderListErr != nil && !strings.Contains(msg, folderListErr.Error()) {
+				msg += "；" + folderListFailureText(folderListErr)
+			}
+			a.SyncFailed.Set(true)
+			a.setStatus(statusSyncFailed, msg)
+		})
+	case mailsync.PrefetchEvent:
+		a.postSyncUI(func() { a.applyPrefetch(e) })
+	}
+}
+
+func (a *app) applyPrefetch(e mailsync.PrefetchEvent) {
+	current, ok := a.currentAccount(e.Account.ID)
+	if !ok || mailcache.Scope(current) != mailcache.Scope(e.Account) {
+		return
+	}
+	done := make(map[key]bool, len(e.Done))
+	for _, ref := range e.Done {
+		done[key{Box: ref.AccountID, Folder: ref.Folder, Validity: ref.Validity, UID: ref.UID}] = true
+	}
+	meta := make(map[key]mc.Summary, len(e.Meta))
+	for _, s := range e.Meta {
+		meta[key{Box: e.Account.ID, Folder: e.Folder, Validity: s.Validity, UID: uint32(s.UID)}] = s
+	}
+	apply := func(next *mailbox) bool {
+		if len(done) == 0 {
+			return false
+		}
+		next.Items = append([]mc.Summary(nil), next.Items...)
+		for j, s := range next.Items {
+			k := next.Key(s)
+			if !done[k] {
+				continue
+			}
+			next.Items[j].Cached = true
+			if m, found := meta[k]; found {
+				next.Items[j].Preview = m.Preview
+				next.Items[j].HasAttachments = m.HasAttachments
+			}
+		}
+		return true
+	}
+	box := a.Box.Peek()
+	if box.Account.ID == e.Account.ID && box.Folder == e.Folder {
+		next := *box
+		if apply(&next) {
+			a.publish(&next)
+		}
+	} else if cached := a.cache[[2]string{e.Account.ID, e.Folder}]; cached != nil {
+		next := *cached
+		if apply(&next) {
+			a.storeCachedSnapshot(&next)
+		}
+	}
+	if !e.Canceled && e.Failed && a.StatusKind.Peek() == statusSyncDone {
+		a.setStatus(statusPlain, "后台缓存未完成，下次同步时重试")
+	}
+}
+
+// showFolder publishes a fresh folder snapshot when that folder is visible in
+// the window, and otherwise keeps it in the folder cache for a later open.
+func (a *app) showFolder(account mc.Account, folder string, folders []mc.Folder, items []mc.Summary, more bool) bool {
+	box := a.Box.Peek()
+	if box.Account.ID == account.ID && box.Folder == folder {
+		next := *box
+		next.Account = account
+		if folders != nil {
+			next.Folders = folders
+		}
+		next.Items = items
+		next.More = more
+		a.publish(&next)
+		return true
+	}
+	a.storeCachedSnapshot(&mailbox{Account: account, Folder: folder, Folders: folders, Items: items, More: more})
+	return false
+}
+
+func folderListFailureText(err error) string {
+	if mailsync.IsCacheError(err) {
+		return "文件夹列表本地保存失败 · " + err.Error()
+	}
+	return "文件夹列表刷新失败 · " + err.Error()
+}
+
+func (a *app) postSyncUI(update func()) {
+	if update == nil {
+		return
+	}
+	if a.Win == nil {
+		update()
+		return
+	}
+	a.Win.Post(func() {
+		if a.syncs == nil || a.syncs.Stopped() {
+			return
+		}
+		update()
+	})
+}
+
+func (a *app) applyFolders(ac mc.Account, folders []mc.Folder) {
+	a.directories[ac.ID] = folders
+	for k, cached := range a.cache {
+		if k[0] != ac.ID {
+			continue
+		}
+		next := *cached
+		next.Account = ac
+		next.Folders = folders
+		a.cache[k] = &next
+		a.folderRevision[k]++
+	}
+	box := a.Box.Peek()
+	if box.Account.ID != ac.ID {
+		return
+	}
+	next := *box
+	next.Account = ac
+	next.Folders = folders
+	a.publish(&next)
+}
+
+func (a *app) storeCachedSnapshot(b *mailbox) {
+	if b == nil || b.Account.ID == "" || b.Folder == "" {
+		return
+	}
+	if len(a.cache) >= 12 {
+		clear(a.cache)
+	}
+	if b.Folders != nil {
+		a.directories[b.Account.ID] = b.Folders
+	}
+	k := [2]string{b.Account.ID, b.Folder}
+	a.cache[k] = b
+	a.folderRevision[k]++
+}
+
+func (a *app) requestFolderSync(ac mc.Account, folder string, force bool) {
+	if a.syncs == nil || ac.ID == "" || folder == "" {
+		return
+	}
+	keep := 0
+	if box := a.Box.Peek(); box.Account.ID == ac.ID && box.Folder == folder {
+		keep = len(box.Items)
+	}
+	priority := 2
+	if force {
+		priority = 3
+	}
+	a.syncs.Request(ac.ID, folder, mailsync.Request{
+		Force: force, FoldersForce: force, Keep: keep, Priority: priority,
+	})
+}
+
+func (a *app) loadLocalFolder(ac mc.Account, folder string) {
+	if a.disk == nil {
+		return
+	}
+	k := [2]string{ac.ID, folder}
+	revision := a.folderRevision[k]
+	window := a.Win
+	application := a
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		// Read-only SQLite access is intentionally not serialized behind a
+		// network refresh's replay lock: an in-memory-miss navigation still
+		// shows the cached page promptly while another folder is syncing.
+		page, err := application.disk.Load(ctx, ac, folder, 0, 100)
+		if err != nil {
+			return
+		}
+		update := func() {
+			if application.syncs != nil && application.syncs.Stopped() {
+				return
+			}
+			if application.folderRevision[k] != revision {
+				return
+			}
+			current, ok := application.currentAccount(ac.ID)
+			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+				return
+			}
+			folders := application.directories[ac.ID]
+			if folders == nil && page.Folders != nil {
+				folders = page.Folders
+			}
+			application.showFolder(current, folder, folders, page.Items, page.More)
+		}
+		if window == nil {
+			update()
+		} else {
+			window.Post(update)
+		}
+	}()
+}

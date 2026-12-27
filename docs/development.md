@@ -14,36 +14,59 @@
 
 `Account.DefaultSender()` 在发信时提供账户自身的 SMTP 信息。配置中的 `Identities` 只保存额外身份。写新邮件和转发默认使用当前账户，回复优先匹配原信收件人、抄送人中的地址。同地址优先账户默认设置。只在当前账户的发件人之间切换，额外身份没有独立收件箱。
 
-## 代码入口
+## 代码入口与包依赖
 
-| 模块 | 职责 |
+根目录只保留薄入口 `main.go`（以及 `mygo.json`、`go.mod`、构建资源），它只调用 `internal/app.Run()`；根目录不保留应用实现或测试。
+
+```text
+main.go
+  └─ internal/app             组合根、生命周期、应用编排与跨层回调接线
+       ├─ internal/ui         MyGo 原生窗口与视图状态
+       ├─ internal/mailsync   同步 worker/协调器/策略/只读会话/IDLE/预取
+       ├─ internal/outbox     离线操作重放、SMTP 接受后的待归档副本
+       ├─ internal/drafts     草稿指纹、防抖编辑器、串行保存队列
+       ├─ internal/mailcore   配置、凭证、IMAP/SMTP/MIME 协议
+       └─ internal/mailcache  SQLite 索引、正文缓存、队列/草稿/待归档持久化
+```
+
+依赖规则：
+
+- `internal/mailcore`、`internal/mailcache` 是协议与持久化基础层，不依赖 MyGo 或上层包。
+- `internal/mailsync`、`internal/outbox`、`internal/drafts` 是纯 Go 后台层，不导入 MyGo、`internal/ui` 或 `internal/app`。同步通过 `mailsync.Event` 类型化事件发布结果，通过 `mailsync.Queue` 接口调用队列重放；发件归档由 outbox 自己维护待重试副本栈；草稿通过注入的 `Schedule`、`Post`、`Notify` 回调使用窗口时钟和线程，不直接读写 UI 信号。
+- `internal/ui` 只依赖 MyGo、视图模型和协议类型，不导入 `internal/app`；界面通过 `ui.Actions` 类型化回调请求应用工作，不自行执行网络或数据库任务。
+- `internal/app` 是唯一组合根：持有配置、应用状态、邮箱快照与 UI 信号，校验后台事件的账户 scope，经窗口 `Post` 回到 UI 线程，并连接同步、发件队列、草稿与持久化层。
+
+| 包与文件 | 职责 |
 | --- | --- |
-| `main.go` | 应用启动、MyGo 状态、异步交互调度、本地文件夹视图、选中和退出前草稿冲刷 |
-| `sync.go` | 每账户后台同步协调器：分级调度、请求合并、缓存优先发布、STATUS/LIST-STATUS 探活、IDLE/轮询、退避重连和文件夹列表周期 |
-| `search.go` | 本地全文搜索的异步查询、过期结果丢弃、搜索结果与选中/阅读状态衔接 |
-| `queue.go` | 离线操作的乐观更新、后台重放、账户冲突和失败状态 |
-| `view.go` | 窗口布局、快捷键、选信和归档重试 |
-| `windowbar.go`、`border_windows.go` | 无边框窗口的拖动区、窗口控制按钮和 Windows 细边线处理 |
-| `inbox.go`、`reader.go` | 账户导航、目录显示名、虚拟列表、阅读区与操作菜单 |
-| `settings.go` | 设置页的账户分类、账户详情、「阅读与外观」「存储与缓存」「同步与自动保存」入口与发件身份管理 |
-| `cache_settings.go` | 每账户缓存设置的异步保存与用量读取、限额应用、清理触发与「存储与缓存」页面 |
-| `sync_settings_ui.go` | 全局同步与草稿防抖设置的输入、校验、保存、恢复默认和设置页展示 |
-| `compose.go` | 独立写信窗口、阅读区内嵌回复、自动保存触发、放弃确认与发送 |
-| `drafts.go` | 草稿身份指纹、后台串行读写队列、启动恢复和缺失身份提示 |
-| `layout.go` | 启动时读取栏宽、列表密度、字号和主题偏好，主事件循环退出后保存 |
-| `setup.go`、`forms.go` | 快速添加、手动配置和发件身份表单 |
-| `prefetch.go` | 后台只读预取、取消登记和预览元数据回填（使用同步协调器的只读会话） |
-| `internal/mailcore` | 配置、系统凭证、服务商预设、IMAP（显式已读与移动）、SMTP 和 MIME |
-| `internal/mailcache` | SQLite 初始化、摘要、Zstd 文件、去重、淘汰、已发送待办、离线操作队列和本地草稿 |
+| `main.go` | 仅调用 `internal/app.Run()` 的进程入口 |
+| `internal/app/run.go` | 打开配置和本地库、恢复目录和待归档副本、创建主窗口、退出前停止后台工作并保存布局 |
+| `internal/app/app.go`、`types.go` | `app` 与共享 UI 状态、异步交互调度（`run`/`runProgress`）、服务装配与回调接线 |
+| `internal/app/navigation.go`、`read.go`、`search.go`、`queue.go` | 文件夹打开与快照发布、本地/远程读信、缓存优先搜索、离线操作的乐观更新与队列交互 |
+| `internal/app/sync_events.go` | 消费类型化同步事件、校验 scope、发布文件夹快照与预取元数据，读取本地页 |
+| `internal/app/compose.go`、`drafts.go` | 写信/回复/转发流程、发送与归档、草稿恢复与缺失身份提示；草稿编辑状态委托给 `internal/drafts` |
+| `internal/app/forms.go`、`setup.go`、`settings.go` | 快速添加、账号/发件身份目标解析与持久化、设置页导航与账户刷新 |
+| `internal/app/cache_settings.go`、`cache_save.go`、`cache_usage.go`、`sync_settings.go` | 限额应用、缓存设置保存队列与用量合并、全局同步/草稿防抖设置持久化 |
+| `internal/app/layout.go`、`ui_actions.go` | 布局偏好读写、内嵌回复放弃确认与附件另存等界面动作编排 |
+| `internal/ui/state.go`、`model.go`、`actions.go`、`composer.go` | UI 信号/面板状态、邮件键与线程行模型、类型化回调、写信窗口字段 |
+| `internal/ui/view.go`、`windowbar.go`、`border_*.go` | 主窗口布局、快捷键、状态栏、无边框窗口控制与 Windows 细边线处理 |
+| `internal/ui/inbox.go`、`reader.go` | 账户导航、目录显示名、虚拟列表、阅读区、操作菜单与未读数显示 |
+| `internal/ui/compose_view.go`、`settings.go`、`cache_settings.go`、`sync_settings.go`、`forms.go`、`add_mailbox.go` | 独立写信/内嵌回复、设置分类、缓存和同步设置表单、账号与身份表单 |
+| `internal/mailsync` | 同步策略（`policy.go`）、每账户协调器（`coordinator.go`）、worker 调度（`worker.go`）、只读会话/增量/IDLE（`session.go`）、预取与让出（`prefetch.go`）、类型化事件（`events.go`）；不导入 MyGo |
+| `internal/outbox` | 离线操作队列重放与永久失败原因（`queue.go`）、SMTP 接受后的待归档栈与仅重试归档（`delivery.go`）、队列事件（`events.go`）；不导入 MyGo |
+| `internal/drafts` | 草稿串行保存/删除 worker（`service.go`）、防抖编辑状态机（`editor.go`）、身份指纹与模式归一化（`signature.go`）；不导入 MyGo |
+| `internal/mailcore` | 配置、系统凭证、服务商预设；IMAP 分为 `client.go`（连接与会话）、`folders.go`（目录、列表与 STATUS）、`sync.go`（增量同步）、`message.go`（正文解析与读取）、`mutations.go`（显式已读与移动）、`prefetch.go`（BODY.PEEK 预取与 IDLE），另有 SMTP 与 MIME |
+| `internal/mailcache` | SQLite 初始化与表结构（`schema.go`）、每账户缓存上限（`limits.go`）、摘要、分页与去重（`cache.go`）、同步事务（`sync.go`）、Zstd 文件、淘汰、已发送待办、离线操作队列和本地草稿 |
 | `internal/imapmock` | 仅测试使用的可观察合成 IMAP 服务器（不进入应用运行路径） |
+
+测试随职责放置：`internal/app` 保留 MyGo Tester 驱动的端到端和故障用例；`internal/mailsync`、`internal/outbox`、`internal/drafts`、`internal/ui` 覆盖策略/预取、失败原因/待归档栈、防抖状态机/串行顺序和纯视图模型；`internal/mailcore`、`internal/mailcache` 保持协议与存储测试。
 
 ### 启动和同步
 
-`main` 加载配置，通过 `mailcache.OpenCurrent` 打开本地库，在创建窗口前读取各账户已缓存的目录并恢复待归档任务。`app.start` 构建原生 UI，通过窗口上下文的 `Post` 在构建完成后启动 `syncCoordinator`（为每个已配置账户建立独立后台工作协程并排入 INBOX 刷新），同时打开当前文件夹并唤醒队列重放；启动时先读取队列数量显示待同步状态。切换文件夹时 `openNow` 立即复制内存中的文件夹快照；首次在当前窗口打开时仅异步读取 SQLite，不等待网络。fresh 文件夹切换不会唤醒 IMAP 请求；陈旧文件夹由后台协调器合并刷新。已有网络缓存时错误不清空列表。
+`internal/app.Run` 加载配置，通过 `mailcache.OpenCurrent` 打开本地库，在创建窗口前读取各账户已缓存的目录并恢复待归档任务。`app.start` 构建原生 UI，通过窗口上下文的 `Post` 在构建完成后启动 `mailsync.Coordinator.StartAll`（为每个已配置账户建立独立后台工作协程并排入 INBOX 刷新），同时打开当前文件夹并唤醒队列重放；启动时先读取队列数量显示待同步状态。切换文件夹时 `openNow` 立即复制内存中的文件夹快照；首次在当前窗口打开时仅异步读取 SQLite，不等待网络。fresh 文件夹切换不会唤醒 IMAP 请求；陈旧文件夹由后台协调器合并刷新。已有网络缓存时错误不清空列表。
 
 ### IMAP 增量同步与后台调度
 
-`mailcore.Session` 持有一个账户的只读持久连接；`Folders`/`FoldersWithStatus`、`Status`、`ListPage`、`Sync` 和 `Prefetch` 都复用它，分别使用 LIST/LIST-STATUS、STATUS、`EXAMINE` 和 `BODY.PEEK`，避免按文件夹、UID 标记或预取重复 TLS/LOGIN。`syncCoordinator` 为每个账户启动一个工作协程，按优先级和请求序号合并同一文件夹的刷新；运行期间到达的非强制刷新被当前 pass 覆盖，手动刷新会保留一次后续强制 pass。同步事件通过 `setSelected(account, folder)` 告知每个 worker 当前可见文件夹；切换文件夹不会取消工作协程中的同步，也不影响其他账户的 worker。
+`mailcore.Session` 持有一个账户的只读持久连接；`Folders`/`FoldersWithStatus`、`Status`、`ListPage`、`Sync` 和 `Prefetch` 都复用它，分别使用 LIST/LIST-STATUS、STATUS、`EXAMINE` 和 `BODY.PEEK`，避免按文件夹、UID 标记或预取重复 TLS/LOGIN。`mailsync.Coordinator` 为每个账户启动一个工作协程，按优先级和请求序号合并同一文件夹的刷新；运行期间到达的非强制刷新被当前 pass 覆盖，手动刷新会保留一次后续强制 pass。同步事件通过 `SetSelected(accountID, folder)` 告知每个 worker 当前可见文件夹；切换文件夹不会取消工作协程中的同步，也不影响其他账户的 worker。
 
 调度角色按生效配置动态计算，优先级从高到低如下：
 
@@ -67,23 +90,23 @@
 
 服务器声明 IDLE 且实际命令成功时，每个账户的工作协程在已成功同步 INBOX 后进入 IDLE 等待 EXISTS、EXPUNGE 或 FETCH 事件；`mailcore.Session.Idle` 的单次等待上限由“IDLE 单次最长等待”配置限制（默认 1200 秒/20 分钟，最大 1680 秒/28 分钟，低于 RFC 建议的 29 分钟），并会被最近到期的文件夹、目录列表或策略重算任务提前终止。事件触发一次强制 INBOX 增量同步。IDLE 仅监听每个账户的 INBOX，其他文件夹由各自角色的到期时间或进入时的 stale 请求触发。没有 IDLE、服务器拒绝 IDLE 时工作协程改用定时轮询；会话创建、命令、IDLE 或 STATUS 回退失败会丢弃/重建连接并记录失败次数，按配置的退避起点（默认 5 秒）到上限（默认 300 秒）做指数退避，手动刷新绕过退避。后台结果只会更新当前仍匹配的账户 scope 与文件夹，过期结果通过 UI 侧 scope 校验丢弃；非当前文件夹的结果只更新内存快照缓存，不改变选中文件夹或状态栏。
 
-`sync.go` 的 `loadLocalFolder` 读取 SQLite 时持有独立的 `folderRevision` 令牌，不把本地读取排在后台网络同步的 `queueMu` 后面；工作协程发布或文件夹切换一旦推进 revision，迟到的本地读取结果就会被丢弃。`syncFolder` 在 `queueMu` 内先重放离线队列，再执行远端增量并 `ReapplyQueue`，因此同步期间入队的已读/移动意图不会被服务器旧标记覆盖；队列 worker 随后按顺序写回服务器。
+`internal/app/sync_events.go` 的 `loadLocalFolder` 读取 SQLite 时持有独立的 `folderRevision` 令牌，不把本地读取排在后台网络同步的队列重放锁后面；工作协程发布或文件夹切换一旦推进 revision，迟到的本地读取结果就会被丢弃。`internal/mailsync` 的 `syncFolder` 通过 `outbox.Service.FlushExclusive` 持有重放锁，先重放离线队列，再执行远端增量并 `ReapplyQueue`，因此同步期间入队的已读/移动意图不会被服务器旧标记覆盖；队列 worker 随后按顺序写回服务器。
 
 主窗口创建后，`restoreDrafts` 在后台读取 `drafts` 表，通过窗口上下文 `Post` 回 UI，再经 `openComposer` 逐份恢复为独立写信窗口；恢复不会触发 SMTP。写信窗口和阅读区内嵌回复用 `ui.Watch` 收集字段与附件变化，通过窗口 `Context.After` 做防抖（默认 800 毫秒，读取全局 `Sync` 设置，允许 100–60000 毫秒），`ui.Tester.Advance` 可直接推进该时钟。全局防抖设置修改时，`updateConfig` 会对仍打开的写作窗口按新延迟重排尚未触发的计时器；关闭、发送、放弃和 `stopDrafts` 的强制 `flushDraft` 不等待计时器。触发后在 UI 线程生成快照（附件字节只复制切片，不再原地修改）并交应用级单工作协程串行执行保存或删除，完成后通过窗口 `Post` 回 UI；已完成或关闭的窗口丢弃过期结果。保存期间继续编辑会记录新版本，旧快照完成后不会覆盖新内容；发送成功或确认放弃时取消待触发计时器，并把删除排在同一队列中已入队的保存之后，避免迟到保存复活草稿。`stopDrafts` 在退出时冲刷仍打开的草稿并等待队列排空后再关闭数据库。
 
-草稿的账户和发件身份指纹由 `drafts.go` 计算并保存在 `drafts` 表。恢复时若账户、发件身份被删除或被修改，窗口保留正文与附件，不自动选中任何发件人，显示明确中文提示；原账户删除但仍有其他账户时列出其余账户的发件身份供重新选择。草稿只保存到本地 SQLite，不执行 IMAP Drafts 的 APPEND、删除或读取。
+草稿的账户和发件身份指纹由 `internal/drafts/signature.go` 计算并保存在 `drafts` 表。恢复时若账户、发件身份被删除或被修改，窗口保留正文与附件，不自动选中任何发件人，显示明确中文提示；原账户删除但仍有其他账户时列出其余账户的发件身份供重新选择。草稿只保存到本地 SQLite，不执行 IMAP Drafts 的 APPEND、删除或读取。
 
-离线操作的入队事务同时写入 `operations` 并乐观更新本地摘要（已读目标）或删除源文件夹中的邮件（移动）；界面随后应用同一结果，再异步交给后台队列。`queue.go` 按 `seq` 顺序重放，读取或写入缓存和服务器同步共用同一把互斥锁。同步在刷新远程列表前先重放队列；远程写入缓存后再调用 `ReapplyQueue` 恢复尚未完成或失败的乐观状态，并从缓存重读页面，避免旧服务器标记或已移动邮件覆盖本地结果。同一邮件的前序操作永久失败时，后续操作也会标记为未完成并暂停。账户被删除、服务器/端口/登录名改变（scope 不一致）、UIDVALIDITY 变化、源或目标文件夹不存在，以及服务器明确拒绝的永久错误，都会写入中文原因并将该项标记为失败，自动重放会跳过它；网络、超时等临时错误保留原顺序等待下次启动、打开账户、同步、刷新或「重试」。源 UID 已不在文件夹（例如服务器在超时前已完成移动）按已完成处理，已读操作写入明确的已读目标而不是取反。
+离线操作的入队事务同时写入 `operations` 并乐观更新本地摘要（已读目标）或删除源文件夹中的邮件（移动）；界面随后应用同一结果，再异步交给后台队列。`internal/outbox/queue.go` 按 `seq` 顺序重放，并通过 `FlushExclusive` 与同步共享重放锁。同步在刷新远程列表前先重放队列；远程写入缓存后再调用 `ReapplyQueue` 恢复尚未完成或失败的乐观状态，并从缓存重读页面，避免旧服务器标记或已移动邮件覆盖本地结果。同一邮件的前序操作永久失败时，后续操作也会标记为未完成并暂停。账户被删除、服务器/端口/登录名改变（scope 不一致）、UIDVALIDITY 变化、源或目标文件夹不存在，以及服务器明确拒绝的永久错误，都会写入中文原因并将该项标记为失败，自动重放会跳过它；网络、超时等临时错误保留原顺序等待下次启动、打开账户、同步、刷新或「重试」。源 UID 已不在文件夹（例如服务器在超时前已完成移动）按已完成处理，已读操作写入明确的已读目标而不是取反。
 
 列表搜索由 `searchChanged` 在 UI 线程生成递增序号并取账户、文件夹和已加载页快照，随后在后台通过 `Cache.Search` 只读 SQLite；查询会随下一次输入、切换文件夹或关闭窗口取消，结果经窗口上下文 `Post` 返回，只有序号和账户 scope、文件夹都匹配才会写入 `search` 信号。搜索结果保存在独立的 `search` 视图，不修改 `box.Items`，因此清空查询无需重新加载即可恢复已加载页、列表滚动（搜索使用独立滚动状态）、选中邮件和阅读正文。跨页命中通过 `locate` 解析：标记、移动、归档、删除和回复都从已加载页或当前结果中取目标，仍走原有离线队列、草稿确认和乐观更新；结果上的移动或删除会同步从结果列表移除并调整计数。打开未读命中时，正文已缓存则本地读取并只把标已读写入离线队列，否则沿用按需下载及失败提示。`publish` 会把仍在新加载页中的结果更新为最新摘要，并以「已加载页或当前结果」判断选中邮件和内嵌回复是否仍存在，原邮件不在当前结果时的回复仍按原逻辑转为独立写信窗口。缓存不可用或查询失败时退化为过滤已加载摘要，并在界面注明范围与错误原因。
 
-`runProgress` 为交互请求分配序号，用于读取正文、写操作、表单和队列重试等交互任务；切换目标会取消旧交互请求，过期回调无法覆盖新视图。文件夹同步与预取不在交互任务中运行，因此导航不会取消它们。发送等需要等待服务器的写操作进行时锁定入口；标记已读、移动、归档和删除只做短暂的本地入队，随后释放入口并立即显示乐观结果。后台预取由同步工作协程在成功刷新后使用同一只读会话执行，只发送 EXAMINE 和 BODY.PEEK；取消登记在设置变更或窗口关闭时触发，切换文件夹不会取消。完成后按消息键更新本地可用标记，并从数据库回填正文摘要与附件标记。
+`internal/app/app.go` 的 `runProgress` 为交互请求分配序号，用于读取正文、写操作、表单和队列重试等交互任务；切换目标会取消旧交互请求，过期回调无法覆盖新视图。文件夹同步与预取不在交互任务中运行，因此导航不会取消它们。发送等需要等待服务器的写操作进行时锁定入口；标记已读、移动、归档和删除只做短暂的本地入队，随后释放入口并立即显示乐观结果。后台预取由同步工作协程在成功刷新后使用同一只读会话执行，只发送 EXAMINE 和 BODY.PEEK；取消登记在设置变更或窗口关闭时触发，切换文件夹不会取消。完成后通过 `mailsync.PrefetchEvent` 回到应用，再按消息键更新本地可用标记，并从数据库回填正文摘要与附件标记。
 
 ### 每账户缓存设置
 
-`main` 打开本地库后，`applyCacheLimits` 把账户配置中的正文缓存上限按缓存范围（账户 ID、收件主机、端口和登录名生成的 scope）写入 `Cache`，并在创建窗口前调用 `Trim` 清理超限与孤立对象。`prefetch.go` 每次后台批次都从当前配置按账户读取自动离线范围，0 表示关闭且不启动预取；范围或账户设置改变会取消所有账户正在运行的批次，并用代数令牌阻止取消后启动迟到的批次。预取由成功同步触发并进入低优先级队列，不新增轮询定时器；没有目录请求或到期任务时才运行，新目录请求、到期的目录/列表检查或待处理的 IDLE 服务器事件都会让当前批次在消息之间让出，`mailcore.Session.PrefetchWithYield` 保留会话并把未完成消息重新入队。切换文件夹不取消批次。关闭自动离线只停止后台预取，手动打开邮件仍走 `Client.Read` 后 `PutBody` 按需缓存。账户配置缺失新字段时，`Account.OfflineWindow()` 和 `Account.CacheLimitBytes()` 返回 90 天和 5 GiB；显式关闭保存为指针指向 0，与缺失字段不同。
+`internal/app.Run` 打开本地库后，`applyCacheLimits` 把账户配置中的正文缓存上限按缓存范围（账户 ID、收件主机、端口和登录名生成的 scope）写入 `Cache`，并在创建窗口前调用 `Trim` 清理超限与孤立对象。`internal/mailsync/prefetch.go` 每次后台批次都从当前配置按账户读取自动离线范围，0 表示关闭且不启动预取；范围或账户设置改变会取消所有账户正在运行的批次，并用代数令牌阻止取消后启动迟到的批次。预取由成功同步触发并进入低优先级队列，不新增轮询定时器；没有目录请求或到期任务时才运行，新目录请求、到期的目录/列表检查或待处理的 IDLE 服务器事件都会让当前批次在消息之间让出，`mailcore.Session.PrefetchWithYield` 保留会话并把未完成消息重新入队。切换文件夹不取消批次。关闭自动离线只停止后台预取，手动打开邮件仍走 `Client.Read` 后 `PutBody` 按需缓存。账户配置缺失新字段时，`Account.OfflineWindow()` 和 `Account.CacheLimitBytes()` 返回 90 天和 5 GiB；显式关闭保存为指针指向 0，与缺失字段不同。
 
-「设置」→「存储与缓存」的每次修改由 `cache_settings.go` 排队，后台逐账户调用 `Store.PutAccount(cfg, item, "", "")`，只改 `OfflineDays` 和 `CacheLimit`，空密码在服务器、地址和登录名未变时沿用凭证，不写入凭证存储。保存成功后经窗口 `Post` 更新配置与磁盘限额，调用 `Trim`，重新读取该账户用量，并把淘汰后的正文可用标记合并回当前列表与窗口状态；保存失败会回退选项并显示原因。保存期间的再次修改会在当前保存完成后继续执行，较早结果不会覆盖较新选择。编辑账户、身份和添加邮箱的既有流程继续使用同一配置信号，编辑邮箱表单从当前账户复制目标，因此保留缓存字段。
+「设置」→「存储与缓存」的每次修改由 `internal/app/cache_save.go` 排队，后台逐账户调用 `Store.PutAccount(cfg, item, "", "")`，只改 `OfflineDays` 和 `CacheLimit`，空密码在服务器、地址和登录名未变时沿用凭证，不写入凭证存储。保存成功后经窗口 `Post` 更新配置与磁盘限额，调用 `Trim`，重新读取该账户用量，并把淘汰后的正文可用标记合并回当前列表与窗口状态；保存失败会回退选项并显示原因。保存期间的再次修改会在当前保存完成后继续执行，较早结果不会覆盖较新选择。编辑账户、身份和添加邮箱的既有流程继续使用同一配置信号，编辑邮箱表单从当前账户复制目标，因此保留缓存字段。
 
 用量读取在后台用 `Cache.Usage` 按账户引用的不同 `objects.hash` 求和，每次刷新递增序号并取消上一次读取；`Post` 回 UI 时同时校验序号和账户仍存在，丢弃已删除账户或过期请求的结果。保存、用量读取和清理都不在 UI 线程执行，缓存不可用时仍可显示、保存设置，并显示「用量不可读」或「已保存，但清理缓存失败」等含原因的中文状态。`Untracked` 和 `StaticEffects` 在 headless 测试中为空：页面不使用读取不到信号的静态 `Effect`，刷新由进入页面的操作触发。
 
@@ -127,16 +150,17 @@ go tool mygo build -skip-installer .
 git diff --check
 ```
 
-- `go test -run TestInboxThroughView -count=1 .` 使用本地 TLS IMAP 和 MyGo Tester，检查预取未改已读、打开正文、移动、关闭服务器、重启及离线读取。
-- `go test -run 'TestOfflineQueue|TestQueue' -count=1 .` 使用可切换的本地回环代理和 MyGo Tester，检查离线标记、移动、归档、删除的即时界面与缓存更新，重启和恢复网络后的顺序重放，以及永久冲突的中文原因与放弃处理。
-- `go test -run TestDraft -count=1 .` 使用 MyGo Tester 和同一临时缓存重建应用，检查写信窗口与内嵌回复自动保存、重启后内容与附件恢复、恢复草稿的放弃确认与删除、发送成功删除、失败保留并可恢复、缺失或修改账户/发件身份的中文提示与重新选择，并检查 `Untracked` 和 `StaticEffects` 为空。
-- `go test -run TestSearch -count=1 .` 使用 MyGo Tester 和临时缓存，检查输入后异步出现跨页旧命中、中文与正文搜索、缓存不可用/查询失败降级、截断总匹配数、离线打开并标已读入队、清空查询恢复列表与选中和滚动、连续输入丢弃旧结果、切换文件夹取消旧结果，以及在结果上标记已读/未读、移动、归档、删除和草稿确认都走离线队列并更新显示；同时检查搜索不发起网络请求、不改变已读状态、不下载未缓存正文（打开时按需读取并提示失败），并验证 `Untracked` 和 `StaticEffects` 为空。
-- `go test -run TestCacheSettings -count=1 .` 使用 MyGo Tester、临时配置与临时缓存，检查「存储与缓存」显示每账户的自动离线范围、上限和用量；修改后立即写入临时 `mailboxes.json`，重建应用后仍保留；缺失字段显示 90 天和 5 GiB；关闭自动离线后同步不再后台预取，但手动打开仍缓存正文；把上限调低后该账户超限正文立即回收、用量文本更新、另一账户正文不受影响；保存失败、用量读取失败和缓存不可用时的中文提示与回退；编辑邮箱表单保留缓存字段；并检查 `Untracked` 和 `StaticEffects` 为空。
-- `go test -run 'TestRapidFolderSwitch|TestSyncNavigation|TestSyncServerFailure|TestCondStoreUIDValidity|TestNOModSeqFallback|TestPollingFallback|TestFolderRefreshCoalesces|TestLoadMorePages' -count=1 .` 使用合成 `imapmock` 服务器和 MyGo Tester，检查重复切换已缓存且 fresh 的文件夹立即显示且不重复 LOGIN/LIST/EXAMINE、同步和预取共用一个只读会话、IDLE 事件驱动后台同步不切换当前视图、导航不取消进行中的同步且队列乐观状态能在远程旧标记覆盖后恢复、服务器断开后的退避与重连、CONDSTORE 增量与 UIDVALIDITY 单次 `EXAMINE` 全量替换、NOMODSEQ 和无 IDLE 的轮询降级、进行中刷新请求的合并，以及「加载更早邮件」分页。
-- `go test -run 'TestOtherFolderStatusProbe|TestStatusFallbackWithoutReliableModSeq|TestSelectedFolderHighFrequency|TestIdleInboxSafety|TestNoIdleInbox|TestFolderListStatusCombinesProbes|TestManyOpenedFoldersBoundedLowFrequencyProbes|TestPrefetchYieldsToManualRefresh|TestSyncSettingsUIValidationPersistenceAndRestore|TestSyncSettingsRuntimeApplyWithoutReconnect|TestDraftDebounceSettingAndRuntimeReschedule' -count=1 .` 检查非选中目录 STATUS 无变化跳过、同数量已读/未读交换仍触发增量、UIDVALIDITY 替换、STATUS 失败一次后安全回退并恢复探活、无 CONDSTORE/NOMODSEQ 的低频完整 UID/FLAGS 对账、当前文件夹高频与离开立即降级、IDLE 安全核对和事件即时刷新、无 IDLE 的快速轮询、LIST-STATUS 合并与目录列表独立周期、打开大量目录后的跟踪上限与请求量、预取让出给手动刷新且不重连、设置页校验/持久化/恢复默认/运行期生效，以及草稿防抖配置与强制落盘。
+- `go test -run TestInboxThroughView -count=1 ./internal/app` 使用本地 TLS IMAP 和 MyGo Tester，检查预取未改已读、打开正文、移动、关闭服务器、重启及离线读取。
+- `go test -run 'TestOfflineQueue|TestQueue' -count=1 ./internal/app` 使用可切换的本地回环代理和 MyGo Tester，检查离线标记、移动、归档、删除的即时界面与缓存更新，重启和恢复网络后的顺序重放，以及永久冲突的中文原因与放弃处理。
+- `go test -run TestDraft -count=1 ./internal/app` 使用 MyGo Tester 和同一临时缓存重建应用，检查写信窗口与内嵌回复自动保存、重启后内容与附件恢复、恢复草稿的放弃确认与删除、发送成功删除、失败保留并可恢复、缺失或修改账户/发件身份的中文提示与重新选择，并检查 `Untracked` 和 `StaticEffects` 为空。
+- `go test -run TestSearch -count=1 ./internal/app` 使用 MyGo Tester 和临时缓存，检查输入后异步出现跨页旧命中、中文与正文搜索、缓存不可用/查询失败降级、截断总匹配数、离线打开并标已读入队、清空查询恢复列表与选中和滚动、连续输入丢弃旧结果、切换文件夹取消旧结果，以及在结果上标记已读/未读、移动、归档、删除和草稿确认都走离线队列并更新显示；同时检查搜索不发起网络请求、不改变已读状态、不下载未缓存正文（打开时按需读取并提示失败），并验证 `Untracked` 和 `StaticEffects` 为空。
+- `go test -run TestCacheSettings -count=1 ./internal/app` 使用 MyGo Tester、临时配置与临时缓存，检查「存储与缓存」显示每账户的自动离线范围、上限和用量；修改后立即写入临时 `mailboxes.json`，重建应用后仍保留；缺失字段显示 90 天和 5 GiB；关闭自动离线后同步不再后台预取，但手动打开仍缓存正文；把上限调低后该账户超限正文立即回收、用量文本更新、另一账户正文不受影响；保存失败、用量读取失败和缓存不可用时的中文提示与回退；编辑邮箱表单保留缓存字段；并检查 `Untracked` 和 `StaticEffects` 为空。
+- `go test -run 'TestRapidFolderSwitch|TestSyncNavigation|TestSyncServerFailure|TestCondStoreUIDValidity|TestNOModSeqFallback|TestPollingFallback|TestFolderRefreshCoalesces|TestLoadMorePages' -count=1 ./internal/app` 使用合成 `imapmock` 服务器和 MyGo Tester，检查重复切换已缓存且 fresh 的文件夹立即显示且不重复 LOGIN/LIST/EXAMINE、同步和预取共用一个只读会话、IDLE 事件驱动后台同步不切换当前视图、导航不取消进行中的同步且队列乐观状态能在远程旧标记覆盖后恢复、服务器断开后的退避与重连、CONDSTORE 增量与 UIDVALIDITY 单次 `EXAMINE` 全量替换、NOMODSEQ 和无 IDLE 的轮询降级、进行中刷新请求的合并，以及「加载更早邮件」分页。
+- `go test -run 'TestOtherFolderStatusProbe|TestStatusFallbackWithoutReliableModSeq|TestSelectedFolderHighFrequency|TestIdleInboxSafety|TestNoIdleInbox|TestFolderListStatusCombinesProbes|TestManyOpenedFoldersBoundedLowFrequencyProbes|TestPrefetchYieldsToManualRefresh|TestSyncSettingsUIValidationPersistenceAndRestore|TestSyncSettingsRuntimeApplyWithoutReconnect|TestDraftDebounceSettingAndRuntimeReschedule' -count=1 ./internal/app` 检查非选中目录 STATUS 无变化跳过、同数量已读/未读交换仍触发增量、UIDVALIDITY 替换、STATUS 失败一次后安全回退并恢复探活、无 CONDSTORE/NOMODSEQ 的低频完整 UID/FLAGS 对账、当前文件夹高频与离开立即降级、IDLE 安全核对和事件即时刷新、无 IDLE 的快速轮询、LIST-STATUS 合并与目录列表独立周期、打开大量目录后的跟踪上限与请求量、预取让出给手动刷新且不重连、设置页校验/持久化/恢复默认/运行期生效，以及草稿防抖配置与强制落盘。
+- `go test -count=1 ./internal/mailsync ./internal/outbox ./internal/drafts ./internal/ui` 检查同步策略/退避/目录角色、预取离线窗口与单批上限、队列永久失败原因与待归档副本栈、草稿防抖状态机/保存删除顺序/身份指纹，以及目录显示名和时间格式等纯视图模型。
 - `go test -count=1 ./internal/mailcache` 检查数据库重开、账户隔离、UID 回收、原信校验、附件、分页、待归档副本、离线操作队列、本地草稿的保存、顺序、更新、删除、附件字节往返与损坏报告，全文搜索的主题/发件人/收件人/抄送/正文匹配、中文与大小写、`%` `_` `\` 字面匹配、跨页旧命中、结果顺序与上限、正文淘汰后仍可搜索和摘要/标记更新不清除搜索文本，每账户独立配额、按访问时间淘汰、共享对象每账户计量一次、只解除超限账户引用、最后一个引用消失后删除对象与文件、清理孤立对象、非法/零/负上限回退默认值，以及 `folder_sync` 基线持久化、失败合并不更新基线、空文件夹增量状态和旧版库原样保留。
 - `go test -count=1 ./internal/mailcore` 检查本地 TLS/STARTTLS、认证、MIME、凭证回滚、投递结果，显式已读目标、移动幂等和永久冲突，每账户缓存字段的 JSON 往返、旧配置缺省值、显式关闭、非法值校验和保存缓存设置不写入凭证或改动收发服务器；合成 IMAP 用例还覆盖 CONDSTORE 的 UIDNEXT/HIGHESTMODSEQ 无变更快路径、稀疏 CHANGEDSINCE 标记不当作删除、UID 搜索核对删除、新 UID、UIDVALIDITY/超页全量回退、失败不推进基线、无 CONDSTORE/NOMODSEQ/零 HIGHESTMODSEQ 降级、QRESYNC 能力不伪造命令、IDLE 事件与 `BODY.PEEK` 只读预取、STATUS 与 LIST-STATUS 响应；设置测试覆盖全部默认值/合法范围、零负数越界与退避反转、旧配置缺省和损坏字段清理、`PutSyncSettings` 不触碰账户/凭证，以及并发保存时保留最新全局设置。
-- 需查看合成截图时，先创建 `build` 目录，在当前会话设置 `$env:MAILVELL_RENDER='1'`，然后运行 `go test -count=1 -run 'TestView|TestMailbox|TestQuickSetupDuplicate' .`。
+- 需查看合成截图时，先创建 `build` 目录，在当前会话设置 `$env:MAILVELL_RENDER='1'`，然后运行 `go test -count=1 -run 'TestView|TestMailbox|TestQuickSetupDuplicate' ./internal/app`。
 - 竞态检测需配置可用的 C 编译器，并在独立会话启用 CGO 后执行 `go test -race ./...`。
 
 ### 隔离启动

@@ -1,0 +1,645 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/mail"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	myui "github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mailcache"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	view "github.com/weilence/mailvell/internal/ui"
+)
+
+// reply builds the initial draft of a reply, reply-all or forward. The
+// original message stays in the inbox view for inline replies.
+func reply(s mc.Summary, body, mode string, c mc.Config) mc.Draft {
+	d := mc.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + s.From + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
+	if mode == "转发" {
+		d.Subject = "Fwd: " + s.Subject
+		return d
+	}
+	d.InReplyTo = s.MessageID
+	d.To = s.ReplyTo
+	if d.To == "" {
+		d.To = s.From
+	}
+	if !strings.HasPrefix(strings.ToLower(d.Subject), "re:") {
+		d.Subject = "Re: " + d.Subject
+	}
+	if mode == "全部回复" {
+		skip := map[string]bool{}
+		for _, a := range c.Accounts {
+			skip[strings.ToLower(a.Email)] = true
+		}
+		for _, i := range c.Identities {
+			skip[strings.ToLower(i.Email)] = true
+		}
+		var cc []string
+		for j, line := range []string{d.To, s.To, s.Cc} {
+			list, _ := mail.ParseAddressList(line)
+			for _, addr := range list {
+				k := strings.ToLower(addr.Address)
+				if j > 0 && !skip[k] {
+					cc = append(cc, addr.String())
+				}
+				skip[k] = true
+			}
+		}
+		d.Cc = strings.Join(cc, ", ")
+	}
+	return d
+}
+
+func readFile(path string) (mc.Attachment, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return mc.Attachment{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, mailcache.MaxDraftAttachmentBytes+1))
+	if len(data) > mailcache.MaxDraftAttachmentBytes {
+		return mc.Attachment{}, fmt.Errorf("附件超过 18 MiB")
+	}
+	return mc.Attachment{Name: filepath.Base(path), Data: data}, err
+}
+
+func senderChoices(cfg mc.Config, ac mc.Account, replyTo *mc.Summary) ([]mc.Identity, int) {
+	senders := cfg.Senders(ac)
+	if replyTo != nil {
+		for _, line := range []string{replyTo.To, replyTo.Cc} {
+			list, _ := mail.ParseAddressList(line)
+			for _, addr := range list {
+				for j, i := range senders {
+					if strings.EqualFold(i.Email, addr.Address) {
+						return senders, j
+					}
+				}
+			}
+		}
+	}
+	return senders, 0
+}
+
+// senderLabels shows each sender's name and address. Senders sharing an
+// address are told apart by their SMTP host, then by an ordinal.
+func senderLabels(senders []mc.Identity) []string {
+	counts := map[string]int{}
+	for _, i := range senders {
+		counts[strings.ToLower(i.Email)]++
+	}
+	labels := make([]string, len(senders))
+	used := map[string]int{}
+	for j, i := range senders {
+		label := i.Email
+		if i.Name != "" {
+			label = i.Name + " <" + i.Email + ">"
+		}
+		if counts[strings.ToLower(i.Email)] > 1 {
+			detail := i.Outgoing.Host
+			if detail == "" {
+				detail = i.Outgoing.Address()
+			}
+			if detail != "" && detail != ":" {
+				label += "  ·  " + detail
+			}
+		}
+		used[label]++
+		if n := used[label]; n > 1 {
+			label = fmt.Sprintf("%s  （%d）", label, n)
+		}
+		labels[j] = label
+	}
+	return labels
+}
+
+type composerValues struct {
+	from, to, cc, bcc, subject, body string
+}
+
+// composer joins the native UI view with application-owned account, sender
+// and draft lifecycle state.
+type composer struct {
+	*view.Composer
+	Editor         *drafts.Editor
+	app            *app
+	account        mc.Account
+	senders        []mc.Identity
+	senderAccounts []mc.Account
+	inReplyTo      string
+	initial        composerValues
+	initialFiles   []mc.Attachment
+	originInline   bool
+	origin         drafts.Origin
+}
+
+func (a *app) buildComposer(ac mc.Account, senders []mc.Identity, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
+	accounts := make([]mc.Account, len(senders))
+	for j := range accounts {
+		accounts[j] = ac
+	}
+	return a.newComposer(ac, senders, accounts, selected, mode, d, files, inline, target)
+}
+
+func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts []mc.Account, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
+	labels := senderLabels(senders)
+	if selected < 0 || selected >= len(labels) {
+		selected = 0
+	}
+	from := ""
+	if len(labels) > 0 {
+		from = labels[selected]
+	}
+	if len(senderAccounts) != len(senders) {
+		senderAccounts = make([]mc.Account, len(senders))
+		for j := range senderAccounts {
+			senderAccounts[j] = ac
+		}
+	}
+	initial := append([]mc.Attachment(nil), files...)
+	uiComposer := view.NewComposer(mode, labels, d, files, inline)
+	uiComposer.From.Set(from)
+	uiComposer.Target = target
+	c := &composer{
+		Composer:       uiComposer,
+		app:            a,
+		account:        ac,
+		senders:        senders,
+		senderAccounts: append([]mc.Account(nil), senderAccounts...),
+		inReplyTo:      d.InReplyTo,
+		initialFiles:   initial,
+		originInline:   inline,
+	}
+	uiComposer.Owner = c
+	c.initial = c.values()
+	c.Editor = drafts.NewEditor(drafts.EditorOptions{
+		Service: a.draftService,
+		Schedule: func(delay time.Duration, fn func()) func() {
+			ctx := c.Context
+			if ctx == nil {
+				return nil
+			}
+			return ctx.After(delay, fn)
+		},
+		Snapshot:  func() (mailcache.Draft, bool) { return c.draftRecord(), c.changed() },
+		Sending:   func() bool { return c.Sending.Peek() },
+		Available: func() bool { return a.disk != nil },
+		Post: func(fn func()) {
+			if ctx := c.Context; ctx != nil {
+				ctx.Post(fn)
+			} else {
+				fn()
+			}
+		},
+		Notify: func(ev drafts.Event) { a.handleDraftEvent(c, ev) },
+		Report: func(err error) { a.reportDraftProblem("草稿删除失败 · " + err.Error()) },
+	})
+	a.composers = append(a.composers, c)
+	return c
+}
+
+func (a *app) uiComposer(uiComposer *view.Composer) *composer {
+	if uiComposer == nil {
+		return nil
+	}
+	c, _ := uiComposer.Owner.(*composer)
+	return c
+}
+
+func (a *app) inlineComposer() *composer {
+	return a.uiComposer(a.Inline.Peek())
+}
+
+func (c *composer) values() composerValues {
+	return composerValues{c.From.Peek(), c.To.Peek(), c.Cc.Peek(), c.Bcc.Peek(), c.Subject.Peek(), c.Body.Peek()}
+}
+
+func (c *composer) changed() bool {
+	if c.values() != c.initial {
+		return true
+	}
+	files := *c.Attachments.Peek()
+	if len(files) != len(c.initialFiles) {
+		return true
+	}
+	for j := range files {
+		if files[j].Name != c.initialFiles[j].Name || !bytes.Equal(files[j].Data, c.initialFiles[j].Data) {
+			return true
+		}
+	}
+	return false
+}
+
+// dirty reports whether the draft has unsent changes from when it opened.
+func (c *composer) dirty() bool {
+	if c.Editor.Recovered() && !c.Editor.AllowClose() && !c.Editor.Finished() {
+		return true
+	}
+	return c.changed()
+}
+
+func (c *composer) senderIndex(label string) int {
+	return c.SenderIndex(label)
+}
+
+func (c *composer) senderSelection() (mc.Account, mc.Identity, bool) {
+	j := c.senderIndex(c.From.Peek())
+	if j < 0 || j >= len(c.senders) || j >= len(c.senderAccounts) {
+		return mc.Account{}, mc.Identity{}, false
+	}
+	return c.senderAccounts[j], c.senders[j], true
+}
+
+func (c *composer) identityIssueValue(from string) string {
+	return c.Composer.IdentityIssueValue(from)
+}
+
+// send posts one submission and ignores repeated input while it runs. A
+// failure keeps the draft, its attachments and the error message.
+func (c *composer) send(win *myui.Context) {
+	if c.Sending.Peek() {
+		return
+	}
+	account, identity, ok := c.senderSelection()
+	if !ok {
+		c.Failure.Set("请选择有效的发件身份")
+		return
+	}
+	draft := mc.Draft{
+		To: c.To.Peek(), Cc: c.Cc.Peek(), Bcc: c.Bcc.Peek(),
+		Subject: c.Subject.Peek(), Body: c.Body.Peek(), InReplyTo: c.inReplyTo,
+		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
+	}
+	deliver := c.app.deliverMail
+	c.Editor.Flush()
+	c.Sending.Set(true)
+	c.Failure.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		id, raw, archiveErr, err := deliver(ctx, account, identity, draft)
+		win.Post(func() {
+			c.finish(account, identity, id, raw, archiveErr, err)
+		})
+	}()
+}
+
+func (c *composer) finish(account mc.Account, identity mc.Identity, id string, raw []byte, archiveErr, err error) {
+	c.Sending.Set(false)
+	if err != nil {
+		c.Failure.Set("发送失败 · " + err.Error())
+		c.Editor.Flush()
+		return
+	}
+	if archiveErr != nil {
+		c.app.outbox.RecordArchiveFailure(id, account, identity, raw)
+		c.app.syncArchivePending()
+		note := "SMTP 已接受邮件，归档失败，请勿重发"
+		if id == "" {
+			note += "，重试副本仅本次有效"
+		}
+		c.app.setStatus(statusPlain, note+" · "+archiveErr.Error())
+	} else {
+		c.app.setStatus(statusPlain, "SMTP 已接受邮件")
+	}
+	c.Editor.MarkAllowClose()
+	c.Editor.Discard()
+	if c.Inline {
+		if c.app.Inline.Peek() == c.Composer {
+			c.app.Inline.Set(nil)
+		}
+		return
+	}
+	c.close()
+}
+
+func (c *composer) addFiles(win *myui.Context) {
+	if c.Sending.Peek() {
+		return
+	}
+	prev := append([]mc.Attachment(nil), *c.Attachments.Peek()...)
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Multiple: true})
+		if err != nil {
+			win.Post(func() { c.Failure.Set("添加附件失败 · " + err.Error()) })
+			return
+		}
+		next := prev
+		size := 0
+		for _, f := range next {
+			size += len(f.Data)
+		}
+		for _, p := range paths {
+			f, e := readFile(p)
+			if e != nil {
+				win.Post(func() { c.Failure.Set("添加附件失败 · " + e.Error()) })
+				return
+			}
+			size += len(f.Data)
+			if size > mailcache.MaxDraftAttachmentBytes {
+				win.Post(func() { c.Failure.Set("添加附件失败 · 附件总计超过 18 MiB") })
+				return
+			}
+			next = append(next, f)
+		}
+		if len(next) == len(prev) {
+			return
+		}
+		win.Post(func() {
+			c.Failure.Set("")
+			c.Attachments.Set(&next)
+		})
+	}()
+}
+
+// requestClose is the window's close button. With a real window the
+// OnClose listener decides whether to prompt; the tester path runs the
+// same rule directly.
+func (c *composer) requestClose() {
+	if c.Window != nil {
+		c.Window.Close()
+		return
+	}
+	if c.Editor.AllowClose() || !c.dirty() {
+		c.Editor.MarkClosed()
+		return
+	}
+	c.Confirming.Set(true)
+}
+
+// closeRequested is the window's OnClose listener. Unsent changes need an
+// explicit discard before the window may close.
+func (c *composer) closeRequested(e *mygo.CloseEvent) {
+	if c.Editor.AllowClose() || !c.dirty() {
+		return
+	}
+	e.PreventDefault()
+	c.Confirming.Set(true)
+}
+
+func (c *composer) close() {
+	if c.Window != nil {
+		c.Window.Close()
+		return
+	}
+	c.Editor.MarkClosed()
+}
+
+func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (id string, raw []byte, archiveErr, err error) {
+	result, err := a.outbox.Deliver(ctx, ac, i, d)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return result.ID, result.Raw, result.ArchiveErr, nil
+}
+
+func (a *app) showComposeWindow(c *composer) {
+	title := c.WindowTitle()
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Title: title, Frameless: true, StateKey: "compose",
+		Width: 880, Height: 720, MinWidth: 640, MinHeight: 520,
+		Content: myui.View(a.views.ComposerContent(c.Composer)),
+	})
+	c.Window = w
+	w.OnClose(c.closeRequested)
+	view.HideWindowBorder(w.NativeHandle())
+	w.Focus()
+}
+
+// newMessage opens a new-mail window for the mailbox currently open in the
+// main window. The draft keeps that account even if the inbox later moves.
+func (a *app) newMessage() {
+	if a.Locked.Peek() {
+		return
+	}
+	cfg := *a.Config.Peek()
+	ac := a.Box.Peek().Account
+	if ac.ID == "" || len(cfg.Accounts) == 0 {
+		a.enterMode("添加邮箱", "")
+		return
+	}
+	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+		ac = latest
+	}
+	senders := cfg.Senders(ac)
+	c := a.buildComposer(ac, senders, 0, "写邮件", mc.Draft{}, nil, false, key{})
+	a.openComposer(c)
+}
+
+// forwardMessage opens a new window holding the selected message as a
+// quoted forward, carrying its attachments along.
+func (a *app) forwardMessage() {
+	if a.Locked.Peek() {
+		return
+	}
+	b := *a.Box.Peek()
+	k := a.Chosen.Peek()
+	m := a.Message.Peek()
+	if m == nil || b.Key(m.Summary) != k {
+		return
+	}
+	cfg := *a.Config.Peek()
+	ac := b.Account
+	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+		ac = latest
+	}
+	senders, selected := senderChoices(cfg, ac, nil)
+	d := reply(m.Summary, m.Body, "转发", cfg)
+	c := a.buildComposer(ac, senders, selected, "转发", d, m.Attachments, false, key{})
+	a.openComposer(c)
+}
+
+// mainClosing asks before dropping a dirty inline reply when the main
+// window closes. The window closes again once the user confirms.
+func (a *app) mainClosing(w *mygo.Window, e *mygo.CloseEvent) {
+	inlineUI := a.Inline.Peek()
+	if a.allowMainClose || inlineUI == nil {
+		return
+	}
+	inline := a.uiComposer(inlineUI)
+	if inline == nil {
+		return
+	}
+	if !inline.dirty() {
+		inline.Discard()
+		return
+	}
+	e.PreventDefault()
+	a.askDiscardInline(func() {
+		a.allowMainClose = true
+		if w != nil {
+			w.Close()
+		}
+	})
+}
+
+// replyInline opens the reply or reply-all editor inside the reader. The
+// original message stays visible below it.
+func (a *app) replyInline(mode string) {
+	if a.Locked.Peek() {
+		return
+	}
+	b := *a.Box.Peek()
+	k := a.Chosen.Peek()
+	summary, ok := a.locate(k)
+	m := a.Message.Peek()
+	if !ok || m == nil || b.Key(m.Summary) != k {
+		return
+	}
+	if cur := a.inlineComposer(); cur != nil && cur.Target == k && cur.Mode == mode {
+		return
+	}
+	cfg := *a.Config.Peek()
+	ac := b.Account
+	body := m.Body
+	start := func() {
+		senders, selected := senderChoices(cfg, ac, &summary)
+		d := reply(summary, body, mode, cfg)
+		c := a.buildComposer(ac, senders, selected, mode, d, nil, true, k)
+		a.Inline.Set(c.Composer)
+		if a.ReaderScroll != nil {
+			a.ReaderScroll.ScrollTo(0, 0)
+		}
+	}
+	if a.Inline.Peek() != nil {
+		a.askDiscardInline(start)
+		return
+	}
+	start()
+}
+
+// discardInline closes the inline editor, asking first when it has unsent
+// changes.
+func (a *app) discardInline() {
+	a.askDiscardInline(func() {})
+}
+
+// askDiscardInline runs next after the inline reply is closed. A dirty
+// draft shows the discard confirmation instead, running next once the
+// user confirms.
+func (a *app) askDiscardInline(next func()) {
+	inline := a.inlineComposer()
+	if inline != nil && inline.dirty() {
+		a.discardAction = next
+		a.Discard.Set(true)
+		return
+	}
+	if inline != nil {
+		inline.Discard()
+	}
+	a.Inline.Set(nil)
+	if next != nil {
+		next()
+	}
+}
+
+func (a *app) composerSend(uiComposer *view.Composer, win *myui.Context) {
+	if c := a.uiComposer(uiComposer); c != nil {
+		c.send(win)
+	}
+}
+
+func (a *app) composerAddFiles(uiComposer *view.Composer, win *myui.Context) {
+	if c := a.uiComposer(uiComposer); c != nil {
+		c.addFiles(win)
+	}
+}
+
+func (a *app) composerRequestClose(uiComposer *view.Composer) {
+	if c := a.uiComposer(uiComposer); c != nil {
+		c.requestClose()
+	}
+}
+
+func (a *app) composerDiscard(uiComposer *view.Composer) {
+	c := a.uiComposer(uiComposer)
+	if c == nil {
+		return
+	}
+	c.Confirming.Set(false)
+	c.Editor.MarkAllowClose()
+	c.Editor.Discard()
+	c.close()
+}
+
+func (a *app) composerEdited(uiComposer *view.Composer) {
+	if c := a.uiComposer(uiComposer); c != nil {
+		c.Editor.Edited()
+	}
+}
+
+func (a *app) composerClosed(uiComposer *view.Composer) {
+	if c := a.uiComposer(uiComposer); c != nil {
+		c.Editor.MarkClosed()
+	}
+}
+
+func (a *app) handleDraftEvent(c *composer, ev drafts.Event) {
+	switch ev.Kind {
+	case drafts.EventSaved:
+		c.SaveError.Set("")
+	case drafts.EventSaveFailed:
+		if !c.Editor.Closed() {
+			c.SaveError.Set("草稿保存失败 · " + ev.Err.Error())
+		}
+	case drafts.EventDeleteFailed:
+		msg := "草稿删除失败 · " + ev.Err.Error()
+		if ev.SetSaveError && !c.Editor.Finished() && !c.Editor.Closed() {
+			c.SaveError.Set(msg)
+		}
+	}
+}
+
+func (a *app) reportDraftProblem(msg string) {
+	if a.Win == nil {
+		return
+	}
+	a.Win.Post(func() { a.setStatus(statusPlain, msg) })
+}
+
+func (a *app) draftRecordFor(c *composer) mailcache.Draft {
+	d := mailcache.Draft{
+		ID:          c.Editor.ID(),
+		Mode:        c.Mode,
+		InReplyTo:   c.inReplyTo,
+		To:          c.To.Peek(),
+		Cc:          c.Cc.Peek(),
+		Bcc:         c.Bcc.Peek(),
+		Subject:     c.Subject.Peek(),
+		Body:        c.Body.Peek(),
+		Inline:      c.originInline,
+		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
+	}
+	if ac, identity, ok := c.senderSelection(); ok {
+		d.AccountID = ac.ID
+		d.SenderID = identity.ID
+		d.AccountSignature = drafts.AccountSignature(ac)
+		d.SenderSignature = drafts.SenderSignature(identity)
+	} else {
+		d.AccountID = c.origin.AccountID
+		d.SenderID = c.origin.SenderID
+		d.AccountSignature = c.origin.AccountSignature
+		d.SenderSignature = c.origin.SenderSig
+	}
+	return d
+}
+
+func (c *composer) draftRecord() mailcache.Draft {
+	return c.app.draftRecordFor(c)
+}
+
+// Discard delegates to the local-draft lifecycle owned by the editor.
+func (c *composer) Discard() { c.Editor.Discard() }
+
+// windowView keeps view construction local to the application's UI view.
+func (c *composer) windowView() {
+	c.app.views.ComposerContent(c.Composer)()
+}

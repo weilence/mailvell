@@ -1,0 +1,439 @@
+package mailsync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mailcache"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+)
+
+func (w *accountSyncWorker) newSession(ac mc.Account) error {
+	if w.coord == nil || w.coord.client == nil {
+		return errors.New("IMAP 客户端不可用")
+	}
+	session, err := w.coord.client().NewSession(w.ctx, ac)
+	if err != nil {
+		return err
+	}
+	w.session = session
+	w.idleUsable.Store(session.SupportsIdle() && !w.idleRejected.Load())
+	return nil
+}
+
+func (w *accountSyncWorker) dropSession() {
+	if w.session != nil {
+		_ = w.session.Close()
+		w.session = nil
+	}
+	w.idleUsable.Store(false)
+}
+
+type localCacheError struct{ err error }
+
+func (e *localCacheError) Error() string { return e.err.Error() }
+func (e *localCacheError) Unwrap() error { return e.err }
+
+func cacheError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var local *localCacheError
+	if errors.As(err, &local) {
+		return err
+	}
+	return &localCacheError{err}
+}
+
+// IsCacheError reports whether an error originated in local persistence.
+func IsCacheError(err error) bool {
+	var local *localCacheError
+	return errors.As(err, &local)
+}
+
+type folderUpdate struct {
+	account mc.Account
+	folder  string
+	items   []mc.Summary
+	more    bool
+}
+
+func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
+	defer w.clearInflight(folder)
+	ac, ok := w.currentAccount()
+	if !ok {
+		return
+	}
+	p := w.policyNow()
+	now := time.Now()
+	if !req.more && !req.force {
+		w.mu.Lock()
+		st := w.states[folder]
+		skip := false
+		if st != nil {
+			if st.lastError == nil && !st.lastSuccess.IsZero() && now.Before(st.lastSuccess.Add(w.intervalForLocked(folder, p))) {
+				skip = true
+			}
+			if st.lastError != nil && now.Before(st.nextAttempt) {
+				skip = true
+			}
+		}
+		w.mu.Unlock()
+		if skip {
+			return
+		}
+	}
+	jobCtx, cancel := context.WithTimeout(w.ctx, p.JobTimeout)
+	defer cancel()
+	if w.session == nil {
+		if err := w.newSession(ac); err != nil {
+			at := time.Now()
+			w.recordFailure(folder, err, at)
+			foldersDue, _ := w.folderListDue(at)
+			if req.foldersForce || foldersDue {
+				w.recordFoldersFailure(err, at)
+				w.coord.emit(FolderListErrorEvent{Account: ac, Err: err})
+			}
+			w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err})
+			return
+		}
+	}
+	var folderListErr error
+	if due, _ := w.folderListDue(now); req.foldersForce || due {
+		folderListErr = w.refreshFolders(jobCtx, ac)
+	}
+	w.mu.Lock()
+	selected := w.selected
+	w.mu.Unlock()
+	if !req.more && !req.force && folder != "INBOX" && folder != selected {
+		skip, err := w.probeOtherFolder(jobCtx, ac, folder)
+		if err == nil && skip {
+			// STATUS proved UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ are
+			// unchanged for this non-selected folder. No EXAMINE is needed.
+			w.recordSuccess(folder, time.Now())
+			return
+		}
+		// A status error or any difference falls through to the normal
+		// EXAMINE-based incremental/full reconciliation.
+	}
+	update, err := w.syncFolder(jobCtx, ac, folder, req)
+	at := time.Now()
+	if err != nil {
+		if jobCtx.Err() != nil || !IsCacheError(err) {
+			w.dropSession()
+		}
+		w.recordFailure(folder, err, at)
+		w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err, FolderListErr: folderListErr})
+		return
+	}
+	w.recordSuccess(folder, at)
+	w.setLoaded(folder, len(update.items))
+	w.coord.emit(FolderUpdateEvent{
+		Account: ac, Folder: folder, Items: update.items, More: update.more, FolderListErr: folderListErr,
+	})
+	if !req.more {
+		w.enqueuePrefetch(ac, folder, update.items)
+	}
+}
+
+// probeOtherFolder cheaply verifies a non-selected, non-INBOX folder. It
+// returns (true, nil) only when a reliable UIDVALIDITY+UIDNEXT+HIGHESTMODSEQ
+// baseline and matching STATUS prove that no message state changed. Any
+// missing CONDSTORE/NOMODSEQ/error returns false so the caller reconciles
+// flags reliably with EXAMINE instead of trusting MESSAGES/UNSEEN counts.
+func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account, folder string) (bool, error) {
+	cache := w.cache()
+	if cache == nil || w.session == nil || !w.session.SupportsCondStore() {
+		return false, nil
+	}
+	state, ok, err := cache.State(ctx, ac, folder)
+	if err != nil {
+		return false, cacheError(err)
+	}
+	if !ok || state.Validity == 0 || state.UIDNext == 0 || state.HighestModSeq == 0 {
+		return false, nil
+	}
+	var status mc.FolderStatus
+	status, err = w.session.Status(ctx, folder)
+	if err != nil {
+		// Never treat a failed probe as "unchanged". Fall back to the
+		// complete EXAMINE path below.
+		return false, nil
+	}
+	if status.Validity == 0 || status.UIDNext == 0 || status.HighestModSeq == 0 {
+		return false, nil
+	}
+	unchanged := status.Validity == state.Validity &&
+		status.UIDNext == state.UIDNext &&
+		status.HighestModSeq == state.HighestModSeq
+	return unchanged, nil
+}
+
+func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) error {
+	folders, statuses, combined, err := w.session.FoldersWithStatus(ctx)
+	now := time.Now()
+	if err != nil {
+		w.recordFoldersFailure(err, now)
+		w.coord.emit(FolderListErrorEvent{Account: ac, Err: err})
+		return err
+	}
+	w.foldersAt = now
+	w.foldersFailedAt = time.Time{}
+	w.foldersNext = time.Time{}
+	w.foldersErr = nil
+	w.foldersFailures = 0
+	if combined {
+		w.reconcileFolderStatuses(ctx, ac, statuses, now)
+	}
+	w.coord.emit(FoldersEvent{Account: ac, Folders: folders})
+	if cache := w.cache(); cache != nil {
+		if err = cache.SaveFolders(ctx, ac, folders); err != nil {
+			return cacheError(err)
+		}
+	}
+	return nil
+}
+
+// reconcileFolderStatuses consumes LIST-STATUS metadata immediately at the
+// probe timestamp. Unchanged folders are marked verified; any change, missing
+// CONDSTORE/NOMODSEQ baseline or incomplete status queues a safe EXAMINE pass.
+// Selected folders, INBOX and the currently executing folder are excluded.
+func (w *accountSyncWorker) reconcileFolderStatuses(ctx context.Context, ac mc.Account, statuses map[string]mc.FolderStatus, now time.Time) {
+	cache := w.cache()
+	if len(statuses) == 0 || cache == nil {
+		return
+	}
+	w.mu.Lock()
+	selected := w.selected
+	inflight := w.inflight
+	var folders []string
+	for folder := range w.watched {
+		if folder == "INBOX" || folder == selected || folder == inflight {
+			continue
+		}
+		if _, ok := statuses[folder]; ok {
+			folders = append(folders, folder)
+		}
+	}
+	w.mu.Unlock()
+	for _, folder := range folders {
+		status := statuses[folder]
+		state, ok, err := cache.State(ctx, ac, folder)
+		if err != nil {
+			continue
+		}
+		reliable := ok && state.Validity != 0 && state.UIDNext != 0 && state.HighestModSeq != 0 &&
+			status.Validity != 0 && status.UIDNext != 0 && status.HighestModSeq != 0
+		if !reliable {
+			// Without CONDSTORE/NOMODSEQ or a complete baseline, LIST-STATUS
+			// counts cannot prove flags unchanged. Leave the folder to its
+			// own low-frequency EXAMINE/UID-FLAGS reconciliation deadline.
+			continue
+		}
+		if status.Validity == state.Validity &&
+			status.UIDNext == state.UIDNext && status.HighestModSeq == state.HighestModSeq {
+			w.recordSuccess(folder, now)
+			continue
+		}
+		// A reliable baseline plus a reliable differing status is actionable
+		// immediately, within the low-frequency folder role.
+		w.addRequest(folder, Request{Force: true, Priority: 1})
+	}
+}
+
+func (w *accountSyncWorker) refreshFoldersOnly() {
+	ac, ok := w.currentAccount()
+	if !ok {
+		return
+	}
+	jobCtx, cancel := context.WithTimeout(w.ctx, w.policyNow().JobTimeout)
+	defer cancel()
+	if w.session == nil {
+		if err := w.newSession(ac); err != nil {
+			at := time.Now()
+			w.recordFoldersFailure(err, at)
+			w.coord.emit(FolderListErrorEvent{Account: ac, Err: err})
+			return
+		}
+	}
+	if err := w.refreshFolders(jobCtx, ac); err != nil && !IsCacheError(err) {
+		w.dropSession()
+	}
+}
+
+func (w *accountSyncWorker) recordFoldersFailure(err error, now time.Time) {
+	w.foldersFailures++
+	w.foldersErr = err
+	w.foldersFailedAt = now
+	w.foldersNext = now.Add(backoffDuration(w.policyNow(), w.foldersFailures))
+}
+
+func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folder string, req folderSyncRequest) (folderUpdate, error) {
+	update := folderUpdate{account: ac, folder: folder}
+	cache := w.cache()
+	if cache == nil {
+		if req.more {
+			return update, cacheError(errors.New("本地缓存不可用"))
+		}
+		page, err := w.session.ListPage(ctx, folder, 0, 100)
+		if err != nil {
+			return update, err
+		}
+		update.items, update.more = page.Items, page.More
+		return update, nil
+	}
+	run := func(accountID string, blocked error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if blocked != nil && (accountID == "" || accountID == ac.ID) {
+			return cacheError(fmt.Errorf("待同步操作未完成 · %w", blocked))
+		}
+		if req.more {
+			offset := req.offset
+			if offset < 0 {
+				offset = 0
+			}
+			page, err := w.session.ListPage(ctx, folder, uint32(offset), 100)
+			if err != nil {
+				return err
+			}
+			if err = cache.StorePage(ctx, ac, folder, mailcache.Page{Items: page.Items, More: page.More}, false); err != nil {
+				return cacheError(err)
+			}
+			if err = cache.ReapplyQueue(ctx, ac); err != nil {
+				return cacheError(err)
+			}
+			limit := max(100, offset+len(page.Items))
+			loaded, err := cache.Load(ctx, ac, folder, 0, limit)
+			if err != nil {
+				return cacheError(err)
+			}
+			update.items, update.more = loaded.Items, loaded.More
+			return nil
+		}
+		state, ok, err := cache.State(ctx, ac, folder)
+		if err != nil {
+			return cacheError(err)
+		}
+		if !ok {
+			page, err := w.session.ListPage(ctx, folder, 0, 100)
+			if err != nil {
+				return err
+			}
+			p := mailcache.Page{
+				Items: page.Items, More: page.More,
+				Validity: page.Validity, UIDNext: page.UIDNext, HighestModSeq: page.HighestModSeq,
+			}
+			if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
+				return cacheError(err)
+			}
+		} else {
+			changes, err := w.session.Sync(ctx, folder, state, 100)
+			if err != nil {
+				return err
+			}
+			if changes.Full {
+				page := changes.FullPage
+				if page == nil {
+					loaded, listErr := w.session.ListPage(ctx, folder, 0, 100)
+					if listErr != nil {
+						return listErr
+					}
+					page = &loaded
+				}
+				p := mailcache.Page{
+					Items: page.Items, More: page.More,
+					Validity: page.Validity, UIDNext: page.UIDNext, HighestModSeq: page.HighestModSeq,
+				}
+				if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
+					return cacheError(err)
+				}
+			} else if err = cache.ApplySync(ctx, ac, folder, changes); err != nil {
+				return cacheError(err)
+			}
+			// A successful incremental result has now atomically advanced the
+			// folder baseline together with every flag/UID change above.
+		}
+		if err = cache.ReapplyQueue(ctx, ac); err != nil {
+			return cacheError(err)
+		}
+		limit := max(100, w.loadedCount(folder), req.keep)
+		loaded, err := cache.Load(ctx, ac, folder, 0, limit)
+		if err != nil {
+			return cacheError(err)
+		}
+		update.items, update.more = loaded.Items, loaded.More
+		return nil
+	}
+	var err error
+	if w.coord.queue != nil {
+		err = w.coord.queue.FlushExclusive(ctx, run)
+	} else {
+		err = run("", nil)
+	}
+	if err != nil {
+		return update, err
+	}
+	return update, nil
+}
+
+func (w *accountSyncWorker) waitIdle(wait time.Duration) {
+	p := w.policyNow()
+	if wait > p.IdleWait {
+		wait = p.IdleWait
+	}
+	if w.session.Selected() != "INBOX" {
+		selectCtx, cancel := context.WithTimeout(w.ctx, p.JobTimeout)
+		err := w.session.SelectReadOnly(selectCtx, "INBOX")
+		cancel()
+		if err != nil {
+			w.handleIdleError(err)
+			return
+		}
+	}
+	event, err := w.session.Idle(w.ctx, w.wake, wait)
+	if err != nil {
+		w.handleIdleError(err)
+		return
+	}
+	w.idleUsable.Store(true)
+	if event {
+		w.addRequest("INBOX", Request{Force: true, Priority: 3})
+	}
+}
+
+func (w *accountSyncWorker) canIdle() bool {
+	p := w.policyNow()
+	if w.session == nil || w.idleRejected.Load() || !w.idleUsable.Load() || p.IdleWait <= 0 || !w.session.SupportsIdle() {
+		return false
+	}
+	w.mu.Lock()
+	watching := w.watched["INBOX"]
+	w.mu.Unlock()
+	return watching
+}
+
+func (w *accountSyncWorker) handleIdleError(err error) {
+	if w.ctx.Err() != nil {
+		return
+	}
+	if errors.Is(err, mc.ErrIdleUnsupported) {
+		w.idleRejected.Store(true)
+		w.idleUsable.Store(false)
+		return
+	}
+	var imapErr *imap.Error
+	if errors.As(err, &imapErr) {
+		// A server that advertises IDLE but rejects it falls back to polling.
+		w.idleRejected.Store(true)
+		w.idleUsable.Store(false)
+		return
+	}
+	w.idleUsable.Store(false)
+	w.dropSession()
+	w.recordFailure("INBOX", err, time.Now())
+}
