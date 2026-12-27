@@ -488,7 +488,7 @@ func (a *app) newMessage() {
 	cfg := *a.Config.Peek()
 	ac := a.Box.Peek().Account
 	if ac.ID == "" || len(cfg.Accounts) == 0 {
-		a.openAddAccount(false)
+		a.newAccount()
 		return
 	}
 	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {

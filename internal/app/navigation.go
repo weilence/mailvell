@@ -43,6 +43,8 @@ func (a *app) openNow(ac mc.Account, folder string, force bool) {
 	a.Picked.Set(nil)
 	a.clearSearch()
 	a.Query.Set("")
+	a.MoreLoading.Set(false)
+	a.MoreError.Set("")
 	a.Box.Set(b)
 	if a.ListScroll != nil {
 		a.ListScroll.ScrollTo(0, 0)
@@ -77,20 +79,23 @@ func (a *app) publish(b *mailbox) {
 
 func (a *app) sync(more bool) {
 	b := *a.Box.Peek()
-	if b.Account.ID == "" || a.Locked.Peek() {
+	if b.Account.ID == "" || a.Locked.Peek() || a.syncs == nil {
 		return
 	}
-	if a.syncs == nil {
+	if more && (!b.More || a.MoreLoading.Peek()) {
 		return
 	}
 	a.SyncFailed.Set(false)
-	a.setStatus(statusSyncing, "同步…")
 	if more {
+		a.MoreError.Set("")
+		a.MoreLoading.Set(true)
+		a.setStatus(statusSyncing, "加载更早邮件…")
 		a.syncs.Request(b.Account.ID, b.Folder, mailsync.Request{
 			More: true, Offset: len(b.Items), Keep: len(b.Items), Priority: 3,
 		})
 		return
 	}
+	a.setStatus(statusSyncing, "同步…")
 	a.requestFolderSync(b.Account, b.Folder, true)
 }
 

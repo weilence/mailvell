@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
+	view "github.com/weilence/mailvell/internal/ui"
 )
 
 // nativeWindow is the part of a MyGo window the application lifecycle uses.
@@ -54,7 +55,13 @@ func (a *app) createNativeWindow(spec windowSpec) nativeWindow {
 			opts.Modal = spec.modal
 		}
 	}
-	return &mygoWindow{window: mygo.NewWindow(opts)}
+	window := mygo.NewWindow(opts)
+	if spec.frameless {
+		if handle := window.NativeHandle(); handle != 0 {
+			view.HideWindowBorder(handle)
+		}
+	}
+	return &mygoWindow{window: window}
 }
 
 func (a *app) attachMainWindow(w *mygo.Window) {
@@ -73,48 +80,36 @@ type settingsWindow struct {
 	win nativeWindow
 }
 
+type accountsWindow struct {
+	win nativeWindow
+}
+
 func (a *app) settingsOpen() bool {
 	return a.settings != nil && a.settings.win != nil && !a.settings.win.IsDestroyed()
 }
 
-// openSettings shows the independent settings window. Calling it while the
-// window exists only focuses it, and an explicit other account switches the
-// account detail without closing the window. A generic open keeps the
-// category the user was viewing.
-func (a *app) openSettings(id string) {
+func (a *app) accountsOpen() bool {
+	return a.accounts != nil && a.accounts.win != nil && !a.accounts.win.IsDestroyed()
+}
+
+// openSettings shows the independent general settings window with its three
+// categories. Calling it while the window exists only focuses it and keeps
+// the category the user was viewing.
+func (a *app) openSettings() {
 	if a.Locked.Peek() {
 		return
 	}
-	cfg := *a.Config.Peek()
 	if a.settingsOpen() {
-		if id != "" {
-			if ac, ok := accountByID(cfg.Accounts, id); ok && a.SettingsID.Peek() != ac.ID {
-				a.SettingsID.Set(ac.ID)
-				a.PrefsOpen.Set(false)
-				a.StorageOpen.Set(false)
-				a.SyncOpen.Set(false)
-			}
-		}
 		a.settings.win.Focus()
 		return
 	}
-	if _, ok := accountByID(cfg.Accounts, id); !ok {
-		id = ""
-		if current, ok := accountByID(cfg.Accounts, a.Box.Peek().Account.ID); ok {
-			id = current.ID
-		}
-		if id == "" && len(cfg.Accounts) > 0 {
-			id = cfg.Accounts[0].ID
-		}
-	}
-	a.SettingsID.Set(id)
-	a.PrefsOpen.Set(false)
+	a.PrefsOpen.Set(true)
 	a.StorageOpen.Set(false)
 	a.SyncOpen.Set(false)
 	win := a.newWindow(windowSpec{
 		title: "Mailvell 设置", width: 1000, height: 760,
 		minWidth: 880, minHeight: 620,
-		parent: a.mainWin, content: a.views.SettingsContent(),
+		parent: a.mainWin, frameless: true, content: a.views.SettingsContent(),
 	})
 	if win == nil || win.IsDestroyed() {
 		return
@@ -122,9 +117,6 @@ func (a *app) openSettings(id string) {
 	sw := &settingsWindow{win: win}
 	a.settings = sw
 	win.OnClosed(func() {
-		if a.form != nil && a.form.owner == win && !a.form.win.IsDestroyed() {
-			a.form.win.Close()
-		}
 		if a.settings == sw {
 			a.settings = nil
 		}
@@ -140,9 +132,58 @@ func (a *app) closeSettings() {
 	}
 }
 
-func (a *app) formOwner(settings bool) nativeWindow {
-	if settings && a.settingsOpen() {
-		return a.settings.win
+// openAccounts shows the independent account-management window. An explicit
+// account ID selects that account; a generic open keeps the current selection
+// or falls back to the inbox account. Repeated opens only focus the window.
+func (a *app) openAccounts(id string) {
+	if a.Locked.Peek() {
+		return
 	}
-	return a.mainWin
+	cfg := *a.Config.Peek()
+	if a.accountsOpen() {
+		if id != "" {
+			if ac, ok := accountByID(cfg.Accounts, id); ok && a.SettingsID.Peek() != ac.ID {
+				a.LeaveIdentityEdit()
+				a.SettingsID.Set(ac.ID)
+			}
+		}
+		a.accounts.win.Focus()
+		return
+	}
+	if _, ok := accountByID(cfg.Accounts, id); !ok {
+		id = ""
+		if current, ok := accountByID(cfg.Accounts, a.Box.Peek().Account.ID); ok {
+			id = current.ID
+		}
+		if id == "" && len(cfg.Accounts) > 0 {
+			id = cfg.Accounts[0].ID
+		}
+	}
+	a.LeaveIdentityEdit()
+	a.SettingsID.Set(id)
+	win := a.newWindow(windowSpec{
+		title: "Mailvell 账号管理", width: 1000, height: 760,
+		minWidth: 880, minHeight: 620,
+		parent: a.mainWin, frameless: true, content: a.views.AccountsContent(),
+	})
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	aw := &accountsWindow{win: win}
+	a.accounts = aw
+	win.OnClosed(func() {
+		a.LeaveIdentityEdit()
+		if a.accounts == aw {
+			a.accounts = nil
+		}
+		if a.mainWin != nil && !a.mainWin.IsDestroyed() {
+			a.mainWin.Focus()
+		}
+	})
+}
+
+func (a *app) closeAccounts() {
+	if a.accountsOpen() {
+		a.accounts.win.Close()
+	}
 }

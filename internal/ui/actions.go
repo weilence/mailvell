@@ -5,22 +5,11 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-// SetupModel is the resolved target of an account or sender-identity form.
-// The controller resolves edit/add and preset rules; the UI renders the form.
-type SetupModel struct {
-	Label   string
-	Extra   bool
-	Edit    bool
-	Account mc.Account
-	Target  mc.Account
-	Problem string
-}
-
-// SetupSubmission contains the completed setup form values.
-type SetupSubmission struct {
-	Label        string
-	Account      mc.Account
-	Target       mc.Account
+// AccountSubmission carries the values of an inline account editor to the
+// application layer. Editor reports failures back into the same form.
+type AccountSubmission struct {
+	Editor       *AccountEditor
+	ID           string
 	Name         string
 	Email        string
 	SentFolder   string
@@ -29,13 +18,22 @@ type SetupSubmission struct {
 	Outgoing     mc.Endpoint
 	IMAPPassword string
 	SMTPPassword string
+	PresetSecret string
+	QuickPreset  bool
 }
 
-// PresetSubmission contains the quick-add form values.
-type PresetSubmission struct {
-	Email  string
-	Name   string
-	Secret string
+// IdentitySubmission carries the values of an inline sender-identity editor.
+// Editor reports failures back into the same pane.
+type IdentitySubmission struct {
+	Editor       *IdentityEditor
+	AccountID    string
+	ID           string
+	Name         string
+	Email        string
+	SentFolder   string
+	ServerSaves  bool
+	Outgoing     mc.Endpoint
+	SMTPPassword string
 }
 
 // Actions are the typed callbacks the UI uses to request application work.
@@ -43,35 +41,31 @@ type PresetSubmission struct {
 // import this package.
 type Actions struct {
 	// Main window and navigation.
-	NewMessage             func()
-	Sync                   func(more bool)
-	RetryQueue             func()
-	AbandonQueue           func()
-	RetryArchive           func()
-	SaveAttachment         func(mc.Attachment)
-	OpenFolder             func(mc.Account, string)
-	RefreshAccount         func(mc.Account)
-	OpenSettings           func(string)
-	AddAccount             func()
-	AddAccountFromSettings func()
-	CloseSettings          func()
-	CloseForm              func()
-	SearchChanged          func(string)
-	SelectionChanged       func(Key, Key)
-	Read                   func(Key)
-	SetSeen                func(Key, bool)
-	Move                   func(k Key, dest, role string)
-	Reply                  func(mode string)
-	Forward                func()
-	Folders                func(accountID string) []mc.Folder
+	NewMessage       func()
+	Sync             func(more bool)
+	RetryQueue       func()
+	AbandonQueue     func()
+	RetryArchive     func()
+	SaveAttachment   func(mc.Attachment)
+	OpenFolder       func(mc.Account, string)
+	RefreshAccount   func(mc.Account)
+	OpenSettings     func()
+	OpenAccounts     func(string)
+	AddAccount       func()
+	CloseSettings    func()
+	CloseAccounts    func()
+	SearchChanged    func(string)
+	SelectionChanged func(Key, Key)
+	Read             func(Key)
+	SetSeen          func(Key, bool)
+	Move             func(k Key, dest, role string)
+	Reply            func(mode string)
+	Forward          func()
+	Folders          func(accountID string) []mc.Folder
 
-	// Account and sender forms.
-	SetupModel   func(label, initialEmail, initialName string) SetupModel
-	SaveSetup    func(SetupSubmission, func())
-	AddPreset    func(PresetSubmission, func())
-	EditAccount  func(string)
-	AddIdentity  func(string)
-	EditIdentity func(accountID, identityID string)
+	// Inline account and sender-identity editors.
+	SaveAccount  func(AccountSubmission, func())
+	SaveIdentity func(IdentitySubmission, func())
 
 	// Cache settings.
 	CacheAvailable    func() bool

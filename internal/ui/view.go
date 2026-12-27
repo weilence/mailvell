@@ -65,6 +65,16 @@ func accountName(a mc.Account) string {
 	return a.Name
 }
 
+// accountAddress is the label of an account in the main sidebar. Addresses
+// distinguish mailboxes even when display names are duplicated or missing,
+// so the sidebar shows the address rather than the optional display name.
+func accountAddress(a mc.Account) string {
+	if a.Email == "" {
+		return accountName(a)
+	}
+	return a.Email
+}
+
 func title(v string) string {
 	if v == "" {
 		return "（无主题）"

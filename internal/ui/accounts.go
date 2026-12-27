@@ -1,0 +1,555 @@
+package ui
+
+import (
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+)
+
+func setupHint(address string) string {
+	email := strings.TrimSpace(address)
+	if email == "" {
+		return "支持网易 163、126、yeah.net、QQ 邮箱、Gmail、iCloud 和 Yahoo Mail。"
+	}
+	if p, ok := mc.LookupPreset(email); ok {
+		return p.Hint
+	}
+	_, domain, ok := strings.Cut(strings.ToLower(email), "@")
+	if !ok || !strings.Contains(domain, ".") {
+		return "请输入完整的邮箱地址，例如 name@163.com。"
+	}
+	switch domain {
+	case "outlook.com", "hotmail.com", "live.com", "msn.com":
+		return "此邮箱需要 Microsoft OAuth 登录，Mailvell 暂不支持。请勿输入 Microsoft 账户密码。"
+	}
+	return "没有匹配到服务商。请检查邮箱地址，或选择手动设置。"
+}
+
+func (v *View) accounts() {
+	ui.Column().Style(wide, grow, s.Padding(20, 24), s.Gap(16)).Children(func() {
+		ui.Row().Style(wide, grow, s.Gap(16), s.MinHeight(0)).Children(func() {
+			v.accountsList()
+			ui.Column().Style(grow, s.Height(s.Fill), s.Padding(24), s.Gap(14), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Dynamic(func() {
+					selected := v.state.SettingsID.Get()
+					_ = v.state.Config.Get()
+					if selected == NewAccountID && v.state.NewAccountEditor != nil {
+						v.accountEditor(v.state.NewAccountEditor, mc.Account{}, true)
+						return
+					}
+					ac, ok := v.settingsAccount()
+					if !ok {
+						ui.Text("还没有邮箱账户").Style(v.heading())
+						ui.Text("点击左侧「添加邮箱」，在右侧填写账号信息。").Style(v.muted(), wide)
+						return
+					}
+					if ed := v.state.ActiveIdentityEditor.Get(); ed != nil && ed.AccountID == ac.ID {
+						v.identityEditor(ed, ac)
+						return
+					}
+					v.accountEditor(v.state.AccountEditorFor(ac), ac, false)
+				})
+			})
+		})
+	})
+}
+
+// settingsAccount resolves the account whose details the account-management
+// window and its forms act on.
+func (v *View) settingsAccount() (mc.Account, bool) {
+	cfg := v.state.Config.Peek()
+	for _, ac := range cfg.Accounts {
+		if ac.ID == v.state.SettingsID.Peek() {
+			return ac, true
+		}
+	}
+	for _, ac := range cfg.Accounts {
+		if ac.ID == v.state.Box.Peek().Account.ID {
+			return ac, true
+		}
+	}
+	if len(cfg.Accounts) > 0 {
+		return cfg.Accounts[0], true
+	}
+	return mc.Account{}, false
+}
+
+func (v *View) accountsList() {
+	item := s.Of(flat, wide, s.Justify(s.Start), s.Height(48), s.PaddingX(10))
+	ui.Column().Style(s.Width(232), s.Height(s.Fill), s.Padding(10), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+		ui.Text("邮箱账户").Style(v.muted(), s.PaddingX(10), s.PaddingY(6))
+		ui.ScrollView().Style(wide, grow).Children(func() {
+			ui.Column().Style(wide, s.Gap(2)).Children(func() {
+				ui.Dynamic(func() {
+					selected := v.state.SettingsID.Get()
+					if selected != NewAccountID {
+						if ac, ok := v.settingsAccount(); ok {
+							selected = ac.ID
+						}
+					}
+					for _, ac := range v.state.Config.Get().Accounts {
+						el := ui.Button("").Label(accountName(ac)).Tooltip(ac.Email).Style(item).Disabled(v.state.Locked).OnClick(func() {
+							v.state.LeaveIdentityEdit()
+							v.state.SettingsID.Set(ac.ID)
+						})
+						if ac.ID == selected {
+							el.Style(active)
+						}
+						el.Children(func() {
+							ui.Column().Style(grow, s.Gap(0)).Children(func() {
+								ui.Text(accountName(ac)).Style(wide, s.MaxLines(1))
+								ui.Text(ac.Email).Style(v.muted(), wide, s.MaxLines(1))
+							})
+						})
+					}
+					if draft := v.state.NewAccountEditor; draft != nil {
+						el := ui.Button("").Label("新邮箱").Tooltip("新邮箱，尚未保存").Style(item).Disabled(v.state.Locked).OnClick(func() {
+							v.state.LeaveIdentityEdit()
+							v.state.SettingsID.Set(NewAccountID)
+						})
+						if selected == NewAccountID {
+							el.Style(active)
+						}
+						el.Children(func() {
+							ui.Column().Style(grow, s.Gap(0)).Children(func() {
+								ui.Text(func() string {
+									if email := strings.TrimSpace(draft.Email.Get()); email != "" {
+										return email
+									}
+									return "新邮箱"
+								}).Style(wide, s.MaxLines(1), s.FontWeight(s.Bold))
+								ui.Text("未保存").Style(v.muted(), wide, s.MaxLines(1))
+							})
+						})
+					}
+					if len(v.state.Config.Get().Accounts) == 0 && v.state.NewAccountEditor == nil {
+						ui.Text("尚未添加邮箱").Style(v.muted(), s.Padding(10))
+					}
+				})
+			})
+		})
+		ui.Divider()
+		ui.Button("").Label("添加邮箱").Style(nav).Disabled(v.state.Locked).OnClick(func() {
+			v.state.StartNewAccount()
+		}).Children(func() {
+			ui.Icon(addIcon).Style(s.FontSize(17))
+			ui.Text("添加邮箱")
+		})
+	})
+}
+
+func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
+	ui.Column().Style(wide, grow, s.MinHeight(0), s.Gap(12)).Children(func() {
+		ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Column().Style(grow, s.Width(0), s.Gap(2)).Children(func() {
+				ui.Text(func() string {
+					if isNew {
+						return "新邮箱 · 尚未保存"
+					}
+					return "邮箱账号"
+				}).Style(v.muted(), v.font(12))
+				ui.Text(func() string {
+					if name := strings.TrimSpace(ed.Name.Get()); name != "" {
+						return name
+					}
+					if email := strings.TrimSpace(ed.Email.Get()); email != "" {
+						return email
+					}
+					return "新邮箱"
+				}).Style(v.heading(), wide, s.MaxLines(1))
+			})
+			if isNew {
+				ui.Button("取消").Disabled(v.state.Locked).OnClick(v.cancelNewAccount)
+				ui.PrimaryButton(func() string {
+					if ed.Manual.Get() {
+						return "保存并添加"
+					}
+					return "验证并添加"
+				}).Disabled(func() bool {
+					if v.state.Locked.Peek() {
+						return true
+					}
+					if ed.Manual.Get() {
+						return false
+					}
+					_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+					return !ok || strings.TrimSpace(ed.Secret.Get()) == ""
+				}).OnClick(func() {
+					v.submitAccount(ed, isNew, !ed.Manual.Peek())
+				})
+			} else {
+				ui.Button("重置").Disabled(v.state.Locked).OnClick(func() { ed.reset(saved) })
+				ui.PrimaryButton("保存更改").Disabled(v.state.Locked).OnClick(func() {
+					v.submitAccount(ed, false, false)
+				})
+			}
+		})
+		ui.Show(func() bool { return ed.Error.Get() != "" }, func() {
+			ui.Text(ed.Error).Style(wide, s.TextColor(s.Palette.Danger), v.font(13), s.MaxLines(3)).
+				Tooltip(func() string { return ed.Error.Get() }).Selectable()
+		})
+		ui.ScrollView().Style(wide, grow).Children(func() {
+			ui.Column().Style(wide, s.Gap(16)).Children(func() {
+				ui.Column().Style(wide, s.Gap(10)).Children(func() {
+					v.editorField("显示名称", ed.Name, "可选", false)
+					v.editorField("邮件地址", ed.Email, "name@example.com", false)
+					if isNew {
+						ui.Dynamic(func() {
+							if ed.Manual.Get() {
+								return
+							}
+							v.editorField("密码 / 授权码", ed.Secret, "服务商授权码或应用专用密码", true)
+							v.quickPresetHint(ed)
+							ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.Button("手动设置").OnClick(func() {
+									ed.Error.Set("")
+									if p, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Peek())); ok {
+										ed.applyPreset(p)
+									}
+									ed.Manual.Set(true)
+								})
+								ui.Text("需要自定义 IMAP、SMTP 或分别填写密码时使用。").Style(v.muted(), wide, v.font(13))
+							})
+						})
+					} else {
+						ui.Text(func() string {
+							return "收信 " + serverSummary(ed.Incoming) + "   ·   发信 " + serverSummary(ed.Outgoing)
+						}).Style(v.muted(), wide, v.font(13))
+					}
+				})
+				if isNew {
+					ui.Dynamic(func() {
+						if !ed.Manual.Get() {
+							return
+						}
+						ui.Column().Style(wide, s.Gap(10)).Children(func() {
+							ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
+								ui.Text("收发服务器设置").Style(v.font(14), s.FontWeight(s.Bold), grow)
+								ui.Show(func() bool {
+									_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+									return ok
+								}, func() {
+									ui.Button("使用服务商预设").OnClick(func() {
+										ed.Error.Set("")
+										ed.Manual.Set(false)
+									})
+								})
+							})
+							v.serverEditor(ed, false)
+							ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
+						})
+					})
+				} else {
+					ui.Column().Style(wide, s.Gap(16)).Children(func() {
+						ui.Collapsible("收发服务器设置", ed.ServersOpen, func() { v.serverEditor(ed, true) })
+						ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
+					})
+					ui.Divider()
+					v.identitiesSection(saved)
+				}
+			})
+		})
+	})
+}
+
+func (v *View) editorField(label string, sig *ui.Signal[string], placeholder string, password bool) {
+	ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(v.muted(), s.Width(120))
+		input := ui.TextInput(sig)
+		if placeholder != "" {
+			input.Placeholder(placeholder)
+		}
+		if password {
+			input.Password(true)
+		}
+		input.Label(label).Style(grow)
+	})
+}
+
+func (v *View) stackedField(caption, label string, sig *ui.Signal[string], placeholder string, password bool) {
+	ui.Column().Style(wide, s.Gap(3)).Children(func() {
+		ui.Text(caption).Style(v.muted(), v.font(12))
+		input := ui.TextInput(sig)
+		if placeholder != "" {
+			input.Placeholder(placeholder)
+		}
+		if password {
+			input.Password(true)
+		}
+		input.Label(label).Style(wide)
+	})
+}
+
+func (v *View) quickPresetHint(ed *AccountEditor) {
+	ui.Column().Style(wide, s.Padding(12), s.Gap(4), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
+		ui.Text(func() string {
+			if p, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get())); ok {
+				return "已识别 · " + p.Provider
+			}
+			return "快速配置"
+		}).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent), v.font(13))
+		ui.Text(func() string { return setupHint(ed.Email.Get()) }).Style(wide, v.font(13))
+		ui.Show(func() bool {
+			_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+			return ok
+		}, func() {
+			ui.Text(func() string {
+				p, _ := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+				return "收信 " + p.Incoming.Address() + "（" + p.Incoming.Security + "） · 发信 " + p.Outgoing.Address() + "（" + p.Outgoing.Security + "）"
+			}).Style(v.muted(), wide, v.font(12))
+		})
+	})
+}
+
+func serverSummary(f ServerDraft) string {
+	host := strings.TrimSpace(f.Host.Get())
+	port := strings.TrimSpace(f.Port.Get())
+	if host == "" {
+		return "未设置"
+	}
+	if port == "" {
+		return host
+	}
+	return host + ":" + port
+}
+
+func (v *View) serverEditor(ed *AccountEditor, existing bool) {
+	ui.Column().Style(wide, s.Gap(10)).Children(func() {
+		ui.Text(func() string {
+			if existing {
+				return "服务器或邮箱地址改变后，需要重新填写对应密码；密码留空时沿用已保存的凭证。"
+			}
+			return "登录名留空时使用邮箱地址；请填写收信和发信密码。"
+		}).Style(v.muted(), wide, v.font(13))
+		ui.Row().Style(wide, s.Gap(12)).Children(func() {
+			v.serverEditPanel("IMAP", "收信", &ed.Incoming, existing)
+			v.serverEditPanel("SMTP", "发信", &ed.Outgoing, existing)
+		})
+	})
+}
+
+func (v *View) serverEditPanel(protocol, label string, f *ServerDraft, existing bool) {
+	hostPlaceholder := "imap.example.com"
+	if protocol == "SMTP" {
+		hostPlaceholder = "smtp.example.com"
+	}
+	passwordPlaceholder := "密码 / 授权码"
+	if existing {
+		passwordPlaceholder = "留空沿用已保存凭证"
+	}
+	ui.Column().Style(grow, s.Width(0), s.Padding(14), s.Gap(8), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
+		ui.Text(label).Style(s.FontWeight(s.Bold), v.font(14))
+		v.stackedField("服务器", protocol+" 服务器", f.Host, hostPlaceholder, false)
+		ui.Row().Style(wide, s.Gap(8)).Children(func() {
+			ui.Column().Style(grow, s.Gap(3)).Children(func() {
+				ui.Text("端口").Style(v.muted(), v.font(12))
+				ui.TextInput(f.Port).Label(label + "端口").Style(wide)
+			})
+			ui.Column().Style(grow, s.Gap(3)).Children(func() {
+				ui.Text("加密").Style(v.muted(), v.font(12))
+				ui.Select(f.Security, []string{"TLS", "STARTTLS"}).Label(label + "加密").Style(wide)
+			})
+		})
+		v.stackedField("登录名", label+"登录名", f.Username, "留空使用邮箱地址", false)
+		v.stackedField("密码", label+"密码", f.Password, passwordPlaceholder, true)
+	})
+}
+
+func (v *View) deliveryOptions(sentFolder *ui.Signal[string], serverSaves *ui.Signal[bool]) {
+	ui.Column().Style(wide, s.Gap(10)).Children(func() {
+		v.editorField("已发送文件夹", sentFolder, "留空时根据服务商自动识别", false)
+		ui.Checkbox(serverSaves, "服务商自动保存已发送邮件，跳过 IMAP 追加")
+		ui.Text("勾选后 Mailvell 不再通过 IMAP 追加已发送副本；仅确认服务商已自动保存时勾选。").Style(v.muted(), wide, v.font(13))
+	})
+}
+
+func (v *View) identitiesSection(ac mc.Account) {
+	ui.Column().Style(wide, s.Gap(10)).Children(func() {
+		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
+			ui.Text("独立发件身份").Style(v.font(16), s.FontWeight(s.Bold), grow)
+			ui.PrimaryButton("添加发件身份").Disabled(v.state.Locked).OnClick(func() {
+				v.state.BeginNewIdentity(ac.ID)
+			})
+		})
+		var identities []mc.Identity
+		for _, i := range v.state.Config.Peek().Identities {
+			if i.AccountID == ac.ID {
+				identities = append(identities, i)
+			}
+		}
+		if len(identities) == 0 {
+			ui.Text("尚未添加独立发件身份").Style(v.muted())
+			ui.Text("独立发件身份使用自己的发件地址和 SMTP 设置，收信继续共用当前邮箱。").Style(v.muted(), wide)
+			return
+		}
+		ui.Column().Style(wide, s.Gap(8)).Children(func() {
+			for _, i := range identities {
+				v.identityRow(i)
+			}
+		})
+	})
+}
+
+func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool) {
+	if v.actions.SaveAccount == nil {
+		return
+	}
+	email := strings.TrimSpace(ed.Email.Peek())
+	sub := AccountSubmission{
+		Editor: ed, ID: ed.ID, Name: strings.TrimSpace(ed.Name.Peek()), Email: email,
+		SentFolder: strings.TrimSpace(ed.SentFolder.Peek()), ServerSaves: ed.ServerSaves.Peek(),
+		Incoming: ed.Incoming.endpoint(email), Outgoing: ed.Outgoing.endpoint(email),
+		IMAPPassword: ed.Incoming.Password.Peek(), SMTPPassword: ed.Outgoing.Password.Peek(),
+		PresetSecret: ed.Secret.Peek(), QuickPreset: isNew && quick,
+	}
+	v.actions.SaveAccount(sub, func() {
+		ed.Secret.Set("")
+		ed.Incoming.Password.Set("")
+		ed.Outgoing.Password.Set("")
+		ed.Error.Set("")
+		if isNew && v.state.NewAccountEditor == ed {
+			v.state.NewAccountEditor = nil
+		}
+	})
+}
+
+func (v *View) cancelNewAccount() {
+	if v.state.Locked.Peek() {
+		return
+	}
+	v.state.NewAccountEditor = nil
+	next := ""
+	cfg := v.state.Config.Peek()
+	current := v.state.Box.Peek().Account.ID
+	for _, ac := range cfg.Accounts {
+		if ac.ID == current {
+			next = current
+			break
+		}
+	}
+	if next == "" && len(cfg.Accounts) > 0 {
+		next = cfg.Accounts[0].ID
+	}
+	v.state.SettingsID.Set(next)
+}
+
+func endpointLabel(ep mc.Endpoint) string {
+	if ep.Host == "" {
+		return "未设置"
+	}
+	return ep.Address()
+}
+
+func (v *View) identityRow(i mc.Identity) {
+	name := i.Name
+	if name == "" {
+		name = i.Email
+	}
+	ui.Row().Style(wide, s.Align(s.Center), s.Gap(10), s.Padding(12), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
+		ui.Column().Style(grow, s.Gap(3)).Children(func() {
+			ui.Text(name).Style(s.FontWeight(s.Bold), s.MaxLines(1)).Tooltip(i.Email)
+			ui.Text(i.Email+"  ·  SMTP "+endpointLabel(i.Outgoing)).Style(v.muted(), wide).Selectable()
+		})
+		ui.Button("编辑发件身份").Disabled(v.state.Locked).OnClick(func() {
+			v.state.BeginEditIdentity(i)
+		})
+	})
+}
+
+func (v *View) identityEditor(ed *IdentityEditor, ac mc.Account) {
+	ui.Column().Style(wide, grow, s.MinHeight(0), s.Gap(12)).Children(func() {
+		ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Column().Style(grow, s.Width(0), s.Gap(2)).Children(func() {
+				ui.Text(func() string {
+					if ed.ID == "" {
+						return "独立发件身份 · 尚未保存"
+					}
+					return "独立发件身份"
+				}).Style(v.muted(), v.font(12))
+				ui.Text(func() string { return identityDisplayName(ed) }).Style(v.heading(), wide, s.MaxLines(1))
+			})
+			ui.Button("取消").Disabled(v.state.Locked).OnClick(func() {
+				v.state.CancelIdentityEdit()
+			})
+			ui.PrimaryButton("保存发件身份").Disabled(v.state.Locked).OnClick(func() {
+				v.submitIdentity(ed)
+			})
+		})
+		ui.Show(func() bool { return ed.Error.Get() != "" }, func() {
+			ui.Text(ed.Error).Style(wide, s.TextColor(s.Palette.Danger), v.font(13), s.MaxLines(3)).
+				Tooltip(func() string { return ed.Error.Get() }).Selectable()
+		})
+		ui.ScrollView().Style(wide, grow).Children(func() {
+			ui.Column().Style(wide, s.Gap(12)).Children(func() {
+				ui.Row().Style(wide, s.Align(s.Center), s.Gap(10), s.Padding(10),
+					s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
+					ui.Text("邮箱账户").Style(v.muted(), s.Width(120))
+					ui.Text(ac.Email).Selectable().Style(grow)
+				})
+				ui.Column().Style(wide, s.Gap(10)).Children(func() {
+					ui.Text("发件身份").Style(v.font(14), s.FontWeight(s.Bold))
+					v.editorField("发件邮箱地址", ed.Email, "alias@example.com", false)
+					v.editorField("显示名称", ed.Name, "可选", false)
+				})
+				ui.Column().Style(wide, s.Gap(10)).Children(func() {
+					ui.Text("SMTP 发信服务器").Style(v.font(14), s.FontWeight(s.Bold))
+					v.identityServerPanel(&ed.Outgoing)
+				})
+				ui.Column().Style(wide, s.Gap(10)).Children(func() {
+					ui.Text("发信与已发送").Style(v.font(14), s.FontWeight(s.Bold))
+					v.deliveryOptions(ed.SentFolder, ed.ServerSaves)
+				})
+			})
+		})
+	})
+}
+
+func (v *View) identityServerPanel(f *ServerDraft) {
+	ui.Column().Style(wide, s.Padding(14), s.Gap(8), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
+		ui.Row().Style(wide, s.Gap(10)).Children(func() {
+			ui.Column().Style(grow, s.Gap(3)).Children(func() {
+				ui.Text("服务器").Style(v.muted(), v.font(12))
+				ui.TextInput(f.Host).Placeholder("smtp.example.com").Label("SMTP 服务器").Style(wide)
+			})
+			ui.Column().Style(s.Width(100), s.Gap(3)).Children(func() {
+				ui.Text("端口").Style(v.muted(), v.font(12))
+				ui.TextInput(f.Port).Label("发信端口").Style(wide)
+			})
+		})
+		ui.Row().Style(wide, s.Gap(10)).Children(func() {
+			ui.Column().Style(grow, s.Gap(3)).Children(func() {
+				ui.Text("加密").Style(v.muted(), v.font(12))
+				ui.Select(f.Security, []string{"TLS", "STARTTLS"}).Label("发信加密").Style(wide)
+			})
+			ui.Column().Style(grow, s.Gap(3)).Children(func() {
+				ui.Text("登录名").Style(v.muted(), v.font(12))
+				ui.TextInput(f.Username).Placeholder("留空使用邮箱地址").Label("发信登录名").Style(wide)
+			})
+		})
+		v.stackedField("密码（必填）", "发信密码", f.Password, "密码 / 授权码", true)
+	})
+}
+
+func (v *View) submitIdentity(ed *IdentityEditor) {
+	if v.actions.SaveIdentity == nil {
+		return
+	}
+	email := strings.TrimSpace(ed.Email.Peek())
+	if email == "" {
+		ed.Error.Set("请填写发件邮箱地址")
+		return
+	}
+	ed.Error.Set("")
+	v.actions.SaveIdentity(IdentitySubmission{
+		Editor: ed, AccountID: ed.AccountID, ID: ed.ID,
+		Name: strings.TrimSpace(ed.Name.Peek()), Email: email,
+		SentFolder: strings.TrimSpace(ed.SentFolder.Peek()), ServerSaves: ed.ServerSaves.Peek(),
+		Outgoing: ed.Outgoing.endpoint(email), SMTPPassword: ed.Outgoing.Password.Peek(),
+	}, func() {
+		ed.Outgoing.Password.Set("")
+		ed.Error.Set("")
+		v.state.FinishIdentityEdit(ed)
+	})
+}

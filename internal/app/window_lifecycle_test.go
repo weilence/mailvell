@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	view "github.com/weilence/mailvell/internal/ui"
 )
 
 type blockingSecrets struct {
@@ -60,17 +61,16 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	}
 
 	// The first settings window is independent, non-modal and owned by main.
-	click(tt, "设置")
+	sw1, st1 := openSettingsWindow(t, tt, h)
 	if h.count() != 1 {
 		t.Fatal("settings did not open exactly one window", h.count())
 	}
-	sw1 := h.last()
-	st1 := sw1.testerNow()
-	if sw1.spec.title != "Mailvell 设置" || sw1.spec.parent != h.main || sw1.spec.modal || sw1.spec.frameless {
+	if sw1.spec.title != "Mailvell 设置" || sw1.spec.parent != h.main || sw1.spec.modal || !sw1.spec.frameless {
 		t.Fatalf("settings window options wrong: title=%q parent-main=%v modal=%v frameless=%v",
 			sw1.spec.title, sw1.spec.parent == h.main, sw1.spec.modal, sw1.spec.frameless)
 	}
-	if !st1.HasText("账户设置") || a.Chosen.Peek() != chosen || a.Message.Peek() == nil ||
+	if !st1.HasText("阅读与外观") || st1.HasText("账号管理") ||
+		a.Chosen.Peek() != chosen || a.Message.Peek() == nil ||
 		a.Box.Peek().Folder != "INBOX" || a.Box.Peek().Account.ID != ac.ID || a.ListScroll.Y() != listY {
 		t.Fatal("opening settings changed the main mail context")
 	}
@@ -78,11 +78,14 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	click(st1, "存储与缓存")
 	st1.Frame()
 	focusBefore := sw1.focusCount
-	click(tt, "设置")
+	again, _ := openSettingsWindow(t, tt, h)
 	if h.count() != 1 || sw1.focusCount != focusBefore+1 || !st1.HasText("存储与缓存") || a.StorageOpen.Peek() != true {
 		t.Fatal("repeated settings open should focus the existing window in place")
 	}
-	click(st1, "完成")
+	if again != sw1 {
+		t.Fatal("repeated settings open should not create another window")
+	}
+	click(st1, "关闭窗口")
 	if !sw1.IsDestroyed() || a.settingsOpen() {
 		t.Fatal("完成 should close the settings window")
 	}
@@ -93,12 +96,10 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	}
 
 	// A native close behaves like 完成; reopening creates a fresh window.
-	click(tt, "设置")
+	sw2, st2 := openSettingsWindow(t, tt, h)
 	if h.count() != 2 {
 		t.Fatal("settings did not reopen after close")
 	}
-	sw2 := h.last()
-	st2 := sw2.testerNow()
 	if sw2 == sw1 || a.settingsOpen() != true {
 		t.Fatal("reopen reused a destroyed window")
 	}
@@ -123,17 +124,18 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 		t.Fatal("search results did not scroll")
 	}
 	searchPtr := a.Search.Peek()
-	click(tt, "设置")
+	sw3, st3 := openSettingsWindow(t, tt, h)
 	if h.count() != 3 {
 		t.Fatal("settings did not reopen for the search context check")
 	}
-	sw3 := h.last()
-	st3 := sw3.testerNow()
-	click(tt, "设置")
+	again, _ = openSettingsWindow(t, tt, h)
 	if h.count() != 3 || sw3.focusCount == 0 {
 		t.Fatal("repeated open on the search view created a duplicate settings window")
 	}
-	click(st3, "完成")
+	if again != sw3 {
+		t.Fatal("search-view open did not focus the existing settings window")
+	}
+	click(st3, "关闭窗口")
 	tt.Frame()
 	if a.Search.Peek() != searchPtr || a.Query.Peek() != "项目" || a.SearchScroll.Y() != searchY ||
 		a.Chosen.Peek() != chosen || a.Message.Peek() == nil || a.ListScroll.Y() != listY {
@@ -142,7 +144,83 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	checkClean(t, tt, st1, st2, st3)
 }
 
-func TestAccountDialogModalOwnershipFailureAndFirstRun(t *testing.T) {
+func TestSettingsMenuOpensSeparateWindows(t *testing.T) {
+	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	h := installTestWindows(t, a)
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}})
+	tt := ui.NewTester(a.view, 1200, 750)
+
+	settingsWin, settingsTester := openSettingsWindow(t, tt, h)
+	if settingsWin.spec.title != "Mailvell 设置" || a.accountsOpen() {
+		t.Fatal(settingsWin.spec.title, a.accountsOpen())
+	}
+	if !settingsTester.HasText("阅读与外观") || !settingsTester.HasText("存储与缓存") ||
+		!settingsTester.HasText("同步与自动保存") || settingsTester.HasText("添加邮箱") ||
+		settingsTester.HasText("保存更改") {
+		t.Fatal(settingsTester.Texts())
+	}
+
+	accountsWin, accountsTester := openAccountsWindow(t, tt, h)
+	if accountsWin == settingsWin || h.count() != 2 || !a.settingsOpen() || !a.accountsOpen() ||
+		settingsWin.IsDestroyed() || !settingsWin.spec.frameless || !accountsWin.spec.frameless ||
+		accountsWin.spec.title != "Mailvell 账号管理" {
+		t.Fatal(h.count(), a.settingsOpen(), a.accountsOpen(), settingsWin.IsDestroyed(), accountsWin.spec.title)
+	}
+	for _, tester := range []*ui.Tester{settingsTester, accountsTester} {
+		if _, ok := tester.Find("完成"); ok {
+			t.Fatal("frameless settings and account windows must not keep the Done button", tester.Texts())
+		}
+	}
+	if !accountsTester.HasText("保存更改") || !accountsTester.HasText(ac.Email) ||
+		accountsTester.HasText("存储与缓存") || accountsTester.HasText("同步与自动保存") {
+		t.Fatal(accountsTester.Texts())
+	}
+	for name, tester := range map[string]*ui.Tester{"main": tt, "settings": settingsTester, "accounts": accountsTester} {
+		if _, ok := tester.AccessByRole(ui.RoleImage, "Mailvell 图标"); !ok {
+			t.Fatalf("%s title bar is missing the shared application icon", name)
+		}
+	}
+	if !settingsTester.HasText("设置") || !accountsTester.HasText("账号管理") {
+		t.Fatal("auxiliary title bars should show their window title", settingsTester.Texts(), accountsTester.Texts())
+	}
+
+	// Repeated opens focus each window in place and keep its current content.
+	if err := settingsTester.Click("存储与缓存"); err != nil {
+		t.Fatal(err, settingsTester.Texts())
+	}
+	settingsTester.Frame()
+	focusSettings, focusAccounts := settingsWin.focusCount, accountsWin.focusCount
+	againSettings, againSettingsTester := openSettingsWindow(t, tt, h)
+	againAccounts, againAccountsTester := openAccountsWindow(t, tt, h)
+	if h.count() != 2 || againSettings != settingsWin || againAccounts != accountsWin ||
+		againSettingsTester != settingsTester || againAccountsTester != accountsTester {
+		t.Fatal("repeated opens duplicated a window", h.count())
+	}
+	if settingsWin.focusCount != focusSettings+1 || accountsWin.focusCount != focusAccounts+1 {
+		t.Fatal("repeated opens did not focus each existing window", settingsWin.focusCount, focusSettings, accountsWin.focusCount, focusAccounts)
+	}
+	if !a.StorageOpen.Peek() || a.PrefsOpen.Peek() || !againSettingsTester.HasText("每个邮箱单独设置自动离线范围") ||
+		a.SettingsID.Peek() != ac.ID || !againAccountsTester.HasText("保存更改") {
+		t.Fatal("repeated opens reset the current category or account", a.StorageOpen.Peek(), againSettingsTester.Texts(), a.SettingsID.Peek(), againAccountsTester.Texts())
+	}
+
+	if err := settingsTester.Click("关闭窗口"); err != nil {
+		t.Fatal(err, settingsTester.Texts())
+	}
+	if !settingsWin.IsDestroyed() || a.settingsOpen() || accountsWin.IsDestroyed() || !a.accountsOpen() {
+		t.Fatal("closing settings must leave account management open")
+	}
+	if err := accountsTester.Click("关闭窗口"); err != nil {
+		t.Fatal(err, accountsTester.Texts())
+	}
+	if !accountsWin.IsDestroyed() || a.accountsOpen() || a.Box.Peek().Account.ID != ac.ID {
+		t.Fatal("closing account management must return to the unchanged main window")
+	}
+	checkClean(t, tt, settingsTester, accountsTester)
+}
+
+func TestInlineAccountDraftValidationAndFirstRun(t *testing.T) {
 	keys := testKeyring{}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	a := newApp(st, mc.Config{})
@@ -161,70 +239,64 @@ func TestAccountDialogModalOwnershipFailureAndFirstRun(t *testing.T) {
 	}
 	click(tt, "添加邮箱")
 	if h.count() != 1 {
-		t.Fatal("first-run add did not open a dialog", h.count())
+		t.Fatal("first-run add did not open the account window", h.count())
 	}
-	d := h.last()
-	if d.spec.parent != h.main || !d.spec.modal || d.spec.title != "添加邮箱" {
-		t.Fatalf("first-run dialog must be modal to main: title=%q parent-main=%v modal=%v", d.spec.title, d.spec.parent == h.main, d.spec.modal)
+	accountsWin := h.last()
+	if accountsWin.spec.parent != h.main || accountsWin.spec.modal || accountsWin.spec.title != "Mailvell 账号管理" {
+		t.Fatalf("first-run account window options wrong: title=%q parent-main=%v modal=%v",
+			accountsWin.spec.title, accountsWin.spec.parent == h.main, accountsWin.spec.modal)
 	}
-	dt := d.testerNow()
-	if !tt.HasText("欢迎使用 Mailvell") {
-		t.Fatal("first-run dialog replaced the main view")
+	dt := accountsWin.testerNow()
+	if !tt.HasText("欢迎使用 Mailvell") || a.NewAccountEditor == nil || a.SettingsID.Peek() != view.NewAccountID {
+		t.Fatal("first-run draft did not keep the main view or select a draft", tt.Texts())
 	}
-	// Another open request focuses the existing dialog, never duplicates it.
-	before := d.focusCount
-	a.openAddAccount(false)
-	a.openAddAccount(true)
-	if h.count() != 1 || d.focusCount != before+2 {
-		t.Fatal("duplicate add-account dialog opened or existing dialog was not focused")
+	if _, ok := dt.Find("新邮箱"); !ok || !dt.HasText("验证并添加") {
+		t.Fatal("new draft should appear on the left and in the editor", dt.Texts())
 	}
-	// A failed manual save keeps every field and explains the cause inside
-	// the dialog instead of closing it or replacing the mail view.
+	// Another open request focuses the existing window and keeps one draft.
+	before, draft := accountsWin.focusCount, a.NewAccountEditor
+	a.newAccount()
+	if h.count() != 1 || accountsWin.focusCount != before+1 || a.NewAccountEditor != draft ||
+		a.SettingsID.Peek() != view.NewAccountID {
+		t.Fatal("repeated add request duplicated the draft or failed to focus the account window")
+	}
+	// A failed manual save keeps every field and explains the cause inline.
 	click(dt, "手动设置")
 	fill(dt, "邮件地址", "retained@example.org")
-	click(dt, "保存")
-	waitUI(t, dt, "manual save failure reported in dialog", func() bool {
-		return !a.Locked.Peek() && dt.HasText("保存失败 · ")
+	click(dt, "保存并添加")
+	waitUI(t, dt, "manual save failure reported inline", func() bool {
+		return !a.Locked.Peek() && dt.HasText("保存账号失败 · ")
 	})
-	if d.IsDestroyed() || len(a.Config.Peek().Accounts) != 0 || !dt.HasText("retained@example.org") || !dt.HasText("IMAP 服务器") {
-		t.Fatal("failed account save lost input or closed the dialog", dt.Texts())
+	if len(a.Config.Peek().Accounts) != 0 || a.NewAccountEditor == nil ||
+		!dt.HasText("retained@example.org") || !dt.HasText("IMAP 服务器") || !dt.HasText("保存并添加") {
+		t.Fatal("failed account save lost input or replaced the draft", dt.Texts())
 	}
-	// The dialog cannot disappear underneath an in-flight save. This models
-	// the locked window while the background store call is running.
-	a.Locked.Set(true)
-	d.Close()
-	dt.Frame()
-	if d.IsDestroyed() || !dt.HasText("正在保存，请稍候后关闭") {
-		t.Fatal("saving dialog allowed close or omitted the reason", dt.Texts())
-	}
-	a.Locked.Set(false)
 	click(dt, "取消")
-	if !d.IsDestroyed() || a.formOpen() || a.Locked.Peek() {
-		t.Fatal("cancel should close only the dialog")
+	if a.NewAccountEditor != nil || accountsWin.IsDestroyed() || !dt.HasText("还没有邮箱账户") {
+		t.Fatal("cancel should discard only the draft and keep the account window")
 	}
 
-	// A valid manual save closes the dialog and opens the first account in
+	// A valid manual save clears the draft and opens the first account in
 	// the same main mail view.
-	click(tt, "添加邮箱")
-	d2 := h.last()
-	dt2 := d2.testerNow()
-	click(dt2, "手动设置")
-	fill(dt2, "邮件地址", "first@example.org")
-	fill(dt2, "IMAP 服务器", "127.0.0.1")
-	fill(dt2, "SMTP 服务器", "127.0.0.1")
-	fill(dt2, "收信密码", "read-code")
-	fill(dt2, "发信密码", "send-code")
-	click(dt2, "保存")
-	waitUI(t, dt2, "first account saved and dialog closed", func() bool {
-		return !a.Locked.Peek() && d2.IsDestroyed() && a.Box.Peek().Account.Email == "first@example.org"
+	click(dt, "添加邮箱")
+	click(dt, "手动设置")
+	fill(dt, "邮件地址", "first@example.org")
+	fill(dt, "IMAP 服务器", "127.0.0.1")
+	fill(dt, "SMTP 服务器", "127.0.0.1")
+	fill(dt, "收信密码", "read-code")
+	fill(dt, "发信密码", "send-code")
+	click(dt, "保存并添加")
+	waitUI(t, dt, "first account saved inline", func() bool {
+		return !a.Locked.Peek() && a.NewAccountEditor == nil &&
+			a.Box.Peek().Account.Email == "first@example.org" && len(a.Config.Peek().Accounts) == 1
 	}, tt)
-	if a.Box.Peek().Account.ID == "" || len(a.Config.Peek().Accounts) != 1 || len(keys) != 2 || tt.HasText("验证并添加") {
-		t.Fatal("first-run success did not return to the mail view")
+	if a.Box.Peek().Account.ID == "" || len(a.Config.Peek().Accounts) != 1 || len(keys) != 2 ||
+		accountsWin.IsDestroyed() || !dt.HasText("独立发件身份") || dt.HasText("验证并添加") {
+		t.Fatal("first-run success did not return to the mail view", dt.Texts())
 	}
-	checkClean(t, tt, dt, dt2)
+	checkClean(t, tt, dt)
 }
-
-func TestEditAccountDialogKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
+func TestInlineAccountEditKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	keys := testKeyring{}
 	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: keys}
@@ -267,28 +339,20 @@ func TestEditAccountDialogKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 	if scrollY <= 0 {
 		t.Fatal("search list did not scroll before edit")
 	}
-	click(tt, "设置")
-	sw := h.last()
-	stt := sw.testerNow()
-	click(stt, "编辑邮箱")
-	d := h.last()
-	et := d.testerNow()
-	if d.spec.parent != sw || !d.spec.modal || d.spec.title != "编辑邮箱" {
-		t.Fatalf("edit dialog must be modal to settings: title=%q parent-settings=%v modal=%v", d.spec.title, d.spec.parent == sw, d.spec.modal)
+	accountsWin, stt := openAccountsWindow(t, tt, h)
+	if _, ok := stt.Find("编辑邮箱"); ok || !stt.HasText("保存更改") || !stt.HasText("显示名称") {
+		t.Fatal("account should be edited directly in the right pane", stt.Texts())
 	}
-	// Opening the same dialog again focuses it instead of stacking windows.
-	count, focus := h.count(), d.focusCount
-	a.editAccount(ac.ID)
-	if h.count() != count || d.focusCount != focus+1 {
-		t.Fatal("duplicate edit-account dialog opened or existing dialog was not focused")
+	if stt.HasText("IMAP 服务器") {
+		t.Fatal("server settings should start collapsed")
 	}
-	click(et, "显示名称")
-	et.Key(ui.Ctrl, ui.KeyA)
-	et.Type("新名字")
-	click(et, "保存")
-	waitUI(t, et, "account edit saved and dialog closed", func() bool {
-		return !a.Locked.Peek() && d.IsDestroyed() && !a.formOpen()
-	}, tt, stt)
+	click(stt, "显示名称")
+	stt.Key(ui.Ctrl, ui.KeyA)
+	stt.Type("新名字")
+	click(stt, "保存更改")
+	waitUI(t, stt, "inline account edit saved", func() bool {
+		return !a.Locked.Peek() && a.Config.Peek().Accounts[0].Name == "新名字"
+	}, tt)
 	tt.Frame()
 	stt.Frame()
 	loaded, err := st.Load()
@@ -299,8 +363,8 @@ func TestEditAccountDialogKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 		loaded.Accounts[0].OfflineWindow() != 30 || loaded.Accounts[0].CacheLimit != 2<<30 {
 		t.Fatalf("account edit lost fields or cache settings: %+v", loaded.Accounts)
 	}
-	if sw.IsDestroyed() || !stt.HasText("新名字") || !a.settingsOpen() {
-		t.Fatal("settings should remain open on the edited account")
+	if accountsWin.IsDestroyed() || !stt.HasText("新名字") || !a.accountsOpen() || h.count() != 1 {
+		t.Fatal("account management should remain open on the edited account", h.count())
 	}
 	if a.Search.Peek() != search || a.Query.Peek() != "保留" || a.Chosen.Peek() != chosen ||
 		a.Message.Peek() == nil || a.Message.Peek().Body != msg.Body || a.Box.Peek().Folder != "Archive" ||
@@ -310,17 +374,16 @@ func TestEditAccountDialogKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 	if len(keys) != 0 {
 		t.Fatal("blank passwords on edit wrote credentials", keys)
 	}
-	click(stt, "完成")
-	if !sw.IsDestroyed() || a.settingsOpen() {
-		t.Fatal("settings did not close")
+	click(stt, "关闭窗口")
+	if !accountsWin.IsDestroyed() || a.accountsOpen() {
+		t.Fatal("account management did not close")
 	}
 	tt.Frame()
 	if a.Chosen.Peek() != chosen || a.Message.Peek() == nil || a.Search.Peek() != search || a.SearchScroll.Y() != scrollY {
-		t.Fatal("closing settings after edit disturbed main context")
+		t.Fatal("closing account management after edit disturbed main context")
 	}
-	checkClean(t, tt, stt, et)
+	checkClean(t, tt, stt)
 }
-
 func TestComposeForcedCloseProcessesLateResultOnce(t *testing.T) {
 	dir := t.TempDir()
 	cfg, _, _ := draftTestConfig()
@@ -399,7 +462,7 @@ func TestComposeForcedCloseProcessesLateResultOnce(t *testing.T) {
 	checkClean(t, main, ct)
 }
 
-func TestFormSaveCompletesAfterOwnerAndMainCloseWithComposeOpen(t *testing.T) {
+func TestInlineAccountSaveCompletesAfterOwnerAndMainCloseWithComposeOpen(t *testing.T) {
 	cfg, ac, _ := draftTestConfig()
 	secrets := &blockingSecrets{release: make(chan struct{}), started: make(chan struct{})}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
@@ -428,41 +491,40 @@ func TestFormSaveCompletesAfterOwnerAndMainCloseWithComposeOpen(t *testing.T) {
 		t.Fatal("compose window content was not built")
 	}
 	compose := a.composers[0]
-	click(main, "设置")
-	settingsWin := h.last()
-	stt := settingsWin.testerNow()
+	accountsWin, stt := openAccountsWindow(t, main, h)
 	click(stt, "添加邮箱")
-	dlg := h.last()
-	dt := dlg.testerNow()
-	click(dt, "手动设置")
-	fill(dt, "邮件地址", "late@example.org")
-	fill(dt, "IMAP 服务器", "127.0.0.1")
-	fill(dt, "SMTP 服务器", "127.0.0.1")
-	fill(dt, "收信密码", "read-code")
-	fill(dt, "发信密码", "send-code")
-	click(dt, "保存")
+	click(stt, "手动设置")
+	fill(stt, "邮件地址", "late@example.org")
+	fill(stt, "IMAP 服务器", "127.0.0.1")
+	fill(stt, "SMTP 服务器", "127.0.0.1")
+	fill(stt, "收信密码", "read-code")
+	fill(stt, "发信密码", "send-code")
+	click(stt, "保存并添加")
 	select {
 	case <-secrets.started:
 	case <-time.After(4 * time.Second):
-		t.Fatal("form save never reached the credential store")
+		t.Fatal("inline account save never reached the credential store")
 	}
-	if !a.Locked.Peek() || dlg.IsDestroyed() {
-		t.Fatal("form should be locked and open while saving")
+	if !a.Locked.Peek() || accountsWin.IsDestroyed() || a.NewAccountEditor == nil {
+		t.Fatal("draft should stay selected and locked while saving")
 	}
-	// Closing main destroys its owned settings window and the modal dialog.
-	// The independent compose window remains and keeps a live UI context.
+	// Closing main destroys its owned account window. The independent compose
+	// window remains and keeps a live UI context for the late save result.
 	h.main.Close()
-	if !h.main.IsDestroyed() || !settingsWin.IsDestroyed() || !dlg.IsDestroyed() ||
-		composeWin.IsDestroyed() || a.formOpen() || a.settingsOpen() {
+	if !h.main.IsDestroyed() || !accountsWin.IsDestroyed() || composeWin.IsDestroyed() ||
+		a.accountsOpen() {
 		t.Fatal("owner close did not tear down only the owned window chain")
 	}
 	close(secrets.release)
-	waitUI(t, ct, "late form completion delivered through compose window", func() bool {
-		return !a.Locked.Peek() && len(a.Config.Peek().Accounts) == 2 && !a.formOpen()
+	waitUI(t, ct, "late inline account completion delivered through compose window", func() bool {
+		return !a.Locked.Peek() && len(a.Config.Peek().Accounts) == 2 && a.NewAccountEditor == nil
 	})
 	loaded, err := st.Load()
 	if err != nil || len(loaded.Accounts) != 2 || loaded.Accounts[1].Email != "late@example.org" {
-		t.Fatalf("completed form save was not persisted: %+v %v", loaded.Accounts, err)
+		t.Fatalf("completed account save was not persisted: %+v %v", loaded.Accounts, err)
+	}
+	if a.SettingsID.Peek() != loaded.Accounts[1].ID {
+		t.Fatal("late save did not select the saved account")
 	}
 	if a.Box.Peek().Account.ID != ac.ID {
 		t.Fatal("closing the owner chain should keep the existing main account selection")
@@ -471,7 +533,7 @@ func TestFormSaveCompletesAfterOwnerAndMainCloseWithComposeOpen(t *testing.T) {
 	click(ct, "收件人")
 	ct.Type("friend@example.org")
 	if compose.closed || compose.To.Peek() != "friend@example.org" || !ct.HasText("收件人") {
-		t.Fatal("compose window was disturbed by the form completion")
+		t.Fatal("compose window was disturbed by the account save")
 	}
 	composeWin.destroy()
 	checkClean(t, ct)

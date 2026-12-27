@@ -1,0 +1,169 @@
+package app
+
+import (
+	"context"
+	"errors"
+
+	"github.com/weilence/mailvell/internal/mailcache"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	view "github.com/weilence/mailvell/internal/ui"
+)
+
+// newAccount opens account management with a new draft row selected on the
+// left and its editable form on the right.
+func (a *app) newAccount() {
+	if a.Locked.Peek() {
+		return
+	}
+	a.openAccounts("")
+	if a.accountsOpen() {
+		a.StartNewAccount()
+	}
+}
+
+// saveAccount persists the inline account editor. A new account entered
+// through the quick preset path verifies IMAP and SMTP before saving; manual
+// new accounts and saved-account edits use the ordinary account store.
+func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
+	ed := sub.Editor
+	if ed == nil || a.Locked.Peek() {
+		return
+	}
+	cfg := *a.Config.Peek()
+	ed.Error.Set("")
+	if sub.ID == "" && sub.QuickPreset {
+		email, name, secret := sub.Email, sub.Name, sub.PresetSecret
+		a.runForm("验证邮箱", ed.Error, func(ctx context.Context) (func(), error) {
+			next, err := a.store.AddPreset(ctx, cfg, email, name, secret, a.client.VerifyPreset)
+			return func() {
+				if onSaved != nil {
+					onSaved()
+				}
+				a.updateConfig(next)
+				a.addedAccount(next, nil)
+			}, err
+		})
+		return
+	}
+	item := mc.Account{
+		ID: sub.ID, Name: sub.Name, Email: sub.Email,
+		Incoming: sub.Incoming, Outgoing: sub.Outgoing,
+		SentFolder: sub.SentFolder, ServerSaves: sub.ServerSaves,
+	}
+	if old, ok := accountByID(cfg.Accounts, sub.ID); ok {
+		// Preserve per-account cache settings and credential references that
+		// this basic-information and server form does not edit.
+		item = old
+		item.Name = sub.Name
+		item.Email = sub.Email
+		item.Incoming = sub.Incoming
+		item.Outgoing = sub.Outgoing
+		item.SentFolder = sub.SentFolder
+		item.ServerSaves = sub.ServerSaves
+	}
+	a.runForm("保存账号", ed.Error, func(ctx context.Context) (func(), error) {
+		next, err := a.store.PutAccount(cfg, item, sub.IMAPPassword, sub.SMTPPassword)
+		var warning *mc.CleanupError
+		if errors.As(err, &warning) {
+			err = nil
+		}
+		return func() {
+			if onSaved != nil {
+				onSaved()
+			}
+			a.updateConfig(next)
+			if sub.ID == "" {
+				a.addedAccount(next, warning)
+			} else {
+				a.applyAccountEdit(cfg, item, warning)
+			}
+		}, err
+	})
+}
+
+// applyAccountEdit keeps the open mailbox, search and selection when the
+// cache scope did not change. A changed server or login invalidates that
+// account's snapshots and reloads its current folder because old messages no
+// longer belong to it.
+func (a *app) applyAccountEdit(oldCfg mc.Config, item mc.Account, warning *mc.CleanupError) {
+	old, had := accountByID(oldCfg.Accounts, item.ID)
+	scopeChanged := !had || mailcache.Scope(old) != mailcache.Scope(item)
+	a.SettingsID.Set(item.ID)
+	if scopeChanged {
+		for key := range a.cache {
+			if key[0] == item.ID {
+				delete(a.cache, key)
+			}
+		}
+		delete(a.directories, item.ID)
+		if b := a.Box.Peek(); b.Account.ID == item.ID {
+			folder := b.Folder
+			if folder == "" {
+				folder = "INBOX"
+			}
+			a.open(item, folder)
+		}
+	} else {
+		b := *a.Box.Peek()
+		if b.Account.ID == item.ID {
+			b.Account = item
+			a.Box.Set(&b)
+		}
+		for key, cached := range a.cache {
+			if key[0] == item.ID && cached != nil {
+				copyBox := *cached
+				copyBox.Account = item
+				a.cache[key] = &copyBox
+			}
+		}
+	}
+	if warning != nil {
+		a.setStatus(statusPlain, warning.Error())
+	}
+}
+
+// addedAccount selects a saved new account. The existing mailbox, folder,
+// selection and scroll context stay untouched; only a first-run window with
+// no account opens the newly added account.
+func (a *app) addedAccount(next mc.Config, warning *mc.CleanupError) {
+	newAccount := next.Accounts[len(next.Accounts)-1]
+	a.SettingsID.Set(newAccount.ID)
+	if a.Box.Peek().Account.ID == "" {
+		a.open(newAccount, "INBOX")
+	}
+	if warning != nil {
+		a.setStatus(statusPlain, warning.Error())
+	}
+}
+
+// saveIdentity persists an inline sender-identity editor. The identity keeps
+// its mailbox ownership and ID when edited; the account-management pane
+// returns to the account detail through the UI completion callback.
+func (a *app) saveIdentity(sub view.IdentitySubmission, onSaved func()) {
+	ed := sub.Editor
+	if ed == nil || a.Locked.Peek() {
+		return
+	}
+	cfg := *a.Config.Peek()
+	ed.Error.Set("")
+	a.runForm("保存发件身份", ed.Error, func(ctx context.Context) (func(), error) {
+		next, err := a.store.PutIdentity(cfg, mc.Identity{
+			ID: sub.ID, AccountID: sub.AccountID, Name: sub.Name, Email: sub.Email,
+			Outgoing: sub.Outgoing, SentFolder: sub.SentFolder, ServerSaves: sub.ServerSaves,
+		}, sub.SMTPPassword)
+		var warning *mc.CleanupError
+		if errors.As(err, &warning) {
+			err = nil
+		}
+		return func() {
+			a.updateConfig(next)
+			a.SettingsID.Set(sub.AccountID)
+			if onSaved != nil {
+				onSaved()
+			}
+			if warning != nil {
+				a.setStatus(statusPlain, warning.Error())
+			}
+		}, err
+	})
+}

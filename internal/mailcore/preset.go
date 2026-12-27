@@ -101,7 +101,7 @@ func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret 
 	}
 	for _, old := range cfg.Accounts {
 		if strings.EqualFold(old.Email, email) {
-			return cfg, errors.New("此邮箱已添加，请在设置中编辑邮箱或添加发件身份")
+			return cfg, errors.New("此邮箱已添加，请在账号管理中编辑邮箱或添加发件身份")
 		}
 	}
 	if err := verify(ctx, p, secret); err != nil {

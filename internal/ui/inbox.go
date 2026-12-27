@@ -11,14 +11,13 @@ import (
 )
 
 var (
-	addIcon      = glyph("M5 12 H19 M12 5 V19")
-	settingsIcon = glyph("M3 7 H7 M11 7 H21 M3 17 H13 M17 17 H21 M7 5 H11 V9 H7 Z M13 15 H17 V19 H13 Z")
-	refreshIcon  = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
-	replyIcon    = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
-	moreIcon     = glyph("M5 12 H5.01 M12 12 H12.01 M19 12 H19.01")
-	flat         = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
-	nav          = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
-	active       = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
+	addIcon     = glyph("M5 12 H19 M12 5 V19")
+	refreshIcon = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
+	replyIcon   = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
+	moreIcon    = glyph("M5 12 H5.01 M12 12 H12.01 M19 12 H19.01")
+	flat        = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
+	nav         = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
+	active      = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
 		s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
 )
 
@@ -108,29 +107,30 @@ func (v *View) sidebar() {
 							v.state.Expanded[ac.ID] = open
 						}
 						shown := open.Get()
+						accountLabel := accountAddress(ac)
 						ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 							icon, label := collapsedIcon, "展开"
 							if shown {
 								icon, label = expandedIcon, "折叠"
 							}
-							ui.Button("").Label(label+accountName(ac)).Tooltip(label+"文件夹").Style(flat, s.Width(26), s.PaddingX(4)).OnClick(func() { open.Set(!shown) }).Children(func() { ui.Icon(icon) })
-							btn := ui.Button("").Label(accountName(ac)).Style(flat, grow, s.Justify(s.Start), s.PaddingX(4), s.Height(36)).Tooltip(ac.Email).Disabled(v.state.Locked).OnClick(func() {
+							ui.Button("").Label(label+accountLabel).Tooltip(label+"文件夹").Style(flat, s.Width(26), s.PaddingX(4)).OnClick(func() { open.Set(!shown) }).Children(func() { ui.Icon(icon) })
+							btn := ui.Button("").Label(accountLabel).Style(flat, grow, s.Justify(s.Start), s.PaddingX(4), s.Height(36)).Tooltip(ac.Email).Disabled(v.state.Locked).OnClick(func() {
 								if v.actions.OpenFolder != nil {
 									v.actions.OpenFolder(ac, "INBOX")
 								}
 							})
 							btn.Children(func() {
-								name := ui.Text(accountName(ac)).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold))
+								name := ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold))
 								if current {
 									name.Style(s.TextColor(s.Palette.Accent))
 								}
 							})
-							more := ui.Button("").Label(accountName(ac)+" 账户菜单").Tooltip("账户设置与刷新").Style(flat, s.Width(28), s.Height(32), s.PaddingX(4)).Disabled(v.state.Locked)
+							more := ui.Button("").Label(accountLabel+" 账户菜单").Tooltip("账户设置与刷新").Style(flat, s.Width(28), s.Height(32), s.PaddingX(4)).Disabled(v.state.Locked)
 							more.Children(func() { ui.Icon(moreIcon).Style(s.FontSize(17)) })
 							more.Menu(func(menu *ui.Menu) {
-								menu.Item("账户设置").OnClick(func() {
-									if v.actions.OpenSettings != nil {
-										v.actions.OpenSettings(ac.ID)
+								menu.Item("账号管理").OnClick(func() {
+									if v.actions.OpenAccounts != nil {
+										v.actions.OpenAccounts(ac.ID)
 									}
 								})
 								menu.Item("刷新").OnClick(func() {
@@ -179,15 +179,6 @@ func (v *View) sidebar() {
 					}
 				})
 			})
-		})
-		ui.Divider()
-		ui.Button("").Label("设置").Tooltip("邮箱账户与发件身份").Style(nav).Disabled(v.state.Locked).OnClick(func() {
-			if v.actions.OpenSettings != nil {
-				v.actions.OpenSettings("")
-			}
-		}).Children(func() {
-			ui.Icon(settingsIcon).Style(s.FontSize(17))
-			ui.Text("设置")
 		})
 	})
 }
@@ -260,6 +251,19 @@ func (v *View) messageList() {
 			}
 			ui.List(rows.Get, func(r Row) Key { return r.Key }, func(r Row, item ui.ListRow) { v.messageRow(r, item, comfortable) }).
 				Select(v.state.Chosen).MenuKeepsSelection().RowHeight(rowHeight).
+				NearEnd(8).
+				EndReached(func(int) {
+					if searching.Get() || v.state.Locked.Peek() {
+						return
+					}
+					b := v.state.Box.Peek()
+					if !b.More || v.state.MoreLoading.Peek() || v.state.MoreError.Get() != "" {
+						return
+					}
+					if v.actions.Sync != nil {
+						v.actions.Sync(true)
+					}
+				}).
 				RowLabel(func(r Row) string {
 					name := r.From + " " + r.Subject
 					if r.HasAttachments {
@@ -272,17 +276,29 @@ func (v *View) messageList() {
 				}).Label("邮件列表").Style(wide, grow).TrackScroll(scroll)
 		})
 		ui.Divider()
-		ui.Text(func() string { return v.listStats() }).Style(v.muted()).Tooltip(func() string {
-			if sv := v.state.Search.Get(); sv != nil && sv.Problem != "" {
-				return "本地搜索失败：" + sv.Problem
-			}
-			return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
-		})
-		ui.Show(func() bool { return v.state.Box.Get().More }, func() {
-			ui.Button("加载更早邮件").OnClick(func() {
-				if v.actions.Sync != nil {
-					v.actions.Sync(true)
+		ui.Row().Style(wide, s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return v.listStats() }).Style(v.muted(), grow, s.MaxLines(1)).Tooltip(func() string {
+				if sv := v.state.Search.Get(); sv != nil && sv.Problem != "" {
+					return "本地搜索失败：" + sv.Problem
 				}
+				return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
+			})
+			ui.Show(func() bool { return v.state.Search.Get() == nil && v.state.MoreLoading.Get() }, func() {
+				ui.Text("正在加载更早邮件…").Style(v.muted(), s.MaxLines(1))
+			})
+		})
+		ui.Show(func() bool {
+			return v.state.Search.Get() == nil && v.state.Box.Get().More && v.state.MoreError.Get() != ""
+		}, func() {
+			ui.Row().Style(wide, s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string { return "加载更早邮件失败 · " + v.state.MoreError.Get() }).
+					Style(s.TextColor(s.Palette.Danger), v.font(13), grow, s.MaxLines(2)).
+					Tooltip(func() string { return v.state.MoreError.Get() }).Selectable()
+				ui.Button("重试加载").Tooltip("重新加载更早邮件").OnClick(func() {
+					if v.actions.Sync != nil {
+						v.actions.Sync(true)
+					}
+				})
 			})
 		})
 	})

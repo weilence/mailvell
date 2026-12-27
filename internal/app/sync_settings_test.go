@@ -62,9 +62,8 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 		tt.Key(0, ui.KeyBackspace)
 		tt.Frame()
 	}
-	click("设置")
-	settingsWin := h.last()
-	tt = h.lastTester()
+	settingsWin, stTester := openSettingsWindow(t, mainTester, h)
+	tt = stTester
 	tt.Resize(1280, 1000)
 	tt.Frame()
 	t.Cleanup(tt.Close)
@@ -268,15 +267,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	if envHasSubject(t, a, "INBOX", "Runtime applied") {
 		t.Fatal("long configured interval was not honored before settings change")
 	}
-	click := func(label string) {
-		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err, tt.Texts())
-		}
-	}
-	click("设置")
-	settingsWin := h.last()
-	sw := h.lastTester()
+	settingsWin, sw := openSettingsWindow(t, tt, h)
 	settingsClick := func(label string) {
 		t.Helper()
 		if err := sw.Click(label); err != nil {
@@ -293,7 +284,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 		sync := a.Config.Peek().Sync
 		return sync != nil && sync.SelectedFolderSeconds == 5 && !a.Locked.Peek()
 	})
-	settingsClick("完成")
+	settingsClick("关闭窗口")
 	if !settingsWin.IsDestroyed() || !tt.HasText("Initial") {
 		t.Fatal("closing settings must leave the mail view in place")
 	}

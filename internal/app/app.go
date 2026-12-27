@@ -49,7 +49,7 @@ type app struct {
 	newWindow        func(windowSpec) nativeWindow
 	mainWin          nativeWindow
 	settings         *settingsWindow
-	form             *formDialog
+	accounts         *accountsWindow
 }
 
 func newApp(st mc.Store, c mc.Config) *app {
@@ -118,22 +118,22 @@ func newApp(st mc.Store, c mc.Config) *app {
 
 func (a *app) actions() view.Actions {
 	return view.Actions{
-		NewMessage:             a.newMessage,
-		Sync:                   a.sync,
-		RetryQueue:             a.retryQueue,
-		AbandonQueue:           a.abandonQueue,
-		RetryArchive:           a.retryArchive,
-		SaveAttachment:         a.saveFile,
-		OpenFolder:             a.open,
-		RefreshAccount:         a.refreshAccount,
-		OpenSettings:           a.openSettings,
-		AddAccount:             func() { a.openAddAccount(false) },
-		AddAccountFromSettings: func() { a.openAddAccount(true) },
-		CloseSettings:          a.closeSettings,
-		CloseForm:              a.closeForm,
-		SearchChanged:          a.searchChanged,
-		SelectionChanged:       a.selectionChanged,
-		Read:                   a.read,
+		NewMessage:       a.newMessage,
+		Sync:             a.sync,
+		RetryQueue:       a.retryQueue,
+		AbandonQueue:     a.abandonQueue,
+		RetryArchive:     a.retryArchive,
+		SaveAttachment:   a.saveFile,
+		OpenFolder:       a.open,
+		RefreshAccount:   a.refreshAccount,
+		OpenSettings:     a.openSettings,
+		OpenAccounts:     a.openAccounts,
+		AddAccount:       a.newAccount,
+		CloseSettings:    a.closeSettings,
+		CloseAccounts:    a.closeAccounts,
+		SearchChanged:    a.searchChanged,
+		SelectionChanged: a.selectionChanged,
+		Read:             a.read,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
@@ -143,12 +143,8 @@ func (a *app) actions() view.Actions {
 		Folders: func(accountID string) []mc.Folder {
 			return a.directories[accountID]
 		},
-		SetupModel:   a.setupModel,
-		SaveSetup:    a.saveSetup,
-		AddPreset:    a.addPreset,
-		EditAccount:  a.editAccount,
-		AddIdentity:  a.addIdentity,
-		EditIdentity: a.editIdentity,
+		SaveAccount:  a.saveAccount,
+		SaveIdentity: a.saveIdentity,
 		CacheAvailable: func() bool {
 			return a.disk != nil
 		},

@@ -119,9 +119,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	defer a.cancelCacheUsageReads()
 	defer a.stopSync()
 	defer a.stopQueue()
-	cacheClick(t, tt, "设置")
-	settingsWin := h.last()
-	sw := h.lastTester()
+	settingsWin, sw := openSettingsWindow(t, tt, h)
 	cacheClick(t, sw, "存储与缓存")
 	waitCacheUI(t, tt, sw, "account usage loads", func() bool {
 		pw, pp := a.CachePanels["work"], a.CachePanels["personal"]
@@ -202,8 +200,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	defer reopened.stopSync()
 	defer reopened.stopQueue()
 	defer reopened.stop()
-	cacheClick(t, tt2, "设置")
-	sw2 := h2.lastTester()
+	_, sw2 := openSettingsWindow(t, tt2, h2)
 	cacheClick(t, sw2, "存储与缓存")
 	waitCacheUI(t, tt2, sw2, "reopened usage loads", func() bool {
 		pw, pp := reopened.CachePanels["work"], reopened.CachePanels["personal"]
@@ -218,24 +215,23 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 		t.Fatalf("reopened page did not use saved settings: %v", sw2.Texts())
 	}
 
-	// Editing the account through the existing form must preserve the new
-	// cache fields while keeping the server settings and credentials intact.
-	cacheClick(t, sw2, "工作邮箱")
-	cacheClick(t, sw2, "编辑邮箱")
-	editWin := h2.last()
-	et := h2.lastTester()
-	if !et.HasText("编辑邮箱") {
-		t.Fatal(et.Texts())
-	}
-	cacheClick(t, et, "保存")
-	waitUI(t, et, "account form saved", func() bool { return !reopened.Locked.Peek() }, tt2, sw2)
-	waitUI(t, et, "back to settings", func() bool { return editWin.IsDestroyed() && !reopened.formOpen() }, tt2, sw2)
-	sw2.Frame()
+	// Editing the account inline must preserve the new cache fields while
+	// keeping the server settings and credentials intact.
+	_, accT := openAccountsWindow(t, tt2, h2)
+	cacheClick(t, accT, "工作邮箱")
+	cacheClick(t, accT, "显示名称")
+	accT.Key(ui.Ctrl, ui.KeyA)
+	accT.Type("重命名工作邮箱")
+	cacheClick(t, accT, "保存更改")
+	waitUI(t, accT, "inline account edit saved", func() bool {
+		return !reopened.Locked.Peek() && reopened.Config.Peek().Accounts[0].Name == "重命名工作邮箱"
+	}, tt2, sw2)
+	accT.Frame()
 	edited, err := st.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edited.Accounts[0].OfflineDays == nil || *edited.Accounts[0].OfflineDays != 0 || edited.Accounts[0].CacheLimit != 2<<30 {
+	if edited.Accounts[0].Name != "重命名工作邮箱" || edited.Accounts[0].OfflineDays == nil || *edited.Accounts[0].OfflineDays != 0 || edited.Accounts[0].CacheLimit != 2<<30 {
 		t.Fatalf("account edit lost cache settings: %+v", edited.Accounts[0])
 	}
 	if edited.Accounts[0].Incoming != work.Incoming || edited.Accounts[0].Outgoing != work.Outgoing {
@@ -247,7 +243,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	if !settingsWin.IsDestroyed() && !sw.HasText("存储与缓存") {
 		t.Fatal("first settings window was disturbed")
 	}
-	checkClean(t, tt, sw, tt2, sw2, et)
+	checkClean(t, tt, sw, tt2, sw2, accT)
 }
 
 func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
@@ -291,9 +287,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	})
 
 	// Turn off automatic offline fetching through the settings page.
-	cacheClick(t, tt, "设置")
-	settingsWin := h.last()
-	sw := h.lastTester()
+	settingsWin, sw := openSettingsWindow(t, tt, h)
 	cacheClick(t, sw, "存储与缓存")
 	cacheClick(t, sw, "自动离线范围 · Local")
 	cacheClick(t, sw, "关闭")
@@ -308,7 +302,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	if activePrefetch != 0 {
 		t.Fatal("prefetch was not cancelled after disabling automatic offline")
 	}
-	cacheClick(t, sw, "完成")
+	cacheClick(t, sw, "关闭窗口")
 	if !settingsWin.IsDestroyed() || !tt.HasText("已加载 1 封    ·    可离线阅读 1 封") {
 		t.Fatal("closing settings must return to the same mail list")
 	}
@@ -410,8 +404,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	defer a.cancelCacheUsageReads()
 	defer a.stopSync()
 	defer a.stopQueue()
-	cacheClick(t, tt, "设置")
-	sw := host.lastTester()
+	_, sw := openSettingsWindow(t, tt, host)
 	cacheClick(t, sw, "存储与缓存")
 	waitCacheUI(t, tt, sw, "usage loads", func() bool {
 		pw, pp := a.CachePanels["work"], a.CachePanels["personal"]
@@ -520,8 +513,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		h := installTestWindows(t, a)
 		tt := ui.NewTester(a.view, 1200, 820)
 		defer a.cancelCacheUsageReads()
-		cacheClick(t, tt, "设置")
-		sw := h.lastTester()
+		_, sw := openSettingsWindow(t, tt, h)
 		cacheClick(t, sw, "存储与缓存")
 		waitCacheUI(t, tt, sw, "usage unavailable", func() bool {
 			p := a.CachePanels[ac.ID]
@@ -561,8 +553,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		h := installTestWindows(t, a)
 		tt := ui.NewTester(a.view, 1200, 820)
 		defer a.cancelCacheUsageReads()
-		cacheClick(t, tt, "设置")
-		sw := h.lastTester()
+		_, sw := openSettingsWindow(t, tt, h)
 		cacheClick(t, sw, "存储与缓存")
 		waitCacheUI(t, tt, sw, "usage unavailable", func() bool {
 			p := a.CachePanels[ac.ID]
@@ -613,8 +604,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		defer a.cancelCacheUsageReads()
 		defer a.stopSync()
 		defer a.stopQueue()
-		cacheClick(t, tt, "设置")
-		sw := h.lastTester()
+		_, sw := openSettingsWindow(t, tt, h)
 		cacheClick(t, sw, "存储与缓存")
 		waitCacheUI(t, tt, sw, "usage read error", func() bool {
 			p := a.CachePanels[ac.ID]

@@ -341,6 +341,10 @@ type State struct {
 	SyncFailed           *ui.Signal[bool]
 	Config               *ui.Signal[*mc.Config]
 	Box                  *ui.Signal[*Mailbox]
+	AccountEditors       map[string]*AccountEditor
+	NewAccountEditor     *AccountEditor
+	IdentityEditors      map[string]*IdentityEditor
+	ActiveIdentityEditor *ui.Signal[*IdentityEditor]
 	Chosen               *ui.Signal[Key]
 	Message              *ui.Signal[*mc.Message]
 	Status               *ui.Signal[string]
@@ -350,6 +354,8 @@ type State struct {
 	SearchScroll         *ui.ScrollState
 	Picked               *ui.Signal[*mc.Summary]
 	Locked               *ui.Signal[bool]
+	MoreLoading          *ui.Signal[bool]
+	MoreError            *ui.Signal[string]
 	Pending              *ui.Signal[bool]
 	ReaderScroll         *ui.ScrollState
 	ListScroll           *ui.ScrollState
@@ -370,35 +376,38 @@ type State struct {
 
 func NewState(c *mc.Config, box *Mailbox) *State {
 	return &State{
-		SideWidth:    ui.NewSignal(float32(DefaultSide)),
-		ListWidth:    ui.NewSignal(float32(DefaultList)),
-		SettingsID:   ui.NewSignal(""),
-		Expanded:     make(map[string]*ui.Signal[bool]),
-		SyncFailed:   ui.NewSignal(false),
-		Config:       ui.NewSignal(c),
-		Box:          ui.NewSignal(box),
-		Chosen:       ui.NewSignal(Key{}),
-		Message:      ui.NewSignal[*mc.Message](nil),
-		Status:       ui.NewSignal("就绪"),
-		StatusKind:   ui.NewSignal(StatusPlain),
-		Query:        ui.NewSignal(""),
-		Search:       ui.NewSignal[*SearchView](nil),
-		Picked:       ui.NewSignal[*mc.Summary](nil),
-		Locked:       ui.NewSignal(false),
-		Pending:      ui.NewSignal(false),
-		ListScroll:   ui.NewScrollState(),
-		SearchScroll: ui.NewScrollState(),
-		Density:      ui.NewSignal(DefaultDensity),
-		Appearance:   ui.NewSignal(DefaultAppearance),
-		TextSize:     ui.NewSignal(DefaultTextSize),
-		PrefsOpen:    ui.NewSignal(false),
-		StorageOpen:  ui.NewSignal(false),
-		SyncOpen:     ui.NewSignal(false),
-		CachePanels:  make(map[string]*CachePanel),
-		QueuePending: ui.NewSignal(0),
-		QueueFailed:  ui.NewSignal(0),
-		QueueReason:  ui.NewSignal(""),
-		QueueWait:    ui.NewSignal(""),
+		SideWidth:            ui.NewSignal(float32(DefaultSide)),
+		ListWidth:            ui.NewSignal(float32(DefaultList)),
+		SettingsID:           ui.NewSignal(""),
+		Expanded:             make(map[string]*ui.Signal[bool]),
+		SyncFailed:           ui.NewSignal(false),
+		Config:               ui.NewSignal(c),
+		Box:                  ui.NewSignal(box),
+		ActiveIdentityEditor: ui.NewSignal[*IdentityEditor](nil),
+		Chosen:               ui.NewSignal(Key{}),
+		Message:              ui.NewSignal[*mc.Message](nil),
+		Status:               ui.NewSignal("就绪"),
+		StatusKind:           ui.NewSignal(StatusPlain),
+		Query:                ui.NewSignal(""),
+		Search:               ui.NewSignal[*SearchView](nil),
+		Picked:               ui.NewSignal[*mc.Summary](nil),
+		Locked:               ui.NewSignal(false),
+		MoreLoading:          ui.NewSignal(false),
+		MoreError:            ui.NewSignal(""),
+		Pending:              ui.NewSignal(false),
+		ListScroll:           ui.NewScrollState(),
+		SearchScroll:         ui.NewScrollState(),
+		Density:              ui.NewSignal(DefaultDensity),
+		Appearance:           ui.NewSignal(DefaultAppearance),
+		TextSize:             ui.NewSignal(DefaultTextSize),
+		PrefsOpen:            ui.NewSignal(true),
+		StorageOpen:          ui.NewSignal(false),
+		SyncOpen:             ui.NewSignal(false),
+		CachePanels:          make(map[string]*CachePanel),
+		QueuePending:         ui.NewSignal(0),
+		QueueFailed:          ui.NewSignal(0),
+		QueueReason:          ui.NewSignal(""),
+		QueueWait:            ui.NewSignal(""),
 	}
 }
 

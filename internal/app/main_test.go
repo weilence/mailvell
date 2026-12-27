@@ -36,14 +36,14 @@ func TestView(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	if !tt.HasText("欢迎使用 Mailvell") || h.count() != 1 {
-		t.Fatalf("main view was replaced or no dialog opened: %v", tt.Texts())
+		t.Fatalf("main view was replaced or no account window opened: %v", tt.Texts())
 	}
-	d := h.last()
-	if d.spec.parent != h.main || !d.spec.modal {
-		t.Fatalf("add-account dialog must be modal to main: %+v", d.spec)
+	accountsWin := h.last()
+	if accountsWin.spec.title != "Mailvell 账号管理" || accountsWin.spec.parent != h.main || accountsWin.spec.modal || !accountsWin.spec.frameless {
+		t.Fatalf("account management window options wrong: %+v", accountsWin.spec)
 	}
-	dt := d.testerNow()
-	if dt.HasText("IMAP 服务器") || !dt.HasText("验证并添加") {
+	dt := accountsWin.testerNow()
+	if !dt.HasText("新邮箱") || dt.HasText("IMAP 服务器") || !dt.HasText("验证并添加") || !dt.HasText("手动设置") {
 		t.Fatal(dt.Texts())
 	}
 	if err := dt.Click("邮件地址"); err != nil {
@@ -53,9 +53,6 @@ func TestView(t *testing.T) {
 	if !dt.HasText("已识别 · 网易邮箱") {
 		t.Fatal(dt.Texts())
 	}
-	if err := dt.Click("查看服务器设置"); err != nil {
-		t.Fatal(err)
-	}
 	if !strings.Contains(strings.Join(dt.Texts(), " "), "smtp.163.com:465") {
 		t.Fatal(dt.Texts())
 	}
@@ -64,21 +61,27 @@ func TestView(t *testing.T) {
 		t.Fatal("primary SMTP must not be optional")
 	}
 	if err := dt.Click("手动设置"); err != nil {
-		t.Fatal(err)
+		t.Fatal(err, dt.Texts())
 	}
-	if !dt.HasText("IMAP 服务器") || !dt.HasText("imap.163.com") || !dt.HasText("smtp.163.com") {
+	if !dt.HasText("IMAP 服务器") || !dt.HasText("imap.163.com") || !dt.HasText("smtp.163.com") || !dt.HasText("保存并添加") {
 		t.Fatal(dt.Texts())
 	}
 	capture(t, dt, "manual")
 	if err := dt.Click("取消"); err != nil {
-		t.Fatal(err)
+		t.Fatal(err, dt.Texts())
 	}
-	if !d.IsDestroyed() || !tt.HasText("欢迎使用 Mailvell") {
-		t.Fatal("cancel must close only the dialog and keep the mail view")
+	if a.NewAccountEditor != nil || accountsWin.IsDestroyed() || !dt.HasText("还没有邮箱账户") || !tt.HasText("欢迎使用 Mailvell") {
+		t.Fatal("cancel must discard only the draft and keep the account window and mail view")
+	}
+	if err := dt.Click("关闭窗口"); err != nil {
+		t.Fatal(err, dt.Texts())
+	}
+	if !accountsWin.IsDestroyed() || a.accountsOpen() {
+		t.Fatal("完成 must close the account window")
 	}
 	checkClean(t, tt, dt)
 	if len(h.windows) != 1 {
-		t.Fatalf("dialog was duplicated: %d", len(h.windows))
+		t.Fatalf("account window was duplicated: %d", len(h.windows))
 	}
 }
 
@@ -102,7 +105,7 @@ func TestWindowBar(t *testing.T) {
 	tt := ui.NewTester(a.view, 1080, 700)
 	check := func(width float32) {
 		t.Helper()
-		for _, name := range []string{"关闭", "最大化", "最小化"} {
+		for _, name := range []string{"关闭", "最大化", "最小化", "设置与账号"} {
 			r, ok := tt.Find(name)
 			if !ok || r.Y != 0 || r.X+r.W != width || r.H != 36 {
 				t.Fatalf("unexpected window control %s: %v", name, r)
@@ -111,12 +114,22 @@ func TestWindowBar(t *testing.T) {
 		}
 	}
 	check(1080)
-	if err := tt.Click("设置"); err != nil {
+	tt.SetSystemMenus(true)
+	if err := tt.Click("设置与账号"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(tt.Menu(), ","); got != "设置,账号" {
+		t.Fatal(got)
+	}
+	if err := tt.ChooseMenuItem("设置"); err != nil {
 		t.Fatal(err)
 	}
 	st := h.lastTester()
-	if !st.HasText("还没有邮箱账户") {
+	if !st.HasText("阅读与外观") || !st.HasText("存储与缓存") || !st.HasText("同步与自动保存") || st.HasText("添加邮箱") {
 		t.Fatal(st.Texts())
+	}
+	if _, ok := st.Find("完成"); ok {
+		t.Fatal("settings should use window controls instead of a Done button", st.Texts())
 	}
 	if !tt.HasText("欢迎使用 Mailvell") {
 		t.Fatal("settings replaced the main view", tt.Texts())
@@ -244,30 +257,34 @@ func TestMailbox(t *testing.T) {
 	if draft == nil || draft.account.ID != "x" || len(draft.Labels) != 2 {
 		t.Fatal("Ctrl+N must open a new-mail draft", draft)
 	}
-	click("设置")
+	if err := tt.Click("设置与账号"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	if err := tt.ChooseMenuItem("账号"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
 	st := h.lastTester()
-	if !st.HasText("账户设置") || !st.HasText("独立发件身份") || !st.HasText("alias@example.net") || !st.HasText("imap.example.org:993") || !st.HasText("smtp.example.org:465") {
+	if !st.HasText("保存更改") || !st.HasText("独立发件身份") || !st.HasText("alias@example.net") || !st.HasText("imap.example.org:993") || !st.HasText("smtp.example.org:465") {
 		t.Fatal(st.Texts())
 	}
 	capture(t, st, "account")
 	if err := st.Click("添加发件身份"); err != nil {
 		t.Fatal(err, st.Texts())
 	}
-	dt := h.lastTester()
-	capture(t, dt, "setup")
-	if !dt.HasText("SMTP 服务器") || dt.HasText("IMAP 服务器") {
-		t.Fatal(dt.Texts())
+	capture(t, st, "setup")
+	if h.count() != 2 {
+		t.Fatal("identity editing must stay inside the account-management window", h.count())
 	}
-	if !h.last().spec.modal || h.last().spec.parent != h.byTitle("Mailvell 设置") {
-		t.Fatal("identity dialog must be modal to settings")
+	if !st.HasText("SMTP 服务器") || st.HasText("IMAP 服务器") || !st.HasText("保存发件身份") || st.HasText("保存更改") {
+		t.Fatal(st.Texts())
 	}
-	if err := dt.Click("取消"); err != nil {
-		t.Fatal(err, dt.Texts())
+	if err := st.Click("取消"); err != nil {
+		t.Fatal(err, st.Texts())
 	}
-	if !st.HasText("账户设置") || !tt.HasText(b.Items[0].Subject) {
-		t.Fatal("cancel or dialog close disturbed the underlying windows")
+	if !st.HasText("保存更改") || !tt.HasText(b.Items[0].Subject) {
+		t.Fatal("cancelling identity editing disturbed the underlying windows")
 	}
-	checkClean(t, tt, st, dt)
+	checkClean(t, tt, st)
 }
 
 type fakeSecrets struct{ mc.SecretStore }
@@ -567,36 +584,34 @@ func TestQuickSetupDuplicate(t *testing.T) {
 			t.Fatal(err, target.Texts())
 		}
 	}
-	click(tt, "设置")
-	st := h.lastTester()
+	_, st := openAccountsWindow(t, tt, h)
 	click(st, "添加邮箱")
-	dt := h.lastTester()
-	click(dt, "邮件地址")
-	dt.Type("test@163.com")
-	click(dt, "密码 / 授权码")
-	dt.Type("synthetic")
-	dt.SetDark(true)
-	capture(t, dt, "quick-dark")
-	click(dt, "验证并添加")
+	click(st, "邮件地址")
+	st.Type("test@163.com")
+	click(st, "密码 / 授权码")
+	st.Type("synthetic")
+	st.SetDark(true)
+	capture(t, st, "quick-dark")
+	click(st, "验证并添加")
 	deadline := time.Now().Add(2 * time.Second)
 	for a.Locked.Peek() && time.Now().Before(deadline) {
 		runtime.Gosched()
-		dt.Frame()
+		st.Frame()
 	}
-	waitUI(t, dt, "duplicate failure appears in the add dialog", func() bool {
-		return dt.HasText("此邮箱已添加") || strings.Contains(a.Status.Peek(), "此邮箱已添加")
+	waitUI(t, st, "duplicate failure appears in the inline editor", func() bool {
+		return st.HasText("此邮箱已添加") || strings.Contains(a.Status.Peek(), "此邮箱已添加")
 	})
-	dt.Frame()
-	if !dt.HasText("验证邮箱失败 · 此邮箱已添加，请在设置中编辑邮箱或添加发件身份") ||
-		len(a.Config.Peek().Accounts) != 1 || h.last().IsDestroyed() || !dt.HasText("验证并添加") ||
-		!dt.HasText("test@163.com") {
-		t.Fatal(dt.Texts(), a.Status.Peek())
+	st.Frame()
+	if !st.HasText("验证邮箱失败 · 此邮箱已添加，请在账号管理中编辑邮箱或添加发件身份") ||
+		len(a.Config.Peek().Accounts) != 1 || a.NewAccountEditor == nil || !st.HasText("验证并添加") ||
+		!st.HasText("test@163.com") {
+		t.Fatal(st.Texts(), a.Status.Peek())
 	}
-	click(dt, "取消")
-	if !h.last().IsDestroyed() || !st.HasText("设置") || !tt.HasText("Test") {
-		t.Fatal("cancel should return to settings with the mail view intact")
+	click(st, "取消")
+	if a.NewAccountEditor != nil || h.count() != 1 || st.HasText("新邮箱") || !tt.HasText("test@163.com") {
+		t.Fatal("cancel should discard only the draft and keep the mail view intact")
 	}
-	checkClean(t, tt, st, dt)
+	checkClean(t, tt, st)
 }
 func TestSenderChoices(t *testing.T) {
 	a := mc.Account{ID: "primary", Email: "me@example.org", Outgoing: mc.Endpoint{Host: "default"}}
@@ -658,21 +673,25 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	addAccount := func(target *ui.Tester, email string) {
 		t.Helper()
 		click(target, "添加邮箱")
-		d := h.last()
-		dt := h.lastTester()
-		click(dt, "手动设置")
-		fill(dt, "邮件地址", email)
-		fill(dt, "IMAP 服务器", "127.0.0.1")
-		fill(dt, "SMTP 服务器", "127.0.0.1")
-		fill(dt, "收信密码", "read-code")
-		fill(dt, "发信密码", "send-code")
-		click(dt, "保存")
-		waitUnlocked(dt)
-		if !d.IsDestroyed() {
-			t.Fatal("successful save must close the add-account dialog", dt.Texts())
+		click(target, "手动设置")
+		fill(target, "邮件地址", email)
+		fill(target, "IMAP 服务器", "127.0.0.1")
+		fill(target, "SMTP 服务器", "127.0.0.1")
+		fill(target, "收信密码", "read-code")
+		fill(target, "发信密码", "send-code")
+		click(target, "保存并添加")
+		waitUnlocked(target)
+		if a.NewAccountEditor != nil {
+			t.Fatal("successful save must clear the new-account draft", target.Texts())
 		}
 	}
-	addAccount(tt, "local@example.org")
+	click(tt, "添加邮箱")
+	accountsWin := h.last()
+	if accountsWin.spec.title != "Mailvell 账号管理" || accountsWin.spec.parent != h.main || accountsWin.spec.modal {
+		t.Fatalf("first-run add must open the account window: %+v", accountsWin.spec)
+	}
+	stt := accountsWin.testerNow()
+	addAccount(stt, "local@example.org")
 	cfg, err := st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 || len(keys) != 2 {
 		t.Fatal("incomplete account", err)
@@ -687,29 +706,31 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		t.Fatal("new mail must open with the current account's sender", draft)
 	}
 	a.openComposer = a.showComposeWindow
-	click(tt, "设置")
-	stt := h.lastTester()
+	windowsBefore := h.count()
 	click(stt, "添加发件身份")
-	idt := h.lastTester()
-	if !idt.HasText("邮箱账户") || idt.HasText("邮件地址") {
-		t.Fatal(idt.Texts())
+	if h.count() != windowsBefore {
+		t.Fatal("identity editing must stay inline in account management", h.count())
 	}
-	fields := strings.Join(idt.Texts(), " ")
-	if !idt.HasText("发件邮箱地址") || strings.Index(fields, "发件邮箱地址") >= strings.Index(fields, "显示名称（可选）") {
+	if !stt.HasText("邮箱账户") || !stt.HasText("保存发件身份") || stt.HasText("保存更改") {
+		t.Fatal(stt.Texts())
+	}
+	fields := strings.Join(stt.Texts(), " ")
+	if !stt.HasText("发件邮箱地址") || strings.Index(fields, "发件邮箱地址") >= strings.Index(fields, "显示名称") {
 		t.Fatal("expected sender address before optional name", fields)
 	}
-	fill(idt, "SMTP 服务器", "relay.example.org")
-	fill(idt, "发信密码", "additional")
-	click(idt, "保存")
-	if !idt.HasText("请填写发件邮箱地址") || a.Locked.Peek() || len(keys) != 2 {
-		t.Fatal("missing sender address should block saving", idt.Texts())
+	fill(stt, "SMTP 服务器", "relay.example.org")
+	fill(stt, "发信密码", "additional")
+	click(stt, "保存发件身份")
+	if !stt.HasText("请填写发件邮箱地址") || a.Locked.Peek() || len(keys) != 2 {
+		t.Fatal("missing sender address should block saving", stt.Texts())
 	}
-	fill(idt, "发件邮箱地址", "alias@example.org")
-	click(idt, "保存")
-	waitUnlocked(idt)
+	fill(stt, "发件邮箱地址", "alias@example.org")
+	click(stt, "保存发件身份")
+	waitUnlocked(stt)
 	stt.Frame()
-	if !h.last().IsDestroyed() || !stt.HasText("账户设置") || !stt.HasText("local@example.org") || a.SettingsID.Peek() != cfg.Accounts[0].ID {
-		t.Fatal("identity dialog should return to its account detail", stt.Texts())
+	if h.count() != windowsBefore || a.ActiveIdentityEditor.Peek() != nil ||
+		!stt.HasText("独立发件身份") || !stt.HasText("local@example.org") || a.SettingsID.Peek() != cfg.Accounts[0].ID {
+		t.Fatal("saving identity should return to its account detail", stt.Texts())
 	}
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 || len(keys) != 3 || cfg.Identities[0].AccountID != cfg.Accounts[0].ID {
@@ -727,20 +748,17 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		t.Fatal("unexpected identity shortcut in inbox")
 	}
 	click(stt, "添加发件身份")
-	idt = h.lastTester()
-	if !idt.HasText("second@example.org") {
-		t.Fatal(idt.Texts())
+	if h.count() != windowsBefore {
+		t.Fatal("second inline identity editor opened a window", h.count())
 	}
-	click(idt, "second@example.org")
-	idt.Type("changed")
-	if idt.HasText("local@example.org") || !idt.HasText("second@example.org") {
-		t.Fatal("mailbox must be read-only", idt.Texts())
+	if !stt.HasText("second@example.org") || stt.HasText("邮件地址") {
+		t.Fatal("identity editor must show only its read-only mailbox parent", stt.Texts())
 	}
-	fill(idt, "发件邮箱地址", "second@example.org")
-	fill(idt, "SMTP 服务器", "other.example.org")
-	fill(idt, "发信密码", "other")
-	click(idt, "保存")
-	waitUnlocked(idt)
+	fill(stt, "发件邮箱地址", "second@example.org")
+	fill(stt, "SMTP 服务器", "other.example.org")
+	fill(stt, "发信密码", "other")
+	click(stt, "保存发件身份")
+	waitUnlocked(stt)
 	stt.Frame()
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Identities) != 2 {
@@ -753,12 +771,12 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	if a.Box.Peek().Account.ID != cfg.Accounts[0].ID {
 		t.Fatal("adding the second account must keep the previous main account")
 	}
-	checkClean(t, tt, stt, idt)
-	if err := stt.Click("完成"); err != nil {
+	checkClean(t, tt, stt)
+	if err := stt.Click("关闭窗口"); err != nil {
 		t.Fatal(err, stt.Texts())
 	}
-	if a.settingsOpen() {
-		t.Fatal("settings window should close")
+	if a.accountsOpen() {
+		t.Fatal("account management window should close")
 	}
 }
 
@@ -786,20 +804,21 @@ func TestSettingsAccountContext(t *testing.T) {
 			t.Fatal(err, target.Texts())
 		}
 	}
-	// The account menu opens settings for the account it belongs to, even
-	// when that is not the account open in the inbox.
+	// The account menu opens account management for the account it belongs
+	// to, even when that is not the account open in the inbox.
 	tt.SetSystemMenus(true)
-	click(tt, "副邮箱 账户菜单")
-	if got := strings.Join(tt.Menu(), ","); got != "账户设置,刷新" {
+	click(tt, "side@example.org 账户菜单")
+	if got := strings.Join(tt.Menu(), ","); got != "账号管理,刷新" {
 		t.Fatal(got)
 	}
-	if err := tt.ChooseMenuItem("账户设置"); err != nil {
+	if err := tt.ChooseMenuItem("账号管理"); err != nil {
 		t.Fatal(err)
 	}
 	stt := h.lastTester()
-	settingsWin := h.last()
-	if a.SettingsID.Peek() != side.ID || settingsWin.spec.parent != h.main || settingsWin.spec.modal {
-		t.Fatal(a.SettingsID.Peek(), h.last().spec.parent, h.last().spec.modal)
+	accountsWin := h.last()
+	if a.SettingsID.Peek() != side.ID || accountsWin.spec.title != "Mailvell 账号管理" ||
+		accountsWin.spec.parent != h.main || accountsWin.spec.modal || !accountsWin.spec.frameless {
+		t.Fatal(a.SettingsID.Peek(), accountsWin.spec.title, accountsWin.spec.parent, accountsWin.spec.modal)
 	}
 	if !stt.HasText("side-alias@example.net") || stt.HasText("main-alias@example.net") {
 		t.Fatal(stt.Texts())
@@ -807,7 +826,7 @@ func TestSettingsAccountContext(t *testing.T) {
 	if !stt.HasText("imap.side.example:993") || !stt.HasText("smtp.side.example:465") {
 		t.Fatal(stt.Texts())
 	}
-	capture(t, stt, "settings")
+	capture(t, stt, "accounts")
 	// Selecting another account shows only that account's identities.
 	click(stt, "主邮箱")
 	if a.SettingsID.Peek() != main.ID || !stt.HasText("main-alias@example.net") || stt.HasText("side-alias@example.net") {
@@ -816,48 +835,62 @@ func TestSettingsAccountContext(t *testing.T) {
 	if !stt.HasText("imap.main.example:993") || !stt.HasText("smtp.main.example:465") {
 		t.Fatal(stt.Texts())
 	}
-	// Cancelling the identity form returns to the account detail it came from.
+	// Adding an identity happens in the right pane; cancelling discards the
+	// draft and returns to the same account without creating a window.
+	windowsBefore := h.count()
 	click(stt, "添加发件身份")
-	idlg := h.last()
-	idt := h.lastTester()
-	if idlg.spec.parent != settingsWin || !idlg.spec.modal || !idt.HasText("main@example.org") || !idt.HasText("邮箱账户") {
-		t.Fatal(idt.Texts())
+	if h.count() != windowsBefore || !stt.HasText("main@example.org") || !stt.HasText("邮箱账户") ||
+		!stt.HasText("保存发件身份") {
+		t.Fatal(stt.Texts())
 	}
-	click(idt, "取消")
-	if a.SettingsID.Peek() != main.ID || !idlg.IsDestroyed() || !stt.HasText("账户设置") {
+	click(stt, "取消")
+	if a.SettingsID.Peek() != main.ID || a.ActiveIdentityEditor.Peek() != nil ||
+		h.count() != windowsBefore || !stt.HasText("保存更改") {
 		t.Fatal(a.SettingsID.Peek(), stt.Texts())
 	}
-	// Editing an account also returns to settings when cancelled.
-	click(stt, "编辑邮箱")
-	edlg := h.last()
-	edt := h.lastTester()
-	if edlg.spec.parent != settingsWin || !edlg.spec.modal || !edt.HasText("编辑邮箱") || !edt.HasText("IMAP 服务器") {
-		t.Fatal(edt.Texts())
+	// Account fields are edited directly in the right pane; server settings
+	// stay collapsed until needed and Reset restores the saved values.
+	if _, ok := stt.Find("编辑邮箱"); ok {
+		t.Fatal("editing an account must not open a separate dialog")
 	}
-	click(edt, "取消")
-	if a.SettingsID.Peek() != main.ID || !edlg.IsDestroyed() || !stt.HasText("账户设置") {
-		t.Fatal(a.SettingsID.Peek(), stt.Texts())
+	if stt.HasText("IMAP 服务器") {
+		t.Fatal("server fields should start collapsed")
+	}
+	click(stt, "收发服务器设置")
+	stt.Frame()
+	if !stt.HasText("IMAP 服务器") || !stt.HasText("SMTP 服务器") {
+		t.Fatal(stt.Texts())
+	}
+	ed := a.AccountEditorFor(main)
+	click(stt, "显示名称")
+	stt.Key(ui.Ctrl, ui.KeyA)
+	stt.Type("临时名称")
+	stt.Frame()
+	if ed.Name.Peek() != "临时名称" {
+		t.Fatal("inline field did not update the draft", ed.Name.Peek())
+	}
+	click(stt, "重置")
+	stt.Frame()
+	if ed.Name.Peek() != main.Name || a.Locked.Peek() || a.SettingsID.Peek() != main.ID {
+		t.Fatal("reset did not restore the saved account", ed.Name.Peek(), main.Name)
 	}
 	// Saving an identity attaches it to the selected account only.
 	click(stt, "副邮箱")
 	click(stt, "添加发件身份")
-	idt = h.lastTester()
-	if !idt.HasText("side@example.org") {
-		t.Fatal(idt.Texts())
+	if h.count() != windowsBefore || !stt.HasText("side@example.org") {
+		t.Fatal(stt.Texts())
 	}
-	click(idt, "发件邮箱地址")
-	idt.Type("new-side@example.net")
-	click(idt, "SMTP 服务器")
-	idt.Type("smtp-new-side.example")
-	click(idt, "发信密码")
-	idt.Type("synthetic")
-	click(idt, "保存")
-	until := time.Now().Add(4 * time.Second)
-	for a.Locked.Peek() && time.Now().Before(until) {
-		runtime.Gosched()
-		idt.Frame()
-	}
-	if a.SettingsID.Peek() != side.ID || !h.last().IsDestroyed() {
+	click(stt, "发件邮箱地址")
+	stt.Type("new-side@example.net")
+	click(stt, "SMTP 服务器")
+	stt.Type("smtp-new-side.example")
+	click(stt, "发信密码")
+	stt.Type("synthetic")
+	click(stt, "保存发件身份")
+	waitUI(t, stt, "inline identity saved", func() bool {
+		return !a.Locked.Peek() && a.ActiveIdentityEditor.Peek() == nil
+	}, tt)
+	if a.SettingsID.Peek() != side.ID || h.count() != windowsBefore {
 		t.Fatal(a.SettingsID.Peek(), stt.Texts())
 	}
 	next, err := st.Load()
@@ -871,14 +904,66 @@ func TestSettingsAccountContext(t *testing.T) {
 	if !stt.HasText("new-side@example.net") || !stt.HasText("side-alias@example.net") || stt.HasText("main-alias@example.net") {
 		t.Fatal(stt.Texts())
 	}
-	if !tt.HasText("主邮箱") || a.Box.Peek().Account.ID != main.ID {
-		t.Fatal("settings and modal dialogs must leave the main account unchanged")
+	// Editing an existing identity uses the same inline pane. A failed save
+	// keeps its fields and error, and a successful save returns to the account.
+	stt.Scroll(ui.Point{X: 760, Y: 520}, 0, 600)
+	stt.Frame()
+	click(stt, "编辑发件身份")
+	if h.count() != windowsBefore || !stt.HasText("side-alias@example.net") ||
+		stt.HasText("new-side@example.net") || !stt.HasText("保存发件身份") {
+		t.Fatal(stt.Texts())
 	}
-	click(stt, "完成")
-	if !settingsWin.IsDestroyed() || a.settingsOpen() {
-		t.Fatal("完成 should close the settings window")
+	click(stt, "显示名称")
+	stt.Key(ui.Ctrl, ui.KeyA)
+	stt.Type("更新后的身份")
+	stt.Frame()
+	click(stt, "保存发件身份")
+	waitUI(t, stt, "identity password failure stays inline", func() bool {
+		return !a.Locked.Peek() && stt.HasText("请填写 SMTP 密码或授权码")
+	}, tt)
+	if !stt.HasText("更新后的身份") || !stt.HasText("side-alias@example.net") {
+		t.Fatal("failed identity save must retain all fields", stt.Texts())
 	}
-	checkClean(t, tt, stt, idt, edt)
+	unchanged, err := st.Load()
+	if err != nil || unchanged.Identities[1].Name != "Side Alias" {
+		t.Fatal("failed identity save changed stored data", err, unchanged.Identities)
+	}
+	// Switching accounts leaves the draft intact; returning to the identity
+	// resumes the unsaved name instead of reloading the stored value.
+	click(stt, "主邮箱")
+	if a.SettingsID.Peek() != main.ID || a.ActiveIdentityEditor.Peek() != nil || !stt.HasText("保存更改") {
+		t.Fatal("switching accounts should close only the active identity pane", stt.Texts())
+	}
+	click(stt, "副邮箱")
+	stt.Scroll(ui.Point{X: 760, Y: 520}, 0, 600)
+	stt.Frame()
+	click(stt, "编辑发件身份")
+	if !stt.HasText("更新后的身份") || !stt.HasText("保存发件身份") {
+		t.Fatal("unsaved identity draft was not retained across account switching", stt.Texts())
+	}
+	click(stt, "发信密码")
+	stt.Type("updated-secret")
+	click(stt, "保存发件身份")
+	waitUI(t, stt, "identity edit saved inline", func() bool {
+		return !a.Locked.Peek() && a.ActiveIdentityEditor.Peek() == nil
+	}, tt)
+	if a.SettingsID.Peek() != side.ID || h.count() != windowsBefore ||
+		!stt.HasText("保存更改") || !stt.HasText("更新后的身份") {
+		t.Fatal(stt.Texts())
+	}
+	next, err = st.Load()
+	if err != nil || len(next.Identities) != 3 || next.Identities[1].Name != "更新后的身份" ||
+		next.Identities[1].Email != "side-alias@example.net" || next.Identities[1].AccountID != side.ID {
+		t.Fatal("edited identity not stored", err, next.Identities)
+	}
+	if !tt.HasText("main@example.org") || tt.HasText("主邮箱") || a.Box.Peek().Account.ID != main.ID {
+		t.Fatal("settings and identity editing must leave the main account unchanged")
+	}
+	click(stt, "关闭窗口")
+	if !accountsWin.IsDestroyed() || a.accountsOpen() {
+		t.Fatal("完成 should close the account management window")
+	}
+	checkClean(t, tt, stt)
 }
 
 func TestAccountMenuRefresh(t *testing.T) {
@@ -889,7 +974,7 @@ func TestAccountMenuRefresh(t *testing.T) {
 	a.Box.Set(&mailbox{Account: first, Folder: "INBOX"})
 	tt := ui.NewTester(a.view, 1080, 700)
 	tt.SetSystemMenus(true)
-	if err := tt.Click("乙邮箱 账户菜单"); err != nil {
+	if err := tt.Click("b@example.org 账户菜单"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	if err := tt.ChooseMenuItem("刷新"); err != nil {
@@ -1183,7 +1268,7 @@ func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
 		t.Fatal("new mail must start from the inbox's account", opened)
 	}
 	// Browsing another mailbox in the main window must not touch the draft.
-	if err := tt.Click("乙邮箱"); err != nil {
+	if err := tt.Click("b@example.org"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	waitUI(t, tt, "main inbox should switch to the other account", func() bool { return a.Box.Peek().Account.ID == acB.ID })
@@ -1541,14 +1626,7 @@ func TestListDensityAndPreview(t *testing.T) {
 	}
 	// Changing density in settings and returning keeps the chosen mail and
 	// the visible range.
-	click := func(label string) {
-		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err, tt.Texts())
-		}
-	}
-	click("设置")
-	st := h.lastTester()
+	_, st := openSettingsWindow(t, tt, h)
 	settingsClick := func(label string) {
 		t.Helper()
 		if err := st.Click(label); err != nil {
@@ -1558,7 +1636,7 @@ func TestListDensityAndPreview(t *testing.T) {
 	settingsClick("阅读与外观")
 	settingsClick("列表密度")
 	settingsClick("紧凑（两行）")
-	settingsClick("完成")
+	settingsClick("关闭窗口")
 	tt.Frame()
 	tt.Frame()
 	topAfter := -1
@@ -1590,15 +1668,7 @@ func TestPreferencesSettings(t *testing.T) {
 	var applied []string
 	a.applyTheme = func(v string) { applied = append(applied, v) }
 	tt := ui.NewTester(a.view, 1200, 750)
-	click := func(label string) {
-		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err, tt.Texts())
-		}
-	}
-	click("设置")
-	settingsWin := h.last()
-	stt := h.lastTester()
+	settingsWin, stt := openSettingsWindow(t, tt, h)
 	settingsClick := func(label string) {
 		t.Helper()
 		if err := stt.Click(label); err != nil {
@@ -1610,7 +1680,7 @@ func TestPreferencesSettings(t *testing.T) {
 		t.Fatal(stt.Texts())
 	}
 	capture(t, stt, "settings-appearance")
-	before, ok := stt.Find("设置")
+	before, ok := stt.Find("列表密度")
 	if !ok {
 		t.Fatal(stt.Texts())
 	}
@@ -1625,7 +1695,7 @@ func TestPreferencesSettings(t *testing.T) {
 	if a.TextSize.Peek() != textSizeLarge {
 		t.Fatal("text size preference", a.TextSize.Peek())
 	}
-	after, ok := stt.Find("设置")
+	after, ok := stt.Find("列表密度")
 	if !ok || after.H <= before.H {
 		t.Fatal("heading did not follow the font size preference", before, after)
 	}
@@ -1636,10 +1706,17 @@ func TestPreferencesSettings(t *testing.T) {
 	if a.Appearance.Peek() != appearanceDark || len(applied) != 1 || applied[0] != appearanceDark {
 		t.Fatal("appearance preference", a.Appearance.Peek(), applied)
 	}
-	// Selecting an account returns to its detail.
-	settingsClick("主邮箱")
-	if a.PrefsOpen.Peek() || !stt.HasText("账户设置") {
-		t.Fatal("account selection from preferences", stt.Texts())
+	// Account management lives in its own window and leaves these tabs open.
+	accountsWin, accountsTester := openAccountsWindow(t, tt, h)
+	if a.SettingsID.Peek() != ac.ID || !accountsTester.HasText("保存更改") || !accountsTester.HasText("main@example.org") {
+		t.Fatal("account management did not open on the current account", accountsTester.Texts())
+	}
+	if settingsWin.IsDestroyed() || !a.settingsOpen() || !a.PrefsOpen.Peek() || !stt.HasText("列表密度") {
+		t.Fatal("opening account management disturbed the settings window", stt.Texts())
+	}
+	settingsClick("关闭窗口")
+	if !settingsWin.IsDestroyed() || a.settingsOpen() || accountsWin.IsDestroyed() || !a.accountsOpen() {
+		t.Fatal("closing settings must leave account management open")
 	}
 	if err := a.saveLayout(); err != nil {
 		t.Fatal(err)
@@ -1664,8 +1741,8 @@ func TestPreferencesSettings(t *testing.T) {
 	if broken.SideWidth.Peek() != 200 || broken.ListWidth.Peek() != 320 || broken.Density.Peek() != densityComfortable || broken.Appearance.Peek() != appearanceSystem || broken.TextSize.Peek() != textSizeStandard {
 		t.Fatal("invalid preferences were accepted")
 	}
-	if settingsWin.IsDestroyed() || !stt.HasText("账户设置") {
-		t.Fatal("settings window should still show the selected account")
+	if !accountsTester.HasText("保存更改") || !accountsTester.HasText("main@example.org") {
+		t.Fatal("account management window should still show the selected account")
 	}
-	checkClean(t, tt, stt)
+	checkClean(t, tt, stt, accountsTester)
 }

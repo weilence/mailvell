@@ -39,13 +39,19 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		})
 	case mailsync.FolderUpdateEvent:
 		ac := e.Account
-		folder, items, more, folderListErr := e.Folder, e.Items, e.More, e.FolderListErr
+		folder, items, more, loadMore, folderListErr := e.Folder, e.Items, e.More, e.LoadMore, e.FolderListErr
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(ac.ID)
 			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
 				return
 			}
 			if a.showFolder(current, folder, a.directories[current.ID], items, more) {
+				if loadMore {
+					a.MoreLoading.Set(false)
+				}
+				if loadMore || !more {
+					a.MoreError.Set("")
+				}
 				if folderListErr != nil {
 					a.SyncFailed.Set(true)
 					a.setStatus(statusPlain, "同步完成，"+folderListFailureText(folderListErr))
@@ -56,7 +62,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			}
 		})
 	case mailsync.FolderErrorEvent:
-		ac, folder, err, folderListErr := e.Account, e.Folder, e.Err, e.FolderListErr
+		ac, folder, err, loadMore, folderListErr := e.Account, e.Folder, e.Err, e.LoadMore, e.FolderListErr
 		if err == nil {
 			return
 		}
@@ -69,9 +75,15 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			if box.Account.ID != ac.ID || box.Folder != folder {
 				return
 			}
-			msg := "同步失败 · " + err.Error()
-			if folderListErr != nil && !strings.Contains(msg, folderListErr.Error()) {
-				msg += "；" + folderListFailureText(folderListErr)
+			detail := err.Error()
+			if folderListErr != nil && !strings.Contains(detail, folderListErr.Error()) {
+				detail += "；" + folderListFailureText(folderListErr)
+			}
+			msg := "同步失败 · " + detail
+			if loadMore {
+				a.MoreLoading.Set(false)
+				a.MoreError.Set(detail)
+				msg = "加载更早邮件失败 · " + detail
 			}
 			a.SyncFailed.Set(true)
 			a.setStatus(statusSyncFailed, msg)

@@ -30,6 +30,7 @@ type FolderUpdateEvent struct {
 	Folder        string
 	Items         []mc.Summary
 	More          bool
+	LoadMore      bool
 	FolderListErr error
 }
 
@@ -38,6 +39,7 @@ type FolderErrorEvent struct {
 	Account       mc.Account
 	Folder        string
 	Err           error
+	LoadMore      bool
 	FolderListErr error
 }
 

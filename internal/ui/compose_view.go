@@ -44,7 +44,7 @@ func (v *View) composerWindow(c *Composer) {
 func (v *View) composerWindowBar(c *Composer) {
 	ui.Row().Style(wide, s.Height(36), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().DragWindow().Style(grow, s.Height(s.Fill), s.PaddingLeft(14), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Icon(mailIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
+			ui.Image(appIconBitmap).Label("Mailvell 图标").Style(s.Width(18), s.Height(18))
 			ui.Text(c.WindowTitle()).Style(v.font(15), s.FontWeight(s.Bold))
 		})
 		ui.Button("").Label("最小化").Tooltip("最小化").Style(flat, s.Width(46), s.Height(s.Fill), s.Radius(0)).OnClick(func() {

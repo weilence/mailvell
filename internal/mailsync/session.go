@@ -97,7 +97,7 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 				w.recordFoldersFailure(err, at)
 				w.coord.emit(FolderListErrorEvent{Account: ac, Err: err})
 			}
-			w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err})
+			w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err, LoadMore: req.more})
 			return
 		}
 	}
@@ -126,13 +126,13 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 			w.dropSession()
 		}
 		w.recordFailure(folder, err, at)
-		w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err, FolderListErr: folderListErr})
+		w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err, LoadMore: req.more, FolderListErr: folderListErr})
 		return
 	}
 	w.recordSuccess(folder, at)
 	w.setLoaded(folder, len(update.items))
 	w.coord.emit(FolderUpdateEvent{
-		Account: ac, Folder: folder, Items: update.items, More: update.more, FolderListErr: folderListErr,
+		Account: ac, Folder: folder, Items: update.items, More: update.more, LoadMore: req.more, FolderListErr: folderListErr,
 	})
 	if !req.more {
 		w.enqueuePrefetch(ac, folder, update.items)

@@ -1,0 +1,66 @@
+package app
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mailsync"
+	view "github.com/weilence/mailvell/internal/ui"
+)
+
+func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
+	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	defer a.stopSync()
+	first := mc.Summary{UID: 2, Validity: 1, Subject: "最新一封"}
+	a.Box.Set(&view.Mailbox{
+		Account: ac, Folder: "INBOX", More: true,
+		Folders: []mc.Folder{{Name: "INBOX", Selectable: true}},
+		Items:   []mc.Summary{first},
+	})
+	tt := ui.NewTester(a.view, 1200, 750)
+	a.handleSyncEvent(mailsync.FolderErrorEvent{
+		Account: ac, Folder: "INBOX", Err: errors.New("IMAP 断开"), LoadMore: true,
+	})
+	waitUI(t, tt, "older page failure appears", func() bool { return a.MoreError.Peek() == "IMAP 断开" })
+	if a.MoreLoading.Peek() || !strings.Contains(a.Status.Peek(), "加载更早邮件失败 · IMAP 断开") {
+		t.Fatal(a.MoreLoading.Peek(), a.MoreError.Peek(), a.Status.Peek())
+	}
+	if !tt.HasText("加载更早邮件失败 · IMAP 断开") {
+		t.Fatal(tt.Texts())
+	}
+	if _, ok := tt.Find("重试加载"); !ok {
+		t.Fatal("a failed older page should offer a retry", tt.Texts())
+	}
+	older := []mc.Summary{first, {UID: 1, Validity: 1, Subject: "更早的一封"}}
+	a.handleSyncEvent(mailsync.FolderUpdateEvent{
+		Account: ac, Folder: "INBOX", Items: older, More: true, LoadMore: true,
+	})
+	waitUI(t, tt, "older page applied", func() bool {
+		b := a.Box.Peek()
+		return !a.MoreLoading.Peek() && len(b.Items) == 2 && b.More && a.MoreError.Peek() == ""
+	})
+	if _, ok := tt.Find("重试加载"); ok || tt.HasText("正在加载更早邮件…") {
+		t.Fatal("loading and retry prompts should clear after success", tt.Texts())
+	}
+	a.handleSyncEvent(mailsync.FolderErrorEvent{
+		Account: ac, Folder: "INBOX", Err: errors.New("连接超时"), LoadMore: true,
+	})
+	waitUI(t, tt, "second failure appears", func() bool { return a.MoreError.Peek() == "连接超时" })
+	// With the coordinator stopped, clicking retry only exercises the UI
+	// request state and cannot reach a real server.
+	a.syncs.Stop()
+	if err := tt.Click("重试加载"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	if !a.MoreLoading.Peek() || a.MoreError.Peek() != "" || !tt.HasText("正在加载更早邮件…") {
+		t.Fatal(a.MoreLoading.Peek(), a.MoreError.Peek(), tt.Texts())
+	}
+	if _, ok := tt.Find("重试加载"); ok {
+		t.Fatal("retry should give way to the loading prompt", tt.Texts())
+	}
+	checkClean(t, tt)
+}

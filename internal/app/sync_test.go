@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 type syncEnv struct {
@@ -651,9 +651,10 @@ func TestLoadMorePagesThroughBackgroundWorker(t *testing.T) {
 		b := env.app.Box.Peek()
 		return len(b.Items) == 100 && b.More && b.Items[0].UID == 150 && env.tt.HasText("Mail 150")
 	})
-	if err := env.tt.Click("加载更早邮件"); err != nil {
-		t.Fatal(err, env.tt.Texts())
+	if _, ok := env.tt.Find("加载更早邮件"); ok {
+		t.Fatal("an idle list must not show a permanent load-more button")
 	}
+	env.tt.Scroll(ui.Point{X: 360, Y: 400}, 0, 10000)
 	waitUI(t, env.tt, "older page loaded", func() bool {
 		b := env.app.Box.Peek()
 		return len(b.Items) == 150 && !b.More && b.Items[149].UID == 1 &&
