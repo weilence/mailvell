@@ -32,16 +32,16 @@ func (a *app) reader() {
 	pane.Children(func() {
 		ui.Dynamic(func() {
 			if len(a.config.Get().Accounts) == 0 {
-				ui.Text("欢迎使用 Mailvell").Style(heading)
-				ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(muted, wide)
+				ui.Text("欢迎使用 Mailvell").Style(a.heading())
+				ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(a.muted(), wide)
 				ui.PrimaryButton("添加邮箱").OnClick(func() { a.switchMode("添加邮箱") })
 				return
 			}
 			current := selected.Get()
 			b, k, j := current.box, current.key, current.index
 			if j < 0 {
-				ui.Text("选择一封邮件").Style(heading)
-				ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(muted)
+				ui.Text("选择一封邮件").Style(a.heading())
+				ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(a.muted())
 				return
 			}
 			r := b.Items[j]
@@ -56,17 +56,17 @@ func (a *app) reader() {
 						inline.inlineView()
 						ui.Divider()
 					}
-					ui.Text(title(r.Subject)).Style(heading, wide).Selectable()
+					ui.Text(title(r.Subject)).Style(a.heading(), wide).Selectable()
 					ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
 						ui.Text(r.From).Style(grow, s.FontWeight(s.Bold)).Selectable()
-						ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Style(muted)
+						ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Style(a.muted())
 					})
-					recipients(r)
+					a.recipients(r)
 					ui.Divider()
 					if !ready {
 						ui.DynamicOn(func() bool { return a.status.Get() == "读取邮件…" }, func(loading bool) {
 							if loading {
-								ui.Text("正在读取正文…").Style(muted)
+								ui.Text("正在读取正文…").Style(a.muted())
 								return
 							}
 							ui.Button("读取正文").Disabled(a.locked).OnClick(func() { a.read(k) })
@@ -76,14 +76,14 @@ func (a *app) reader() {
 					for _, file := range m.Attachments {
 						ui.Button("另存为 · " + file.Name).Style(s.MaxWidth(s.Fill)).Tooltip(file.Name).OnClick(func() { a.saveFile(file) })
 					}
-					ui.Text(m.Body).Style(wide, s.FontSize(16)).Selectable()
+					ui.Text(m.Body).Style(wide, a.font(16)).Selectable()
 				})
 			})
 		})
 	})
 }
 
-func recipients(r mc.Summary) {
+func (a *app) recipients(r mc.Summary) {
 	if r.To == "" && r.Cc == "" {
 		return
 	}
@@ -97,20 +97,20 @@ func recipients(r mc.Summary) {
 				return "抄送  " + r.Cc
 			}
 			return "收件人  " + r.To
-		}).Style(muted, grow, s.MaxLines(1))
+		}).Style(a.muted(), grow, s.MaxLines(1))
 		ui.Button(func() string {
 			if expanded.Get() {
 				return "收起"
 			}
 			return "详情"
-		}).Style(flat, muted).OnClick(func() { expanded.Set(!expanded.Peek()) })
+		}).Style(flat, a.muted()).OnClick(func() { expanded.Set(!expanded.Peek()) })
 	})
 	ui.Show(expanded.Get, func() {
 		if r.To != "" {
-			ui.Text("收件人  "+r.To).Style(wide, muted).Selectable()
+			ui.Text("收件人  "+r.To).Style(wide, a.muted()).Selectable()
 		}
 		if r.Cc != "" {
-			ui.Text("抄送  "+r.Cc).Style(wide, muted).Selectable()
+			ui.Text("抄送  "+r.Cc).Style(wide, a.muted()).Selectable()
 		}
 	})
 }

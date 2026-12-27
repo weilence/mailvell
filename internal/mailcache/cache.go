@@ -36,7 +36,7 @@ var errSchema = errors.New("unsupported cache schema")
 // OpenCurrent keeps incompatible caches (including unsaved sent copies)
 // separate from this build's index and message files.
 func OpenCurrent(dir string) (*Cache, error) {
-	separate := filepath.Join(dir, "cache-v1")
+	separate := filepath.Join(dir, "cache-v2")
 	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
 		return Open(separate)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -73,7 +73,7 @@ func initSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v != 0 && v != 1 {
+	if v != 0 && v != 2 {
 		return fmt.Errorf("%w %d", errSchema, v)
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
@@ -87,7 +87,7 @@ func initSchema(db *sql.DB) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v == 1 {
+	if v == 2 {
 		return tx.Commit()
 	}
 	if v != 0 {
@@ -107,6 +107,7 @@ func initSchema(db *sql.DB) error {
  CREATE TABLE messages (
  scope TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
  summary BLOB NOT NULL, hash TEXT REFERENCES objects(hash) ON DELETE SET NULL,
+ preview TEXT NOT NULL DEFAULT '', has_attachments INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(scope,folder,validity,uid)
  ) WITHOUT ROWID;
  CREATE INDEX by_uid ON messages(scope,folder,uid DESC);
@@ -115,7 +116,7 @@ func initSchema(db *sql.DB) error {
  id TEXT PRIMARY KEY, scope TEXT NOT NULL, identity_id TEXT NOT NULL,
  created INTEGER NOT NULL, raw BLOB NOT NULL
  );
- PRAGMA user_version=1;`)
+ PRAGMA user_version=2;`)
 	if err != nil {
 		return err
 	}
@@ -160,7 +161,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	if err != nil {
 		return p, err
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT summary,hash IS NOT NULL FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?", key, folder, limit+1, offset)
+	rows, err := c.db.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?", key, folder, limit+1, offset)
 	if err != nil {
 		return p, err
 	}
@@ -172,13 +173,15 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		}
 		var s mc.Summary
 		var cached bool
-		if err = rows.Scan(&data, &cached); err != nil {
+		var hasAttachments bool
+		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments); err != nil {
 			return p, err
 		}
 		if err = json.Unmarshal(data, &s); err != nil {
 			return p, err
 		}
 		s.Cached = cached
+		s.HasAttachments = hasAttachments
 		p.Items = append(p.Items, s)
 	}
 	return p, rows.Err()

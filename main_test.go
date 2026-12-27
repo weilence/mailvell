@@ -344,6 +344,12 @@ func testInboxAction(t *testing.T, action string) {
 		return
 	}
 	wait("已加载 1 封    ·    可离线阅读 1 封")
+	if item := a.box.Peek().Items[0]; item.Preview != "Local message" || item.HasAttachments {
+		t.Fatalf("prefetched preview metadata missing: %+v", item)
+	}
+	if !tt.HasText("Local message") {
+		t.Fatal("cached preview is not shown in the list", tt.Texts())
+	}
 	if !slices.Contains(tt.Texts(), "1") {
 		t.Fatal("missing server unread count", a.box.Peek().Folders)
 	}
@@ -1258,4 +1264,206 @@ func TestInlineReply(t *testing.T) {
 		waitUI(t, tt, "reply closes after retry", func() bool { return a.inline.Peek() == nil })
 		checkClean(t, tt)
 	})
+}
+
+func TestListDensityAndPreview(t *testing.T) {
+	ac := mc.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
+	for j := 0; j < 200; j++ {
+		s := mc.Summary{UID: imap.UID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("主体 %03d", j), From: "June <june@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0}
+		if j%2 == 0 {
+			s.Preview = fmt.Sprintf("预览 %03d", j)
+		}
+		if j%3 == 0 {
+			s.HasAttachments = true
+		}
+		if j%5 == 0 {
+			s.Cached = true
+		}
+		b.Items = append(b.Items, s)
+	}
+	a.box.Set(b)
+	a.chosen.Set(b.key(b.Items[0]))
+	a.message.Set(&mc.Message{Summary: b.Items[0], Body: "正文内容"})
+	tt := ui.NewTester(a.view, 1200, 750)
+	if a.density.Peek() != densityComfortable {
+		t.Fatal("default density", a.density.Peek())
+	}
+	if !tt.HasText("预览 000") || !slices.Contains(tt.Texts(), "含附件") || !slices.Contains(tt.Texts(), "可离线阅读") {
+		t.Fatal("comfortable rows should show the cached preview and markers", tt.Texts())
+	}
+	capture(t, tt, "inbox-comfortable")
+	inList := func(subject string) bool {
+		r, ok := tt.Find(subject)
+		return ok && r.X < 560 && r.X+r.W <= 565
+	}
+	tt.Scroll(ui.Point{X: 400, Y: 300}, 0, 360)
+	tt.Frame()
+	top := -1
+	for j := range b.Items {
+		if inList(b.Items[j].Subject) {
+			top = j
+			break
+		}
+	}
+	if top <= 0 {
+		t.Fatal("list did not scroll or rows stopped being virtual", top)
+	}
+	chosen := a.chosen.Peek()
+	// Compact rows hide the preview line but keep selection, the visible
+	// range and the attachment marker.
+	a.density.Set(densityCompact)
+	tt.Frame()
+	tt.Frame()
+	topCompact := -1
+	for j := range b.Items {
+		if inList(b.Items[j].Subject) {
+			topCompact = j
+			break
+		}
+	}
+	if topCompact != top || a.chosen.Peek() != chosen {
+		t.Fatal("density switch moved the list or changed selection", top, topCompact, a.chosen.Peek(), chosen)
+	}
+	if tt.HasText("预览 ") {
+		t.Fatal("compact rows should not show previews", tt.Texts())
+	}
+	if !slices.Contains(tt.Texts(), "含附件") {
+		t.Fatal("attachment marker missing in compact rows", tt.Texts())
+	}
+	capture(t, tt, "inbox-compact-density")
+	// Comfortable rows restore the third line at the same place.
+	a.density.Set(densityComfortable)
+	tt.Frame()
+	tt.Frame()
+	topBack := -1
+	for j := range b.Items {
+		if inList(b.Items[j].Subject) {
+			topBack = j
+			break
+		}
+	}
+	if topBack != top || a.chosen.Peek() != chosen {
+		t.Fatal("density switch back moved the list or selection", top, topBack, a.chosen.Peek(), chosen)
+	}
+	foundPreview := false
+	for j := top; j < len(b.Items) && j < top+15; j++ {
+		if j%2 == 0 && inList(b.Items[j].Subject) && tt.HasText(fmt.Sprintf("预览 %03d", j)) {
+			foundPreview = true
+		}
+	}
+	if !foundPreview {
+		t.Fatal("comfortable rows lost their preview after switching", top, tt.Texts())
+	}
+	// Changing density in settings and returning keeps the chosen mail and
+	// the visible range.
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("设置")
+	click("阅读与外观")
+	click("列表密度")
+	click("紧凑（两行）")
+	click("完成")
+	tt.Frame()
+	tt.Frame()
+	topAfter := -1
+	for j := range b.Items {
+		if inList(b.Items[j].Subject) {
+			topAfter = j
+			break
+		}
+	}
+	if topAfter != top || a.chosen.Peek() != chosen || a.density.Peek() != densityCompact {
+		t.Fatal("density from settings lost the list position or selection", top, topAfter, a.chosen.Peek(), chosen, a.density.Peek())
+	}
+	a.textSize.Set(textSizeLargest)
+	tt.Frame()
+	capture(t, tt, "inbox-large")
+	tt.SetDark(true)
+	capture(t, tt, "inbox-dark")
+	checkClean(t, tt)
+}
+
+func TestPreferencesSettings(t *testing.T) {
+	dir := t.TempDir()
+	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json")}
+	ac := mc.Account{ID: "a", Name: "主邮箱", Email: "main@example.org"}
+	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	a := newApp(st, cfg)
+	a.box.Set(&mailbox{Account: ac, Folder: "INBOX"})
+	var applied []string
+	a.applyTheme = func(v string) { applied = append(applied, v) }
+	tt := ui.NewTester(a.view, 1200, 750)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("设置")
+	click("阅读与外观")
+	if !a.prefsOpen.Peek() || !tt.HasText("列表密度") || !tt.HasText("字号") || !tt.HasText("主题") {
+		t.Fatal(tt.Texts())
+	}
+	capture(t, tt, "settings-appearance")
+	before, ok := tt.Find("设置")
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	click("列表密度")
+	click("紧凑（两行）")
+	if a.density.Peek() != densityCompact {
+		t.Fatal("density preference", a.density.Peek())
+	}
+	click("字号")
+	click("较大")
+	tt.Frame()
+	if a.textSize.Peek() != textSizeLarge {
+		t.Fatal("text size preference", a.textSize.Peek())
+	}
+	after, ok := tt.Find("设置")
+	if !ok || after.H <= before.H {
+		t.Fatal("heading did not follow the font size preference", before, after)
+	}
+	capture(t, tt, "settings-appearance-large")
+	click("主题")
+	click("深色")
+	tt.Frame()
+	if a.appearance.Peek() != appearanceDark || len(applied) != 1 || applied[0] != appearanceDark {
+		t.Fatal("appearance preference", a.appearance.Peek(), applied)
+	}
+	// Selecting an account returns to its detail.
+	click("主邮箱")
+	if a.prefsOpen.Peek() || !tt.HasText("账户设置") {
+		t.Fatal("account selection from preferences", tt.Texts())
+	}
+	if err := a.saveLayout(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newApp(st, cfg)
+	if reopened.density.Peek() != densityComfortable || reopened.appearance.Peek() != appearanceSystem || reopened.textSize.Peek() != textSizeStandard {
+		t.Fatal("preference defaults changed")
+	}
+	reopened.loadLayout()
+	if reopened.density.Peek() != densityCompact || reopened.appearance.Peek() != appearanceDark || reopened.textSize.Peek() != textSizeLarge {
+		t.Fatal("preferences were not restored", reopened.density.Peek(), reopened.appearance.Peek(), reopened.textSize.Peek())
+	}
+	if themeSource(appearanceLight) != mygo.ThemeLight || themeSource(appearanceDark) != mygo.ThemeDark || themeSource(appearanceSystem) != mygo.ThemeSystem {
+		t.Fatal("theme source mapping")
+	}
+	// Unknown stored values fall back to the defaults without losing widths.
+	if err := os.WriteFile(filepath.Join(dir, "layout.json"), []byte(`{"Sidebar":200,"List":320,"Density":"未知","Appearance":"紫","TextSize":"巨"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	broken := newApp(st, cfg)
+	broken.loadLayout()
+	if broken.sideWidth.Peek() != 200 || broken.listWidth.Peek() != 320 || broken.density.Peek() != densityComfortable || broken.appearance.Peek() != appearanceSystem || broken.textSize.Peek() != textSizeStandard {
+		t.Fatal("invalid preferences were accepted")
+	}
+	checkClean(t, tt)
 }

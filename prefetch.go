@@ -48,6 +48,14 @@ func (a *app) prefetch(b mailbox) {
 			done[b.key(s)] = true
 			return nil
 		})
+		meta := map[key]mc.Summary{}
+		if len(done) > 0 {
+			if page, e := a.disk.Load(ctx, b.Account, b.Folder, 0, len(b.Items)); e == nil {
+				for _, s := range page.Items {
+					meta[b.key(s)] = s
+				}
+			}
+		}
 		window.Post(func() {
 			if ctx.Err() != nil {
 				return
@@ -61,8 +69,14 @@ func (a *app) prefetch(b mailbox) {
 			if len(done) > 0 {
 				next.Items = append([]mc.Summary(nil), next.Items...)
 				for j, s := range next.Items {
-					if done[next.key(s)] {
-						next.Items[j].Cached = true
+					k := next.key(s)
+					if !done[k] {
+						continue
+					}
+					next.Items[j].Cached = true
+					if m, ok := meta[k]; ok {
+						next.Items[j].Preview = m.Preview
+						next.Items[j].HasAttachments = m.HasAttachments
 					}
 				}
 				a.publish(&next)

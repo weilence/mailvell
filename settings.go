@@ -34,6 +34,7 @@ func (a *app) openSettings(id string) {
 		}
 	}
 	a.settingsID.Set(id)
+	a.prefsOpen.Set(false)
 	a.enterMode("设置", "")
 }
 
@@ -76,17 +77,22 @@ func (a *app) refreshAccount(ac mc.Account) {
 func (a *app) settings() {
 	ui.Column().Style(wide, grow, s.Padding(24), s.Gap(16)).Children(func() {
 		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-			ui.Text("设置").Style(heading, grow)
+			ui.Text("设置").Style(a.heading(), grow)
 			ui.Button("完成").Disabled(a.locked).OnClick(func() { a.switchMode("") })
 		})
 		ui.Row().Style(wide, grow, s.Gap(16), s.MinHeight(0)).Children(func() {
 			a.settingsAccounts()
 			ui.Column().Style(grow, s.Height(s.Fill), s.Padding(24), s.Gap(14), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-				ui.DynamicOn(a.settingsID.Get, func(string) {
+				ui.Dynamic(func() {
+					if a.prefsOpen.Get() {
+						a.preferenceSettings()
+						return
+					}
+					_ = a.settingsID.Get()
 					ac, ok := a.settingsAccount()
 					if !ok {
-						ui.Text("还没有邮箱账户").Style(heading)
-						ui.Text("添加邮箱后，可以在这里管理收信、发信和独立发件身份。").Style(muted, wide)
+						ui.Text("还没有邮箱账户").Style(a.heading())
+						ui.Text("添加邮箱后，可以在这里管理收信、发信和独立发件身份。").Style(a.muted(), wide)
 						ui.PrimaryButton("添加邮箱").Disabled(a.locked).OnClick(func() {
 							a.enterMode("添加邮箱", "设置")
 						})
@@ -102,27 +108,44 @@ func (a *app) settings() {
 func (a *app) settingsAccounts() {
 	item := s.Of(flat, wide, s.Justify(s.Start), s.Height(48), s.PaddingX(10))
 	ui.Column().Style(s.Width(232), s.Height(s.Fill), s.Padding(10), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-		ui.Text("邮箱账户").Style(muted, s.PaddingX(10), s.PaddingY(6))
+		ui.Dynamic(func() {
+			el := ui.Button("").Label("阅读与外观").Tooltip("列表密度、字号与主题").Style(item).Disabled(a.locked).OnClick(func() {
+				a.prefsOpen.Set(true)
+			})
+			if a.prefsOpen.Get() {
+				el.Style(active)
+			}
+			el.Children(func() {
+				ui.Column().Style(grow, s.Gap(0)).Children(func() {
+					ui.Text("阅读与外观").Style(wide, s.MaxLines(1))
+					ui.Text("列表密度、字号与主题").Style(a.muted(), wide, s.MaxLines(1))
+				})
+			})
+		})
+		ui.Divider()
+		ui.Text("邮箱账户").Style(a.muted(), s.PaddingX(10), s.PaddingY(6))
 		ui.ScrollView().Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(2)).Children(func() {
 				ui.Dynamic(func() {
 					selected := a.settingsID.Get()
+					prefs := a.prefsOpen.Get()
 					for _, ac := range a.config.Get().Accounts {
 						el := ui.Button("").Label(accountName(ac)).Tooltip(ac.Email).Style(item).Disabled(a.locked).OnClick(func() {
 							a.settingsID.Set(ac.ID)
+							a.prefsOpen.Set(false)
 						})
-						if ac.ID == selected {
+						if ac.ID == selected && !prefs {
 							el.Style(active)
 						}
 						el.Children(func() {
 							ui.Column().Style(grow, s.Gap(0)).Children(func() {
 								ui.Text(accountName(ac)).Style(wide, s.MaxLines(1))
-								ui.Text(ac.Email).Style(muted, wide, s.MaxLines(1))
+								ui.Text(ac.Email).Style(a.muted(), wide, s.MaxLines(1))
 							})
 						})
 					}
 					if len(a.config.Get().Accounts) == 0 {
-						ui.Text("尚未添加邮箱").Style(muted, s.Padding(10))
+						ui.Text("尚未添加邮箱").Style(a.muted(), s.Padding(10))
 					}
 				})
 			})
@@ -140,9 +163,9 @@ func (a *app) settingsAccounts() {
 func (a *app) accountSettings(ac mc.Account) {
 	ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Column().Style(grow, s.Gap(3)).Children(func() {
-			ui.Text("账户设置").Style(muted)
-			ui.Text(accountName(ac)).Style(heading)
-			ui.Text(ac.Email).Style(muted, wide).Selectable()
+			ui.Text("账户设置").Style(a.muted())
+			ui.Text(accountName(ac)).Style(a.heading())
+			ui.Text(ac.Email).Style(a.muted(), wide).Selectable()
 		})
 		ui.Button("编辑邮箱").Disabled(a.locked).OnClick(func() {
 			a.editID = ac.ID
@@ -150,12 +173,12 @@ func (a *app) accountSettings(ac mc.Account) {
 		})
 	})
 	ui.Row().Style(wide, s.Gap(12)).Children(func() {
-		endpointSummary("收信", "IMAP", ac.Incoming)
-		endpointSummary("默认发信", "SMTP", ac.Outgoing)
+		a.endpointSummary("收信", "IMAP", ac.Incoming)
+		a.endpointSummary("默认发信", "SMTP", ac.Outgoing)
 	})
 	ui.Divider()
 	ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-		ui.Text("独立发件身份").Style(s.FontSize(16), s.FontWeight(s.Bold), grow)
+		ui.Text("独立发件身份").Style(a.font(16), s.FontWeight(s.Bold), grow)
 		ui.PrimaryButton("添加发件身份").Disabled(a.locked).OnClick(func() {
 			a.editID = ""
 			a.enterMode("添加发件身份", "设置")
@@ -168,8 +191,8 @@ func (a *app) accountSettings(ac mc.Account) {
 		}
 	}
 	if len(identities) == 0 {
-		ui.Text("尚未添加独立发件身份").Style(muted)
-		ui.Text("独立发件身份使用自己的发件地址和 SMTP 设置，收信继续共用当前邮箱。").Style(muted, wide)
+		ui.Text("尚未添加独立发件身份").Style(a.muted())
+		ui.Text("独立发件身份使用自己的发件地址和 SMTP 设置，收信继续共用当前邮箱。").Style(a.muted(), wide)
 		return
 	}
 	ui.ScrollView().Style(wide, grow).Children(func() {
@@ -188,14 +211,43 @@ func endpointLabel(ep mc.Endpoint) string {
 	return ep.Address()
 }
 
-func endpointSummary(label, protocol string, ep mc.Endpoint) {
+func (a *app) endpointSummary(label, protocol string, ep mc.Endpoint) {
 	ui.Column().Style(grow, s.Width(0), s.Padding(14), s.Gap(4), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
-		ui.Text(label + " · " + protocol).Style(muted)
+		ui.Text(label + " · " + protocol).Style(a.muted())
 		ui.Text(endpointLabel(ep)).Style(s.FontWeight(s.Bold), wide).Selectable()
 		if ep.Security != "" {
-			ui.Text("加密 · " + ep.Security).Style(muted)
+			ui.Text("加密 · " + ep.Security).Style(a.muted())
 		}
 	})
+}
+
+func (a *app) preferenceSettings() {
+	ui.Text("阅读与外观").Style(a.heading())
+	ui.Text("调整邮件列表密度、界面字号和主题。摘要与附件标记只取自已缓存的邮件，不会额外下载正文或改变已读状态。").Style(a.muted(), wide)
+	ui.Divider()
+	ui.Column().Style(wide, s.Gap(14), s.MaxWidth(560)).Children(func() {
+		row := func(label string, control func()) {
+			ui.Row().Style(wide, s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Text(label).Style(a.muted(), s.Width(96))
+				control()
+			})
+		}
+		row("列表密度", func() {
+			ui.SelectNamed(a.density, []string{densityComfortable, densityCompact}, func(v string) string {
+				if v == densityCompact {
+					return "紧凑（两行）"
+				}
+				return "舒适（三行，含正文摘要）"
+			}).Label("列表密度").Style(grow)
+		})
+		row("字号", func() {
+			ui.Select(a.textSize, []string{textSizeStandard, textSizeLarge, textSizeLargest}).Label("字号").Style(grow)
+		})
+		row("主题", func() {
+			ui.Select(a.appearance, []string{appearanceSystem, appearanceLight, appearanceDark}).Label("主题").Style(grow)
+		})
+	})
+	ui.Text("偏好随窗口栏宽一起保存在本机，正常退出后下次启动继续生效。").Style(a.muted(), wide)
 }
 
 func (a *app) identityRow(i mc.Identity) {
@@ -206,7 +258,7 @@ func (a *app) identityRow(i mc.Identity) {
 	ui.Row().Style(wide, s.Align(s.Center), s.Gap(10), s.Padding(12), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
 		ui.Column().Style(grow, s.Gap(3)).Children(func() {
 			ui.Text(name).Style(s.FontWeight(s.Bold), s.MaxLines(1)).Tooltip(i.Email)
-			ui.Text(i.Email+"  ·  SMTP "+endpointLabel(i.Outgoing)).Style(muted, wide).Selectable()
+			ui.Text(i.Email+"  ·  SMTP "+endpointLabel(i.Outgoing)).Style(a.muted(), wide).Selectable()
 		})
 		ui.Button("编辑发件身份").Disabled(a.locked).OnClick(func() {
 			a.editID = i.ID

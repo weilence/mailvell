@@ -37,11 +37,11 @@ func (a *app) addMailbox() {
 			return
 		}
 		a.form("添加邮箱", func() {
-			ui.Text("输入邮箱地址，自动配置收信和发信。").Style(muted)
+			ui.Text("输入邮箱地址，自动配置收信和发信。").Style(a.muted())
 			ui.Column().Style(wide, s.PaddingY(12), s.Gap(14)).Children(func() {
-				addr = field("邮件地址", "")
-				secret := field("密码 / 授权码", "")
-				name = field("显示名称（可选）", "")
+				addr = a.field("邮件地址", "")
+				secret := a.field("密码 / 授权码", "")
+				name = a.field("显示名称（可选）", "")
 				details := ui.NewSignal(false)
 				ui.Watch(addr.Get, func(v, prev string) {
 					if v != prev {
@@ -64,16 +64,16 @@ func (a *app) addMailbox() {
 							ui.Text(func() string {
 								p, _ := mc.LookupPreset(addr.Get())
 								return "收信    " + p.Incoming.Address() + "    " + p.Incoming.Security
-							}).Style(muted)
+							}).Style(a.muted())
 
 							ui.Text(func() string {
 								p, _ := mc.LookupPreset(addr.Get())
 								return "发信    " + p.Outgoing.Address() + "    " + p.Outgoing.Security
-							}).Style(muted)
+							}).Style(a.muted())
 						})
 					})
 				})
-				ui.Text("验证时以只读方式打开收件箱，不发送邮件。验证成功后将凭证保存到系统钥匙串。").Style(muted, wide)
+				ui.Text("验证时以只读方式打开收件箱，不发送邮件。验证成功后将凭证保存到系统钥匙串。").Style(a.muted(), wide)
 				ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Button("手动设置").OnClick(func() { secret.Set(""); a.status.Set(""); manual.Set(true) })
 					ui.Column().Style(grow)

@@ -30,7 +30,9 @@ type Folder struct {
 }
 
 type Summary struct {
-	Cached                                            bool `json:"-"`
+	Cached                                            bool   `json:"-"`
+	Preview                                           string `json:"-"`
+	HasAttachments                                    bool   `json:"-"`
 	UID                                               imap.UID
 	Validity                                          uint32
 	Parent, To, Cc, Subject, From, ReplyTo, MessageID string

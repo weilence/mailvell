@@ -53,6 +53,11 @@ func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	if len(raw) == 0 || len(raw) > mc.MaxMessageSize {
 		return errors.New("invalid message size")
 	}
+	preview, hasAttachments := "", false
+	if msg, err := mc.DecodeMessage(s, raw); err == nil {
+		preview = mc.PreviewText(msg.Body)
+		hasAttachments = len(msg.Attachments) > 0
+	}
 	hash := digest(raw)
 	path, err := c.path(hash)
 	if err != nil {
@@ -100,7 +105,7 @@ func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE messages SET hash=? WHERE scope=? AND folder=? AND validity=? AND uid=?", hash, scope(a), folder, s.Validity, s.UID)
+	res, err := tx.ExecContext(ctx, "UPDATE messages SET hash=?, preview=?, has_attachments=? WHERE scope=? AND folder=? AND validity=? AND uid=?", hash, preview, hasAttachments, scope(a), folder, s.Validity, s.UID)
 	if err != nil {
 		return err
 	}

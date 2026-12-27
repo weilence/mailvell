@@ -513,6 +513,7 @@ func (a *app) askDiscardInline(next func()) {
 
 func (c *composer) windowView() {
 	ui.OnCleanup(func() { c.closed = true })
+	ui.Watch(c.app.textSize.Get, func(_, _ string) { c.app.applyTextTheme(ui.Current()) })
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
 		c.windowBar()
 		ui.Column().Style(wide, grow, s.Padding(20, 24), s.Gap(10), s.MinHeight(0)).Children(func() {
@@ -535,7 +536,7 @@ func (c *composer) windowBar() {
 	ui.Row().Style(wide, s.Height(36), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().DragWindow().Style(grow, s.Height(s.Fill), s.PaddingLeft(14), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(mailIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
-			ui.Text(c.mode).Style(s.FontSize(15), s.FontWeight(s.Bold))
+			ui.Text(c.mode).Style(c.app.font(15), s.FontWeight(s.Bold))
 		})
 		ui.Button("").Label("最小化").Tooltip("最小化").Style(flat, s.Width(46), s.Height(s.Fill), s.Radius(0)).OnClick(func() {
 			if c.window != nil {
@@ -551,7 +552,7 @@ func (c *composer) windowBar() {
 func (c *composer) inlineView() {
 	ui.Column().Style(wide, s.Gap(10), s.Padding(16), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-			ui.Text(c.mode).Style(s.FontSize(16), s.FontWeight(s.Bold), grow)
+			ui.Text(c.mode).Style(c.app.font(16), s.FontWeight(s.Bold), grow)
 			ui.Button("放弃").Style(flat).Disabled(c.sending).OnClick(func() { c.app.discardInline() })
 		})
 		c.inputs(true)
@@ -567,11 +568,11 @@ func (c *composer) inputs(inline bool) {
 	}
 	col.Children(func() {
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text("发件人").Style(muted, s.Width(60))
+			ui.Text("发件人").Style(c.app.muted(), s.Width(60))
 			ui.Select(c.from, c.labels).Label("发件人").Style(grow)
 		})
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text("收件人").Style(muted, s.Width(60))
+			ui.Text("收件人").Style(c.app.muted(), s.Width(60))
 			ui.TextInput(c.to).Placeholder("多个地址用逗号分隔").Label("收件人").Style(grow)
 			ui.Button(func() string {
 				if c.ccOpen.Get() {
@@ -598,14 +599,14 @@ func (c *composer) inputs(inline bool) {
 
 func (c *composer) textRow(label string, sig *ui.Signal[string]) {
 	ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(muted, s.Width(60))
+		ui.Text(label).Style(c.app.muted(), s.Width(60))
 		ui.TextInput(sig).Label(label).Style(grow)
 	})
 }
 
 func (c *composer) errorBanner() {
 	ui.Show(func() bool { return c.failure.Get() != "" }, func() {
-		ui.Text(c.failure).Style(wide, s.TextColor(s.Palette.Danger), s.FontSize(13)).Selectable()
+		ui.Text(c.failure).Style(wide, s.TextColor(s.Palette.Danger), c.app.font(13)).Selectable()
 	})
 }
 
@@ -618,7 +619,7 @@ func (c *composer) actions() {
 				names = append(names, f.Name)
 			}
 			return strings.Join(names, "，")
-		}).Style(muted, grow, s.MaxLines(2))
+		}).Style(c.app.muted(), grow, s.MaxLines(2))
 		ui.Show(func() bool { return len(*c.attachments.Get()) > 0 }, func() {
 			ui.Button("清空附件").Disabled(c.sending).OnClick(func() {
 				empty := []mc.Attachment{}

@@ -122,6 +122,12 @@ type app struct {
 	discardAction        func()
 	allowMainClose       bool
 	readerScroll         *ui.ScrollState
+	listScroll           *ui.ScrollState
+	density              *ui.Signal[string]
+	appearance           *ui.Signal[string]
+	textSize             *ui.Signal[string]
+	prefsOpen            *ui.Signal[bool]
+	applyTheme           func(string)
 	deliverMail          func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
 	openComposer         func(*composer)
 }
@@ -160,6 +166,16 @@ func newApp(st mc.Store, c mc.Config) *app {
 		pending:     ui.NewSignal[*copyJob](nil),
 		inline:      ui.NewSignal[*composer](nil),
 		discard:     ui.NewSignal(false),
+		listScroll:  ui.NewScrollState(),
+		density:     ui.NewSignal(defaultDensity),
+		appearance:  ui.NewSignal(defaultAppearance),
+		textSize:    ui.NewSignal(defaultTextSize),
+		prefsOpen:   ui.NewSignal(false),
+	}
+	a.applyTheme = func(v string) {
+		if mygo.App.IsReady() {
+			mygo.Theme.SetSource(themeSource(v))
+		}
 	}
 	a.deliverMail = a.deliverMessage
 	a.openComposer = a.showComposeWindow
@@ -249,6 +265,9 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	a.message.Set(nil)
 	a.query.Set("")
 	a.box.Set(b)
+	if a.listScroll != nil {
+		a.listScroll.ScrollTo(0, 0)
+	}
 	a.sync(false)
 }
 
@@ -331,16 +350,21 @@ func (a *app) sync(more bool) {
 		if a.disk != nil {
 			cacheErr = a.disk.StorePage(ctx, b.Account, b.Folder, mailcache.Page{Folders: b.Folders, Items: items, More: b.More}, !more)
 			if cacheErr == nil {
-				// Read back local availability, preserving hashes across flag refreshes.
+				// Read back local availability and preview metadata, preserving
+				// them across flag refreshes.
 				var saved mailcache.Page
 				saved, cacheErr = a.disk.Load(ctx, b.Account, b.Folder, 0, len(b.Items))
 				if cacheErr == nil {
-					cached := map[key]bool{}
+					cached := map[key]mc.Summary{}
 					for _, s := range saved.Items {
-						cached[b.key(s)] = s.Cached
+						cached[b.key(s)] = s
 					}
 					for j := range b.Items {
-						b.Items[j].Cached = cached[b.key(b.Items[j])]
+						if s, ok := cached[b.key(b.Items[j])]; ok {
+							b.Items[j].Cached = s.Cached
+							b.Items[j].Preview = s.Preview
+							b.Items[j].HasAttachments = s.HasAttachments
+						}
 					}
 				}
 			}
@@ -370,6 +394,8 @@ func (a *app) read(k key) {
 	a.runProgress("读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
 		show := func(m mc.Message, status string) func() {
 			return func() {
+				m.Summary.Preview = mc.PreviewText(m.Body)
+				m.Summary.HasAttachments = len(m.Attachments) > 0
 				next := *a.box.Peek()
 				at := next.find(k)
 				if at < 0 || a.chosen.Peek() != k {
@@ -570,6 +596,7 @@ func main() {
 	}
 	a := newApp(st, cfg)
 	a.loadLayout()
+	mygo.Theme.SetSource(themeSource(a.appearance.Peek()))
 	dir, cacheErr := mailcache.DefaultDir()
 	if cacheErr == nil {
 		a.disk, cacheErr = mailcache.OpenCurrent(dir)

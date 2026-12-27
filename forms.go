@@ -10,10 +10,10 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func field(label, value string) *ui.Signal[string] {
+func (a *app) field(label, value string) *ui.Signal[string] {
 	v := ui.NewSignal(value)
 	ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(muted, s.Width(120))
+		ui.Text(label).Style(a.muted(), s.Width(120))
 		ui.TextInput(v).Password(label == "密码 / 授权码").Label(label).Style(grow)
 	})
 	return v
@@ -23,7 +23,7 @@ func (a *app) form(label string, fn func()) {
 	ui.Row().Style(wide, grow, s.Justify(s.Center)).Children(func() {
 		ui.Column().Disabled(a.locked).Style(panel, s.Width(780), s.Padding(24)).Children(func() {
 			ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-				ui.Text(label).Style(heading, grow)
+				ui.Text(label).Style(a.heading(), grow)
 				ui.Button("取消").Disabled(a.locked).OnClick(func() { a.cancelForm() })
 			})
 			fn()
@@ -35,7 +35,7 @@ type serverFields struct {
 	host, port, security, username, password *ui.Signal[string]
 }
 
-func serverPanel(protocol string, ep mc.Endpoint) serverFields {
+func (a *app) serverPanel(protocol string, ep mc.Endpoint) serverFields {
 	var f serverFields
 	ui.Column().Style(grow, s.Width(0), s.Padding(14), s.Gap(9), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
 		label := "收信"
@@ -43,11 +43,11 @@ func serverPanel(protocol string, ep mc.Endpoint) serverFields {
 			label = "发信"
 		}
 		ui.Text(label).Style(s.FontWeight(s.Bold))
-		f.host = field(protocol+" 服务器", ep.Host)
-		f.port = field(label+"端口", ep.Port)
+		f.host = a.field(protocol+" 服务器", ep.Host)
+		f.port = a.field(label+"端口", ep.Port)
 		f.security = ui.NewSignal(ep.Security)
 		ui.Select(f.security, []string{"TLS", "STARTTLS"}).Label(label + "加密").Style(wide)
-		f.username = field(label+"登录名", ep.Username)
+		f.username = a.field(label+"登录名", ep.Username)
 		f.password = ui.NewSignal("")
 		ui.TextInput(f.password).Password(true).Placeholder(label + "密码 / 授权码").Label(label + "密码").Style(wide)
 	})
@@ -70,7 +70,7 @@ func (a *app) setup(label, initialEmail, initialName string) {
 		var ok bool
 		ac, ok = a.settingsAccount()
 		if !ok {
-			a.form(label, func() { ui.Text("尚未添加邮箱账户").Style(muted) })
+			a.form(label, func() { ui.Text("尚未添加邮箱账户").Style(a.muted()) })
 			return
 		}
 	}
@@ -85,7 +85,7 @@ func (a *app) setup(label, initialEmail, initialName string) {
 				}
 			}
 			if !found {
-				a.form(label, func() { ui.Text("未找到要编辑的发件身份").Style(muted) })
+				a.form(label, func() { ui.Text("未找到要编辑的发件身份").Style(a.muted()) })
 				return
 			}
 		}
@@ -102,21 +102,21 @@ func (a *app) setup(label, initialEmail, initialName string) {
 		var addr, name *ui.Signal[string]
 		if extra {
 			ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Text("邮箱账户").Style(muted, s.Width(120))
+				ui.Text("邮箱账户").Style(a.muted(), s.Width(120))
 				ui.Text(ac.Email).Selectable().Style(grow)
 			})
-			addr = field("发件邮箱地址", target.Email)
-			name = field("显示名称（可选）", target.Name)
+			addr = a.field("发件邮箱地址", target.Email)
+			name = a.field("显示名称（可选）", target.Name)
 		} else {
-			name = field("显示名称", target.Name)
-			addr = field("邮件地址", target.Email)
+			name = a.field("显示名称", target.Name)
+			addr = a.field("邮件地址", target.Email)
 		}
 		var in, out serverFields
 		ui.Row().Style(wide, s.Gap(12)).Children(func() {
 			if !extra {
-				in = serverPanel("IMAP", target.Incoming)
+				in = a.serverPanel("IMAP", target.Incoming)
 			}
-			out = serverPanel("SMTP", target.Outgoing)
+			out = a.serverPanel("SMTP", target.Outgoing)
 		})
 		note := "登录名留空时使用邮件地址。"
 		if extra {
@@ -125,8 +125,8 @@ func (a *app) setup(label, initialEmail, initialName string) {
 		if edit && !extra {
 			note += "服务器和地址不变时，密码留空沿用已保存的凭证。"
 		}
-		ui.Text(note).Style(muted)
-		sent := field("已发送文件夹", target.SentFolder)
+		ui.Text(note).Style(a.muted())
+		sent := a.field("已发送文件夹", target.SentFolder)
 		auto := ui.NewSignal(target.ServerSaves)
 		ui.Checkbox(auto, "服务商自动保存已发送邮件，跳过 IMAP 追加")
 		ui.PrimaryButton("保存").Disabled(a.locked).OnClick(func() {

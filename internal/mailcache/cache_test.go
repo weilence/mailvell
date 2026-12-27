@@ -30,7 +30,7 @@ func must(t *testing.T, err error) {
 func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	dir := t.TempDir()
 	original := openTest(t, dir)
-	_, err := original.db.Exec("PRAGMA user_version=2")
+	_, err := original.db.Exec("PRAGMA user_version=3")
 	must(t, err)
 	must(t, original.Close())
 
@@ -158,6 +158,39 @@ func TestPaginationAndQuota(t *testing.T) {
 		t.Fatal("empty mailbox not reconciled")
 	}
 }
+func TestCachedPreviewAndAttachmentFlag(t *testing.T) {
+	ctx := t.Context()
+	c := openTest(t, t.TempDir())
+	a := mc.Account{ID: "a"}
+	s := mc.Summary{UID: 7, Validity: 3, Subject: "项目"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s}}, true))
+	raw, _, err := mc.BuildMessage(mc.Identity{Email: "a@example.org"}, mc.Draft{To: "b@example.org", Body: "第一行\n\n第二行", Attachments: []mc.Attachment{{Name: "报告.txt", Data: []byte("data")}}})
+	must(t, err)
+	must(t, c.PutBody(ctx, a, "INBOX", s, raw))
+	page, err := c.Load(ctx, a, "INBOX", 0, 10)
+	must(t, err)
+	if len(page.Items) != 1 || page.Items[0].Preview != "第一行 第二行" || !page.Items[0].HasAttachments || !page.Items[0].Cached {
+		t.Fatalf("preview metadata missing: %+v", page.Items)
+	}
+	// Refreshing summaries or flags keeps the cached preview and marker.
+	s.Seen = true
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s}}, true))
+	must(t, c.Update(ctx, a, "INBOX", s, false))
+	page, err = c.Load(ctx, a, "INBOX", 0, 10)
+	must(t, err)
+	if page.Items[0].Preview != "第一行 第二行" || !page.Items[0].HasAttachments || !page.Items[0].Seen {
+		t.Fatalf("summary refresh dropped metadata: %+v", page.Items[0])
+	}
+	// Evicting the body clears Cached but keeps the cached preview metadata.
+	c.quota = 0
+	must(t, c.trim(ctx))
+	page, err = c.Load(ctx, a, "INBOX", 0, 10)
+	must(t, err)
+	if page.Items[0].Cached || page.Items[0].Preview != "第一行 第二行" || !page.Items[0].HasAttachments {
+		t.Fatalf("eviction result: %+v", page.Items[0])
+	}
+}
+
 func TestPendingSentReopen(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()

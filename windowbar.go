@@ -14,7 +14,7 @@ var (
 	mailIcon     = glyph("M3 5 H21 V19 H3 Z M3 6 L12 13 21 6")
 )
 
-func windowBar() {
+func (a *app) windowBar() {
 	w := mygo.CurrentWindow()
 	maximized := ui.NewSignal(w != nil && w.IsMaximized())
 	if w != nil {
@@ -26,7 +26,7 @@ func windowBar() {
 	ui.Row().Style(wide, s.Height(36), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Row().DragWindow().Style(grow, s.Height(s.Fill), s.PaddingLeft(14), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(mailIcon).Style(s.FontSize(20), s.TextColor(s.Palette.Accent))
-			ui.Text("Mailvell").Style(s.FontSize(16), s.FontWeight(s.Bold))
+			ui.Text("Mailvell").Style(a.font(16), s.FontWeight(s.Bold))
 		})
 		control := func(label string, icon *ui.SVG, action func()) ui.Element {
 			el := ui.Button("").Label(label).Tooltip(label).Style(flat, s.Width(46), s.Height(s.Fill), s.Radius(0))

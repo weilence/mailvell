@@ -14,14 +14,36 @@ import (
 )
 
 var (
-	wide    = s.Width(s.Fill)
-	grow    = s.Of(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
-	full    = s.Of(wide, s.Height(s.Fill))
-	muted   = s.Of(s.TextColor(s.Palette.TextMuted), s.FontSize(13))
-	heading = s.Of(s.FontWeight(s.Bold), s.FontSize(21))
-	line    = s.Of(s.MaxLines(1), wide)
-	panel   = s.Of(s.Background(s.Palette.Surface), s.Radius(12), s.Padding(14), s.Gap(10), s.Height(s.Fill))
+	wide  = s.Width(s.Fill)
+	grow  = s.Of(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
+	full  = s.Of(wide, s.Height(s.Fill))
+	line  = s.Of(s.MaxLines(1), wide)
+	panel = s.Of(s.Background(s.Palette.Surface), s.Radius(12), s.Padding(14), s.Gap(10), s.Height(s.Fill))
 )
+
+// font returns a text size that follows the user's font preference.
+func (a *app) font(px float32) s.Attr {
+	return s.FontSize(func() float32 { return px * textSizeScale(a.textSize.Get()) })
+}
+
+func (a *app) muted() s.Attr {
+	return s.Of(s.TextColor(s.Palette.TextMuted), a.font(13))
+}
+
+func (a *app) heading() s.Attr {
+	return s.Of(s.FontWeight(s.Bold), a.font(21))
+}
+
+// applyTextTheme scales the window's default text and controls while keeping
+// the desktop's accessibility preferences.
+func (a *app) applyTextTheme(c *ui.Context) {
+	scale := textSizeScale(a.textSize.Peek())
+	light, dark := *ui.LightTheme(), *ui.DarkTheme()
+	light.FontSize *= scale
+	dark.FontSize *= scale
+	prefs := c.Preferences()
+	c.SetThemes(light.WithPreferences(prefs), dark.WithPreferences(prefs))
+}
 
 func accountName(a mc.Account) string {
 	if a.Name == "" {
@@ -77,6 +99,12 @@ func (a *app) cancelForm() {
 func (a *app) view() {
 	ui.OnCleanup(a.stop)
 	ui.OnCleanup(a.stopPrefetch)
+	ui.Watch(a.textSize.Get, func(_, _ string) { a.applyTextTheme(ui.Current()) })
+	ui.Watch(a.appearance.Get, func(v, prev string) {
+		if prev != "" && v != prev && a.applyTheme != nil {
+			a.applyTheme(v)
+		}
+	})
 	ui.Shortcut(ui.Ctrl, ui.KeyN, func() {
 		if a.mode.Peek() == "" {
 			a.newMessage()
@@ -88,7 +116,7 @@ func (a *app) view() {
 		}
 	})
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
-		windowBar()
+		a.windowBar()
 		ui.DynamicOn(a.mode.Get, func(v string) {
 			switch v {
 			case "":
@@ -103,14 +131,14 @@ func (a *app) view() {
 		})
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
 			if a.diskFailure {
-				ui.Text("本地缓存异常").Style(muted).Tooltip("部分离线邮件或待归档副本可能无法读取")
+				ui.Text("本地缓存异常").Style(a.muted()).Tooltip("部分离线邮件或待归档副本可能无法读取")
 			}
 			ui.Show(a.syncFailed.Get, func() {
 				ui.Text("同步未完成").Style(s.TextColor(s.Palette.Danger)).Tooltip("正在显示已有内容，请检查网络或账户设置后刷新")
 			})
-			ui.Text(a.status).Style(muted, grow, s.MaxLines(2)).Selectable()
+			ui.Text(a.status).Style(a.muted(), grow, s.MaxLines(2)).Selectable()
 			ui.Show(func() bool { return a.pending.Get() != nil }, func() {
-				ui.Text("已发送，归档待确认").Style(muted).Tooltip("邮件已被 SMTP 接受，请勿重复发送")
+				ui.Text("已发送，归档待确认").Style(a.muted()).Tooltip("邮件已被 SMTP 接受，请勿重复发送")
 				ui.Button("仅重试归档").Disabled(a.locked).OnClick(func() {
 					p := a.pending.Peek()
 					ac, i := p.account, p.identity

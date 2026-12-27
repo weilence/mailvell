@@ -31,6 +31,7 @@ var (
 	collapsedIcon = glyph("M9 6 L15 12 9 18")
 	folderIcon    = glyph("M3 6 Q3 4 5 4 H10 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z")
 	offlineIcon   = glyph("M5 17 V20 H19 V17 M12 3 V15 M7 10 L12 15 17 10")
+	clipIcon      = glyph("M21 11.5 L12 20.5 A5.5 5.5 0 0 1 4.4 12.7 L12.8 4.3 A3.7 3.7 0 0 1 18 9.5 L9.7 17.8 A1.9 1.9 0 0 1 7 15.1 L14.6 7.5")
 	folderIcons   = map[string]*ui.SVG{
 		"收件箱": glyph("M3 13 L6 5 H18 L21 13 V19 H3 Z M3 13 H8 L10 16 H14 L16 13 H21"),
 		"已发送": glyph("M3 10 L21 3 14 21 11 13 Z M11 13 L21 3"),
@@ -193,7 +194,7 @@ func (a *app) messageList() {
 					return name
 				}
 				return folderName(mc.Folder{Name: b.Folder})
-			}).Style(heading, grow, s.MaxLines(1)).TooltipTruncated()
+			}).Style(a.heading(), grow, s.MaxLines(1)).TooltipTruncated()
 			iconAction(refreshIcon, "刷新").Tooltip("刷新 (Ctrl + R)").OnClick(func() { a.sync(false) })
 		})
 		ui.TextInput(a.query).Placeholder("搜索已加载的主题、发件人或收件人").Label("搜索").Style(wide)
@@ -213,16 +214,28 @@ func (a *app) messageList() {
 					return "未能加载邮件"
 				}
 				return "当前文件夹为空"
-			}).Style(muted, s.Padding(10))
+			}).Style(a.muted(), s.Padding(10))
 		})
-		ui.List(rows.Get, func(r row) key { return r.Key }, a.messageRow).Select(a.chosen).MenuKeepsSelection().RowHeight(68).
-			RowLabel(func(r row) string {
-				name := r.From + " " + r.Subject
-				if r.Cached {
-					name += " 可离线阅读"
-				}
-				return name
-			}).Label("邮件列表").Style(wide, grow)
+		ui.Dynamic(func() {
+			comfortable := a.density.Get() == densityComfortable
+			rowHeight := float32(68)
+			if comfortable {
+				rowHeight = 86
+			}
+			rowHeight *= textSizeScale(a.textSize.Get())
+			ui.List(rows.Get, func(r row) key { return r.Key }, func(r row, item ui.ListRow) { a.messageRow(r, item, comfortable) }).
+				Select(a.chosen).MenuKeepsSelection().RowHeight(rowHeight).
+				RowLabel(func(r row) string {
+					name := r.From + " " + r.Subject
+					if r.HasAttachments {
+						name += " 含附件"
+					}
+					if r.Cached {
+						name += " 可离线阅读"
+					}
+					return name
+				}).Label("邮件列表").Style(wide, grow).TrackScroll(a.listScroll)
+		})
 		ui.Divider()
 		ui.Text(func() string {
 			b := a.box.Get()
@@ -233,12 +246,12 @@ func (a *app) messageList() {
 				}
 			}
 			return fmt.Sprintf("已加载 %d 封    ·    可离线阅读 %d 封", len(b.Items), n)
-		}).Style(muted)
+		}).Style(a.muted())
 		ui.Show(func() bool { return a.box.Get().More }, func() { ui.Button("加载更早邮件").OnClick(func() { a.sync(true) }) })
 	})
 }
 
-func (a *app) messageRow(r row, item ui.ListRow) {
+func (a *app) messageRow(r row, item ui.ListRow, comfortable bool) {
 	item.Element().ContextMenu(func(menu *ui.Menu) {
 		b := a.box.Peek()
 		j := b.find(r.Key)
@@ -266,14 +279,20 @@ func (a *app) messageRow(r row, item ui.ListRow) {
 		ui.Column().Style(grow, s.Gap(5)).Children(func() {
 			ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Text(sender(r.From)).Style(grow, s.MaxLines(1))
-				if r.Cached {
-					ui.Icon(offlineIcon).Style(muted).Label("可离线阅读").Tooltip("可离线阅读")
+				if r.HasAttachments {
+					ui.Icon(clipIcon).Style(a.muted()).Label("含附件").Tooltip("含附件")
 				}
-				ui.Text(listDate(r.Date, time.Now())).Style(muted, s.FontSize(12))
+				if r.Cached {
+					ui.Icon(offlineIcon).Style(a.muted()).Label("可离线阅读").Tooltip("可离线阅读")
+				}
+				ui.Text(listDate(r.Date, time.Now())).Style(a.muted(), a.font(12))
 			})
 			subject := ui.Text(title(r.Subject)).Style(line).TooltipTruncated()
 			if !r.Seen {
 				subject.Style(s.FontWeight(s.Bold))
+			}
+			if comfortable && r.Preview != "" {
+				ui.Text(r.Preview).Style(a.muted(), line).Tooltip(r.Preview)
 			}
 		})
 	})
