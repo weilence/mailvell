@@ -52,7 +52,7 @@ func Run() {
 			Width: 1280, Height: 820, MinWidth: 1080, MinHeight: 700,
 			Content: ui.View(a.view),
 		})
-		w.OnClose(func(e *mygo.CloseEvent) { a.mainClosing(w, e) })
+		a.attachMainWindow(w)
 		view.HideWindowBorder(w.NativeHandle())
 	})
 	if err = mygo.App.Run(); err != nil {

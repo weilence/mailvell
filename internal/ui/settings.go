@@ -11,8 +11,8 @@ func (v *View) settings() {
 		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 			ui.Text("设置").Style(v.heading(), grow)
 			ui.Button("完成").Disabled(v.state.Locked).OnClick(func() {
-				if v.actions.EnterMode != nil {
-					v.actions.EnterMode("", "")
+				if v.actions.CloseSettings != nil {
+					v.actions.CloseSettings()
 				}
 			})
 		})
@@ -33,13 +33,14 @@ func (v *View) settings() {
 						return
 					}
 					_ = v.state.SettingsID.Get()
+					_ = v.state.Config.Get()
 					ac, ok := v.settingsAccount()
 					if !ok {
 						ui.Text("还没有邮箱账户").Style(v.heading())
 						ui.Text("添加邮箱后，可以在这里管理收信、发信和独立发件身份。").Style(v.muted(), wide)
 						ui.PrimaryButton("添加邮箱").Disabled(v.state.Locked).OnClick(func() {
-							if v.actions.EnterMode != nil {
-								v.actions.EnterMode("添加邮箱", "设置")
+							if v.actions.AddAccountFromSettings != nil {
+								v.actions.AddAccountFromSettings()
 							}
 						})
 						return
@@ -159,8 +160,8 @@ func (v *View) settingsAccounts() {
 		})
 		ui.Divider()
 		ui.Button("").Label("添加邮箱").Style(nav).Disabled(v.state.Locked).OnClick(func() {
-			if v.actions.EnterMode != nil {
-				v.actions.EnterMode("添加邮箱", "设置")
+			if v.actions.AddAccountFromSettings != nil {
+				v.actions.AddAccountFromSettings()
 			}
 		}).Children(func() {
 			ui.Icon(addIcon).Style(s.FontSize(17))
@@ -191,7 +192,7 @@ func (v *View) accountSettings(ac mc.Account) {
 		ui.Text("独立发件身份").Style(v.font(16), s.FontWeight(s.Bold), grow)
 		ui.PrimaryButton("添加发件身份").Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.AddIdentity != nil {
-				v.actions.AddIdentity()
+				v.actions.AddIdentity(ac.ID)
 			}
 		})
 	})
@@ -273,7 +274,7 @@ func (v *View) identityRow(i mc.Identity) {
 		})
 		ui.Button("编辑发件身份").Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.EditIdentity != nil {
-				v.actions.EditIdentity(i.ID)
+				v.actions.EditIdentity(i.AccountID, i.ID)
 			}
 		})
 	})

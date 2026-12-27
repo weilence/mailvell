@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -18,7 +19,6 @@ import (
 type app struct {
 	*view.State
 
-	back             string
 	directories      map[string][]mc.Folder
 	disk             *mailcache.Cache
 	diskFailure      bool
@@ -32,9 +32,6 @@ type app struct {
 	cache            map[[2]string]*mailbox
 	folderRevision   map[[2]string]uint64
 	syncs            *mailsync.Coordinator
-	editID           string
-	discardAction    func()
-	allowMainClose   bool
 	cacheQueue       []string
 	cacheSaving      bool
 	cacheUsageSerial int
@@ -49,6 +46,10 @@ type app struct {
 	deleteDraft      func(context.Context, string) error
 	outbox           *outbox.Service
 	views            *view.View
+	newWindow        func(windowSpec) nativeWindow
+	mainWin          nativeWindow
+	settings         *settingsWindow
+	form             *formDialog
 }
 
 func newApp(st mc.Store, c mc.Config) *app {
@@ -103,6 +104,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 		Config: c,
 		Events: a.handleOutboxEvent,
 	})
+	a.newWindow = a.createNativeWindow
 	a.syncs = mailsync.New(mailsync.Options{
 		Cache:  func() *mailcache.Cache { return a.disk },
 		Client: func() mc.Client { return a.client },
@@ -116,41 +118,37 @@ func newApp(st mc.Store, c mc.Config) *app {
 
 func (a *app) actions() view.Actions {
 	return view.Actions{
-		NewMessage:           a.newMessage,
-		Sync:                 a.sync,
-		RetryQueue:           a.retryQueue,
-		AbandonQueue:         a.abandonQueue,
-		RetryArchive:         a.retryArchive,
-		SaveAttachment:       a.saveFile,
-		ConfirmDiscardInline: a.confirmDiscardInline,
-		DiscardInline:        a.discardInline,
-		DiscardDismissed:     func() { a.discardAction = nil },
-		OpenFolder:           a.open,
-		RefreshAccount:       a.refreshAccount,
-		OpenSettings:         a.openSettings,
-		EnterMode:            a.enterMode,
-		SearchChanged:        a.searchChanged,
-		SelectionChanged:     a.selectionChanged,
-		Read:                 a.read,
+		NewMessage:             a.newMessage,
+		Sync:                   a.sync,
+		RetryQueue:             a.retryQueue,
+		AbandonQueue:           a.abandonQueue,
+		RetryArchive:           a.retryArchive,
+		SaveAttachment:         a.saveFile,
+		OpenFolder:             a.open,
+		RefreshAccount:         a.refreshAccount,
+		OpenSettings:           a.openSettings,
+		AddAccount:             func() { a.openAddAccount(false) },
+		AddAccountFromSettings: func() { a.openAddAccount(true) },
+		CloseSettings:          a.closeSettings,
+		CloseForm:              a.closeForm,
+		SearchChanged:          a.searchChanged,
+		SelectionChanged:       a.selectionChanged,
+		Read:                   a.read,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
-		Move:        a.move,
-		ReplyInline: a.replyInline,
-		Forward:     a.forwardMessage,
+		Move:    a.move,
+		Reply:   a.replyMessage,
+		Forward: a.forwardMessage,
 		Folders: func(accountID string) []mc.Folder {
 			return a.directories[accountID]
-		},
-		SetStatus: func(text string) {
-			a.setStatus(statusPlain, text)
 		},
 		SetupModel:   a.setupModel,
 		SaveSetup:    a.saveSetup,
 		AddPreset:    a.addPreset,
-		EditAccount:  func(id string) { a.editID = id; a.enterMode("编辑邮箱", "设置") },
-		AddIdentity:  func() { a.editID = ""; a.enterMode("添加发件身份", "设置") },
-		EditIdentity: func(id string) { a.editID = id; a.enterMode("编辑发件身份", "设置") },
-		CancelForm:   a.cancelForm,
+		EditAccount:  a.editAccount,
+		AddIdentity:  a.addIdentity,
+		EditIdentity: a.editIdentity,
 		CacheAvailable: func() bool {
 			return a.disk != nil
 		},
@@ -221,6 +219,18 @@ func (a *app) run(label string, lock bool, work func(context.Context) (func(), e
 }
 
 func (a *app) runProgress(kind statusKind, label string, lock bool, work func(context.Context, func(func())) (func(), error)) {
+	a.runProgressWithError(kind, label, lock, nil, work)
+}
+
+// runForm runs a dialog submission and reports the concrete failure to that
+// dialog while keeping the main window's status consistent.
+func (a *app) runForm(label string, failure *ui.Signal[string], work func(context.Context) (func(), error)) {
+	a.runProgressWithError(statusPlain, label, true, failure, func(ctx context.Context, _ func(func())) (func(), error) {
+		return work(ctx)
+	})
+}
+
+func (a *app) runProgressWithError(kind statusKind, label string, lock bool, failure *ui.Signal[string], work func(context.Context, func(func())) (func(), error)) {
 	if a.Locked.Peek() {
 		return
 	}
@@ -241,7 +251,7 @@ func (a *app) runProgress(kind statusKind, label string, lock bool, work func(co
 			})
 		}
 		apply, err := work(ctx, post)
-		c.Post(func() {
+		a.postAcrossWindows(c, func() {
 			if id != a.serial {
 				return
 			}
@@ -249,6 +259,9 @@ func (a *app) runProgress(kind statusKind, label string, lock bool, work func(co
 			a.Locked.Set(false)
 			if err != nil {
 				a.setStatus(statusPlain, label+"失败 · "+err.Error())
+				if failure != nil {
+					failure.Set(label + "失败 · " + err.Error())
+				}
 				return
 			}
 			a.setStatus(statusPlain, label+"完成")
@@ -257,6 +270,30 @@ func (a *app) runProgress(kind statusKind, label string, lock bool, work func(co
 			}
 		})
 	}()
+}
+
+// postAcrossWindows delivers one UI completion through the first window that
+// is still alive to run it. A modal dialog can be torn down together with its
+// owner while a background save is in flight; the outcome must still release
+// the interaction lock and update configuration, and must run only once.
+func (a *app) postAcrossWindows(primary *ui.Context, fn func()) {
+	var once sync.Once
+	run := func() { once.Do(fn) }
+	seen := map[*ui.Context]bool{}
+	post := func(c *ui.Context) {
+		if c == nil || seen[c] {
+			return
+		}
+		seen[c] = true
+		c.Post(run)
+	}
+	post(primary)
+	post(a.Win)
+	for _, c := range a.composers {
+		if c != nil {
+			post(c.Context)
+		}
+	}
 }
 
 func (a *app) start() {

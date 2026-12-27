@@ -345,15 +345,12 @@ type State struct {
 	Message              *ui.Signal[*mc.Message]
 	Status               *ui.Signal[string]
 	StatusKind           *ui.Signal[StatusKind]
-	Mode                 *ui.Signal[string]
 	Query                *ui.Signal[string]
 	Search               *ui.Signal[*SearchView]
 	SearchScroll         *ui.ScrollState
 	Picked               *ui.Signal[*mc.Summary]
 	Locked               *ui.Signal[bool]
 	Pending              *ui.Signal[bool]
-	Inline               *ui.Signal[*Composer]
-	Discard              *ui.Signal[bool]
 	ReaderScroll         *ui.ScrollState
 	ListScroll           *ui.ScrollState
 	Density              *ui.Signal[string]
@@ -384,14 +381,11 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		Message:      ui.NewSignal[*mc.Message](nil),
 		Status:       ui.NewSignal("就绪"),
 		StatusKind:   ui.NewSignal(StatusPlain),
-		Mode:         ui.NewSignal(""),
 		Query:        ui.NewSignal(""),
 		Search:       ui.NewSignal[*SearchView](nil),
 		Picked:       ui.NewSignal[*mc.Summary](nil),
 		Locked:       ui.NewSignal(false),
 		Pending:      ui.NewSignal(false),
-		Inline:       ui.NewSignal[*Composer](nil),
-		Discard:      ui.NewSignal(false),
 		ListScroll:   ui.NewScrollState(),
 		SearchScroll: ui.NewScrollState(),
 		Density:      ui.NewSignal(DefaultDensity),

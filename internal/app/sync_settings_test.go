@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
@@ -34,8 +34,10 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	a := newApp(st, loadedConfig)
 	a.Box.Set(&mailbox{Account: loadedConfig.Accounts[0], Folder: "INBOX"})
 	defer a.stopSync()
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1280, 1000)
 	t.Cleanup(tt.Close)
+	mainTester := tt
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -61,6 +63,11 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 		tt.Frame()
 	}
 	click("设置")
+	settingsWin := h.last()
+	tt = h.lastTester()
+	tt.Resize(1280, 1000)
+	tt.Frame()
+	t.Cleanup(tt.Close)
 	click("同步与自动保存")
 	p := a.State.SyncPanelFor()
 	if !a.SyncOpen.Peek() {
@@ -188,7 +195,10 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 			t.Fatalf("after restore %s shows value=%q placeholder=%q signal=%q", field.Label, access.Value, access.Placeholder, field.Signal.Peek())
 		}
 	}
-	checkClean(t, tt)
+	if !settingsWin.IsDestroyed() && !tt.HasText("同步与自动保存") {
+		t.Fatal("settings window lost its page while editing")
+	}
+	checkClean(t, mainTester, tt)
 }
 
 func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
@@ -234,6 +244,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	a := newApp(st, cfg)
 	a.client.Roots = roots
 	a.disk = disk
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.start, 1200, 800)
 	t.Cleanup(func() {
 		a.stopSync()
@@ -264,17 +275,28 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 		}
 	}
 	click("设置")
-	click("同步与自动保存")
-	click("当前文件夹检查")
-	tt.Key(ui.Ctrl, ui.KeyA)
-	tt.Type("5")
-	tt.Frame()
-	click("保存并应用")
-	waitUI(t, tt, "settings persisted", func() bool {
+	settingsWin := h.last()
+	sw := h.lastTester()
+	settingsClick := func(label string) {
+		t.Helper()
+		if err := sw.Click(label); err != nil {
+			t.Fatal(err, sw.Texts())
+		}
+	}
+	settingsClick("同步与自动保存")
+	settingsClick("当前文件夹检查")
+	sw.Key(ui.Ctrl, ui.KeyA)
+	sw.Type("5")
+	sw.Frame()
+	settingsClick("保存并应用")
+	waitUI(t, sw, "settings persisted", func() bool {
 		sync := a.Config.Peek().Sync
 		return sync != nil && sync.SelectedFolderSeconds == 5 && !a.Locked.Peek()
 	})
-	click("完成")
+	settingsClick("完成")
+	if !settingsWin.IsDestroyed() || !tt.HasText("Initial") {
+		t.Fatal("closing settings must leave the mail view in place")
+	}
 	waitUILimit(t, tt, "worker adopts shorter interval without reconnect", 8*time.Second, func() bool {
 		return envHasSubject(t, a, "INBOX", "Runtime applied") && tt.HasText("Runtime applied")
 	})
@@ -284,7 +306,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	if a.QueuePending.Peek() != 0 || a.QueueFailed.Peek() != 0 {
 		t.Fatalf("queue state changed unexpectedly: pending=%d failed=%d", a.QueuePending.Peek(), a.QueueFailed.Peek())
 	}
-	checkClean(t, tt)
+	checkClean(t, tt, sw)
 }
 
 func envHasSubject(t *testing.T, a *app, folder, subject string) bool {

@@ -10,50 +10,11 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func (a *app) switchMode(v string) {
-	a.enterMode(v, "")
-}
-
-// enterMode switches the page and remembers where a form's Cancel returns.
-// A dirty inline reply needs confirmation before leaving it behind.
-func (a *app) enterMode(v, back string) {
-	if a.Locked.Peek() {
-		return
-	}
-	if a.Inline.Peek() != nil {
-		a.askDiscardInline(func() { a.enterModeNow(v, back) })
-		return
-	}
-	a.enterModeNow(v, back)
-}
-
-func (a *app) enterModeNow(v, back string) {
-	a.stop()
-	a.setStatus(statusPlain, "")
-	a.back = back
-	a.Mode.Set(v)
-}
-
-func (a *app) cancelForm() {
-	if a.Locked.Peek() {
-		return
-	}
-	a.enterMode(a.back, "")
-}
-
-// selectionChanged loads the chosen mail after guarding a dirty inline
-// reply. Changing the selection away from the replied mail asks first and
-// puts the highlight back until the user decides.
+// selectionChanged loads the chosen mail. Read and navigation stay in the
+// main window; an open compose window holds its own draft and never blocks
+// browsing or changing the selection.
 func (a *app) selectionChanged(k, prev key) {
 	a.syncPicked(k)
-	if inline := a.inlineComposer(); inline != nil && k != prev && k.UID != 0 && k != inline.Target {
-		if inline.dirty() {
-			a.Chosen.Set(prev)
-			a.askDiscardInline(func() { a.Chosen.Set(k) })
-			return
-		}
-		a.Inline.Set(nil)
-	}
 	if k != prev && a.ReaderScroll != nil {
 		a.ReaderScroll.ScrollTo(0, 0)
 	}
@@ -81,17 +42,4 @@ func (a *app) saveFile(f mc.Attachment) {
 		}
 		return nil, os.WriteFile(path, f.Data, 0600)
 	})
-}
-
-func (a *app) confirmDiscardInline() {
-	next := a.discardAction
-	a.discardAction = nil
-	a.Discard.Set(false)
-	if inline := a.inlineComposer(); inline != nil {
-		inline.Discard()
-	}
-	a.Inline.Set(nil)
-	if next != nil {
-		next()
-	}
 }

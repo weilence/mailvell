@@ -183,7 +183,7 @@ func (v *View) sidebar() {
 		ui.Divider()
 		ui.Button("").Label("设置").Tooltip("邮箱账户与发件身份").Style(nav).Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.OpenSettings != nil {
-				v.actions.OpenSettings(v.state.Box.Peek().Account.ID)
+				v.actions.OpenSettings("")
 			}
 		}).Children(func() {
 			ui.Icon(settingsIcon).Style(s.FontSize(17))

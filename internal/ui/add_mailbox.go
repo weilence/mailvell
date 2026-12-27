@@ -27,15 +27,19 @@ func setupHint(address string) string {
 	return "没有匹配到服务商。请检查邮箱地址，或选择手动设置。"
 }
 
-func (v *View) addMailbox() {
+func (v *View) addMailbox(d *DialogState) {
 	manual := ui.NewSignal(false)
 	var addr, name *ui.Signal[string]
 	ui.DynamicOn(manual.Get, func(custom bool) {
 		if custom {
-			v.setup("手动设置邮箱", strings.TrimSpace(addr.Peek()), name.Peek())
+			m := SetupModel{}
+			if v.actions.SetupModel != nil {
+				m = v.actions.SetupModel("手动设置邮箱", strings.TrimSpace(addr.Peek()), name.Peek())
+			}
+			v.renderSetup(m, d)
 			return
 		}
-		v.form("添加邮箱", func() {
+		v.form("添加邮箱", d.Error, func() {
 			ui.Text("输入邮箱地址，自动配置收信和发信。").Style(v.muted())
 			ui.Column().Style(wide, s.PaddingY(12), s.Gap(14)).Children(func() {
 				addr = v.field("邮件地址", "")
@@ -46,8 +50,8 @@ func (v *View) addMailbox() {
 					if value != prev {
 						secret.Set("")
 						details.Set(false)
-						if v.actions.SetStatus != nil {
-							v.actions.SetStatus("")
+						if d != nil && d.Error != nil {
+							d.Error.Set("")
 						}
 					}
 				})
@@ -77,8 +81,8 @@ func (v *View) addMailbox() {
 				ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Button("手动设置").OnClick(func() {
 						secret.Set("")
-						if v.actions.SetStatus != nil {
-							v.actions.SetStatus("")
+						if d != nil && d.Error != nil {
+							d.Error.Set("")
 						}
 						manual.Set(true)
 					})
@@ -89,6 +93,9 @@ func (v *View) addMailbox() {
 					}).OnClick(func() {
 						if v.actions.AddPreset == nil {
 							return
+						}
+						if d != nil && d.Error != nil {
+							d.Error.Set("")
 						}
 						v.actions.AddPreset(PresetSubmission{
 							Email: addr.Peek(), Name: name.Peek(), Secret: secret.Peek(),

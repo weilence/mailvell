@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,7 +21,8 @@ import (
 )
 
 // reply builds the initial draft of a reply, reply-all or forward. The
-// original message stays in the inbox view for inline replies.
+// original message stays in the inbox view while the draft opens in its own
+// native compose window.
 func reply(s mc.Summary, body, mode string, c mc.Config) mc.Draft {
 	d := mc.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + s.From + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
 	if mode == "转发" {
@@ -139,6 +141,9 @@ type composer struct {
 	initialFiles   []mc.Attachment
 	originInline   bool
 	origin         drafts.Origin
+	win            nativeWindow
+	closed         bool
+	sendSerial     int
 }
 
 func (a *app) buildComposer(ac mc.Account, senders []mc.Identity, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
@@ -214,10 +219,6 @@ func (a *app) uiComposer(uiComposer *view.Composer) *composer {
 	return c
 }
 
-func (a *app) inlineComposer() *composer {
-	return a.uiComposer(a.Inline.Peek())
-}
-
 func (c *composer) values() composerValues {
 	return composerValues{c.From.Peek(), c.To.Peek(), c.Cc.Peek(), c.Bcc.Peek(), c.Subject.Peek(), c.Body.Peek()}
 }
@@ -265,7 +266,7 @@ func (c *composer) identityIssueValue(from string) string {
 // send posts one submission and ignores repeated input while it runs. A
 // failure keeps the draft, its attachments and the error message.
 func (c *composer) send(win *myui.Context) {
-	if c.Sending.Peek() {
+	if c.closed || c.Sending.Peek() {
 		return
 	}
 	account, identity, ok := c.senderSelection()
@@ -279,23 +280,45 @@ func (c *composer) send(win *myui.Context) {
 		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	deliver := c.app.deliverMail
+	fallback := c.app.Win
 	c.Editor.Flush()
 	c.Sending.Set(true)
 	c.Failure.Set("")
+	c.sendSerial++
+	serial := c.sendSerial
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		id, raw, archiveErr, err := deliver(ctx, account, identity, draft)
-		win.Post(func() {
-			c.finish(account, identity, id, raw, archiveErr, err)
-		})
+		var once sync.Once
+		complete := func() {
+			once.Do(func() {
+				c.finish(serial, account, identity, id, raw, archiveErr, err)
+			})
+		}
+		win.Post(complete)
+		// Keep the outcome alive on the main window if this compose window
+		// was torn down while the delivery was already in flight. finish is
+		// guarded by the once above and by the closed flag on the composer.
+		if fallback != nil && fallback != win {
+			fallback.Post(complete)
+		}
 	}()
 }
 
-func (c *composer) finish(account mc.Account, identity mc.Identity, id string, raw []byte, archiveErr, err error) {
-	c.Sending.Set(false)
+func (c *composer) finish(serial int, account mc.Account, identity mc.Identity, id string, raw []byte, archiveErr, err error) {
+	if serial != c.sendSerial {
+		return
+	}
+	if !c.closed {
+		c.Sending.Set(false)
+	}
 	if err != nil {
-		c.Failure.Set("发送失败 · " + err.Error())
+		if !c.closed {
+			c.Failure.Set("发送失败 · " + err.Error())
+		}
+		// A failed send, including one that raced a forced window teardown,
+		// must leave the latest draft available for recovery.
 		c.Editor.Flush()
 		return
 	}
@@ -312,24 +335,26 @@ func (c *composer) finish(account mc.Account, identity mc.Identity, id string, r
 	}
 	c.Editor.MarkAllowClose()
 	c.Editor.Discard()
-	if c.Inline {
-		if c.app.Inline.Peek() == c.Composer {
-			c.app.Inline.Set(nil)
-		}
-		return
-	}
 	c.close()
 }
 
 func (c *composer) addFiles(win *myui.Context) {
-	if c.Sending.Peek() {
+	if c.closed || c.Sending.Peek() {
 		return
+	}
+	post := func(fn func()) {
+		win.Post(func() {
+			if c.closed || c.Editor.Closed() {
+				return
+			}
+			fn()
+		})
 	}
 	prev := append([]mc.Attachment(nil), *c.Attachments.Peek()...)
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Multiple: true})
 		if err != nil {
-			win.Post(func() { c.Failure.Set("添加附件失败 · " + err.Error()) })
+			post(func() { c.Failure.Set("添加附件失败 · " + err.Error()) })
 			return
 		}
 		next := prev
@@ -340,12 +365,12 @@ func (c *composer) addFiles(win *myui.Context) {
 		for _, p := range paths {
 			f, e := readFile(p)
 			if e != nil {
-				win.Post(func() { c.Failure.Set("添加附件失败 · " + e.Error()) })
+				post(func() { c.Failure.Set("添加附件失败 · " + e.Error()) })
 				return
 			}
 			size += len(f.Data)
 			if size > mailcache.MaxDraftAttachmentBytes {
-				win.Post(func() { c.Failure.Set("添加附件失败 · 附件总计超过 18 MiB") })
+				post(func() { c.Failure.Set("添加附件失败 · 附件总计超过 18 MiB") })
 				return
 			}
 			next = append(next, f)
@@ -353,7 +378,10 @@ func (c *composer) addFiles(win *myui.Context) {
 		if len(next) == len(prev) {
 			return
 		}
-		win.Post(func() {
+		post(func() {
+			if c.Sending.Peek() {
+				return
+			}
 			c.Failure.Set("")
 			c.Attachments.Set(&next)
 		})
@@ -364,12 +392,16 @@ func (c *composer) addFiles(win *myui.Context) {
 // OnClose listener decides whether to prompt; the tester path runs the
 // same rule directly.
 func (c *composer) requestClose() {
-	if c.Window != nil {
-		c.Window.Close()
+	if c.Sending.Peek() {
+		c.Failure.Set("正在发送邮件，请稍候")
+		return
+	}
+	if c.win != nil && !c.win.IsDestroyed() {
+		c.win.Close()
 		return
 	}
 	if c.Editor.AllowClose() || !c.dirty() {
-		c.Editor.MarkClosed()
+		c.windowClosed()
 		return
 	}
 	c.Confirming.Set(true)
@@ -378,6 +410,13 @@ func (c *composer) requestClose() {
 // closeRequested is the window's OnClose listener. Unsent changes need an
 // explicit discard before the window may close.
 func (c *composer) closeRequested(e *mygo.CloseEvent) {
+	if c.Sending.Peek() {
+		e.PreventDefault()
+		if !c.closed {
+			c.Failure.Set("正在发送邮件，请稍候")
+		}
+		return
+	}
 	if c.Editor.AllowClose() || !c.dirty() {
 		return
 	}
@@ -386,11 +425,29 @@ func (c *composer) closeRequested(e *mygo.CloseEvent) {
 }
 
 func (c *composer) close() {
-	if c.Window != nil {
-		c.Window.Close()
+	if c.closed {
 		return
 	}
+	if c.win != nil && !c.win.IsDestroyed() {
+		c.win.Close()
+		return
+	}
+	c.windowClosed()
+}
+
+// windowClosed is idempotent and runs both from the native OnClosed callback
+// and from the view cleanup. A forced teardown flushes unsent edits before
+// the editor is closed; discard and successful send already prevented a save.
+func (c *composer) windowClosed() {
+	if c.closed {
+		return
+	}
+	if !c.Editor.Finished() && !c.Editor.AllowClose() {
+		c.Editor.Flush()
+	}
 	c.Editor.MarkClosed()
+	c.closed = true
+	c.app.removeComposer(c)
 }
 
 func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (id string, raw []byte, archiveErr, err error) {
@@ -403,15 +460,23 @@ func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, 
 
 func (a *app) showComposeWindow(c *composer) {
 	title := c.WindowTitle()
-	w := mygo.NewWindow(mygo.WindowOptions{
-		Title: title, Frameless: true, StateKey: "compose",
-		Width: 880, Height: 720, MinWidth: 640, MinHeight: 520,
-		Content: myui.View(a.views.ComposerContent(c.Composer)),
+	win := a.newWindow(windowSpec{
+		title: title, frameless: true, stateKey: "compose",
+		width: 880, height: 720, minWidth: 640, minHeight: 520,
+		content: a.views.ComposerContent(c.Composer),
 	})
-	c.Window = w
-	w.OnClose(c.closeRequested)
-	view.HideWindowBorder(w.NativeHandle())
-	w.Focus()
+	if win == nil || win.IsDestroyed() {
+		c.windowClosed()
+		return
+	}
+	c.win = win
+	c.Window = win
+	win.OnClose(c.closeRequested)
+	win.OnClosed(c.windowClosed)
+	if raw := win.raw(); raw != nil {
+		view.HideWindowBorder(raw.NativeHandle())
+	}
+	win.Focus()
 }
 
 // newMessage opens a new-mail window for the mailbox currently open in the
@@ -423,7 +488,7 @@ func (a *app) newMessage() {
 	cfg := *a.Config.Peek()
 	ac := a.Box.Peek().Account
 	if ac.ID == "" || len(cfg.Accounts) == 0 {
-		a.enterMode("添加邮箱", "")
+		a.openAddAccount(false)
 		return
 	}
 	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
@@ -457,33 +522,9 @@ func (a *app) forwardMessage() {
 	a.openComposer(c)
 }
 
-// mainClosing asks before dropping a dirty inline reply when the main
-// window closes. The window closes again once the user confirms.
-func (a *app) mainClosing(w *mygo.Window, e *mygo.CloseEvent) {
-	inlineUI := a.Inline.Peek()
-	if a.allowMainClose || inlineUI == nil {
-		return
-	}
-	inline := a.uiComposer(inlineUI)
-	if inline == nil {
-		return
-	}
-	if !inline.dirty() {
-		inline.Discard()
-		return
-	}
-	e.PreventDefault()
-	a.askDiscardInline(func() {
-		a.allowMainClose = true
-		if w != nil {
-			w.Close()
-		}
-	})
-}
-
-// replyInline opens the reply or reply-all editor inside the reader. The
-// original message stays visible below it.
-func (a *app) replyInline(mode string) {
+// replyMessage opens reply or reply-all in its own independent compose
+// window. The original message and the current inbox selection stay active.
+func (a *app) replyMessage(mode string) {
 	if a.Locked.Peek() {
 		return
 	}
@@ -494,51 +535,15 @@ func (a *app) replyInline(mode string) {
 	if !ok || m == nil || b.Key(m.Summary) != k {
 		return
 	}
-	if cur := a.inlineComposer(); cur != nil && cur.Target == k && cur.Mode == mode {
-		return
-	}
 	cfg := *a.Config.Peek()
 	ac := b.Account
-	body := m.Body
-	start := func() {
-		senders, selected := senderChoices(cfg, ac, &summary)
-		d := reply(summary, body, mode, cfg)
-		c := a.buildComposer(ac, senders, selected, mode, d, nil, true, k)
-		a.Inline.Set(c.Composer)
-		if a.ReaderScroll != nil {
-			a.ReaderScroll.ScrollTo(0, 0)
-		}
+	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+		ac = latest
 	}
-	if a.Inline.Peek() != nil {
-		a.askDiscardInline(start)
-		return
-	}
-	start()
-}
-
-// discardInline closes the inline editor, asking first when it has unsent
-// changes.
-func (a *app) discardInline() {
-	a.askDiscardInline(func() {})
-}
-
-// askDiscardInline runs next after the inline reply is closed. A dirty
-// draft shows the discard confirmation instead, running next once the
-// user confirms.
-func (a *app) askDiscardInline(next func()) {
-	inline := a.inlineComposer()
-	if inline != nil && inline.dirty() {
-		a.discardAction = next
-		a.Discard.Set(true)
-		return
-	}
-	if inline != nil {
-		inline.Discard()
-	}
-	a.Inline.Set(nil)
-	if next != nil {
-		next()
-	}
+	senders, selected := senderChoices(cfg, ac, &summary)
+	d := reply(summary, m.Body, mode, cfg)
+	c := a.buildComposer(ac, senders, selected, mode, d, nil, false, key{})
+	a.openComposer(c)
 }
 
 func (a *app) composerSend(uiComposer *view.Composer, win *myui.Context) {
@@ -564,6 +569,11 @@ func (a *app) composerDiscard(uiComposer *view.Composer) {
 	if c == nil {
 		return
 	}
+	if c.Sending.Peek() {
+		c.Confirming.Set(false)
+		c.Failure.Set("正在发送邮件，请稍候")
+		return
+	}
 	c.Confirming.Set(false)
 	c.Editor.MarkAllowClose()
 	c.Editor.Discard()
@@ -578,11 +588,14 @@ func (a *app) composerEdited(uiComposer *view.Composer) {
 
 func (a *app) composerClosed(uiComposer *view.Composer) {
 	if c := a.uiComposer(uiComposer); c != nil {
-		c.Editor.MarkClosed()
+		c.windowClosed()
 	}
 }
 
 func (a *app) handleDraftEvent(c *composer, ev drafts.Event) {
+	if c.closed {
+		return
+	}
 	switch ev.Kind {
 	case drafts.EventSaved:
 		c.SaveError.Set("")

@@ -15,6 +15,7 @@ func (v *View) ComposerContent(c *Composer) func() {
 
 func (v *View) composerWindow(c *Composer) {
 	c.Context = ui.Current()
+	v.windowTheme()
 	ui.OnCleanup(func() {
 		if v.actions.ComposerClosed != nil {
 			v.actions.ComposerClosed(c)
@@ -24,7 +25,7 @@ func (v *View) composerWindow(c *Composer) {
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
 		v.composerWindowBar(c)
 		ui.Column().Style(wide, grow, s.Padding(20, 24), s.Gap(10), s.MinHeight(0)).Children(func() {
-			v.composerInputs(c, false)
+			v.composerInputs(c)
 			v.composerNotices(c)
 			v.composerError(c)
 			v.composerActions(c)
@@ -59,25 +60,6 @@ func (v *View) composerWindowBar(c *Composer) {
 	})
 }
 
-func (v *View) inlineComposer(c *Composer) {
-	c.Context = ui.Current()
-	v.watchComposer(c)
-	ui.Column().Style(wide, s.Gap(10), s.Padding(16), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-			ui.Text(c.Mode).Style(v.font(16), s.FontWeight(s.Bold), grow)
-			ui.Button("放弃").Style(flat).Disabled(c.Sending).OnClick(func() {
-				if v.actions.DiscardInline != nil {
-					v.actions.DiscardInline()
-				}
-			})
-		})
-		v.composerInputs(c, true)
-		v.composerNotices(c)
-		v.composerError(c)
-		v.composerActions(c)
-	})
-}
-
 func (v *View) watchComposer(c *Composer) {
 	edited := func() {
 		if v.actions.ComposerEdited != nil {
@@ -105,11 +87,8 @@ func (v *View) composerNotices(c *Composer) {
 	})
 }
 
-func (v *View) composerInputs(c *Composer, inline bool) {
-	col := ui.Column().Disabled(c.Sending).Style(wide, s.Gap(10))
-	if !inline {
-		col.Style(grow, s.MinHeight(0))
-	}
+func (v *View) composerInputs(c *Composer) {
+	col := ui.Column().Disabled(c.Sending).Style(wide, s.Gap(10), grow, s.MinHeight(0))
 	col.Children(func() {
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Text("发件人").Style(v.muted(), s.Width(60))
@@ -132,11 +111,7 @@ func (v *View) composerInputs(c *Composer, inline bool) {
 		v.composerTextRow(c, "主题", c.Subject)
 		body := ui.TextArea(c.Body).Placeholder("正文")
 		body.Label("正文")
-		if inline {
-			body.Lines(6, 16).Style(wide)
-		} else {
-			body.Style(wide, grow, s.MinHeight(160))
-		}
+		body.Style(wide, grow, s.MinHeight(160))
 		body.OnSubmit(func() {
 			if v.actions.ComposerSend != nil {
 				v.actions.ComposerSend(c, ui.Current())

@@ -52,6 +52,12 @@ func (v *View) applyTextTheme(c *ui.Context) {
 	c.SetThemes(light.WithPreferences(prefs), dark.WithPreferences(prefs))
 }
 
+// windowTheme applies the stored interface scale to a window and keeps it in
+// sync when the preference changes in another window.
+func (v *View) windowTheme() {
+	ui.Watch(v.state.TextSize.Get, func(_, _ string) { v.applyTextTheme(ui.Current()) })
+}
+
 func accountName(a mc.Account) string {
 	if a.Name == "" {
 		return a.Email
@@ -82,36 +88,25 @@ func (v *View) Root() {
 	for _, cleanup := range v.actions.Cleanups {
 		ui.OnCleanup(cleanup)
 	}
-	ui.Watch(v.state.TextSize.Get, func(_, _ string) { v.applyTextTheme(ui.Current()) })
+	v.windowTheme()
 	ui.Watch(v.state.Appearance.Get, func(value, prev string) {
 		if prev != "" && value != prev && v.actions.ApplyTheme != nil {
 			v.actions.ApplyTheme(value)
 		}
 	})
 	ui.Shortcut(ui.Ctrl, ui.KeyN, func() {
-		if v.state.Mode.Peek() == "" && v.actions.NewMessage != nil {
+		if !v.state.Locked.Peek() && v.actions.NewMessage != nil {
 			v.actions.NewMessage()
 		}
 	})
 	ui.Shortcut(ui.Ctrl, ui.KeyR, func() {
-		if v.state.Mode.Peek() == "" && v.actions.Sync != nil {
+		if !v.state.Locked.Peek() && v.actions.Sync != nil {
 			v.actions.Sync(false)
 		}
 	})
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
 		v.windowBar()
-		ui.DynamicOn(v.state.Mode.Get, func(mode string) {
-			switch mode {
-			case "":
-				v.inbox()
-			case "设置":
-				v.settings()
-			case "添加邮箱":
-				v.addMailbox()
-			case "添加发件身份", "编辑邮箱", "编辑发件身份":
-				v.setup(mode, "", "")
-			}
-		})
+		v.inbox()
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
 			if !v.actions.CacheAvailable() {
 				ui.Text("本地缓存异常").Style(v.muted()).Tooltip("部分离线邮件或待归档副本可能无法读取")
@@ -165,19 +160,6 @@ func (v *View) Root() {
 				})
 			})
 		})
-		ui.Watch(v.state.Discard.Get, func(open, _ bool) {
-			if !open && v.actions.DiscardDismissed != nil {
-				v.actions.DiscardDismissed()
-			}
-		})
-		ui.AlertDialog(v.state.Discard, "放弃未发送的回复？", "回复内容尚未发送，放弃后将删除本地草稿，无法恢复。",
-			ui.AlertButton{Label: "继续编辑"},
-			ui.AlertButton{Label: "放弃修改", Destructive: true, OnClick: func() {
-				if v.actions.ConfirmDiscardInline != nil {
-					v.actions.ConfirmDiscardInline()
-				}
-			}},
-		)
 	})
 }
 

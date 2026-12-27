@@ -43,37 +43,35 @@ type PresetSubmission struct {
 // import this package.
 type Actions struct {
 	// Main window and navigation.
-	NewMessage           func()
-	Sync                 func(more bool)
-	RetryQueue           func()
-	AbandonQueue         func()
-	RetryArchive         func()
-	SaveAttachment       func(mc.Attachment)
-	ConfirmDiscardInline func()
-	DiscardInline        func()
-	DiscardDismissed     func()
-	OpenFolder           func(mc.Account, string)
-	RefreshAccount       func(mc.Account)
-	OpenSettings         func(string)
-	EnterMode            func(string, string)
-	SearchChanged        func(string)
-	SelectionChanged     func(Key, Key)
-	Read                 func(Key)
-	SetSeen              func(Key, bool)
-	Move                 func(k Key, dest, role string)
-	ReplyInline          func(mode string)
-	Forward              func()
-	Folders              func(accountID string) []mc.Folder
-	SetStatus            func(string)
+	NewMessage             func()
+	Sync                   func(more bool)
+	RetryQueue             func()
+	AbandonQueue           func()
+	RetryArchive           func()
+	SaveAttachment         func(mc.Attachment)
+	OpenFolder             func(mc.Account, string)
+	RefreshAccount         func(mc.Account)
+	OpenSettings           func(string)
+	AddAccount             func()
+	AddAccountFromSettings func()
+	CloseSettings          func()
+	CloseForm              func()
+	SearchChanged          func(string)
+	SelectionChanged       func(Key, Key)
+	Read                   func(Key)
+	SetSeen                func(Key, bool)
+	Move                   func(k Key, dest, role string)
+	Reply                  func(mode string)
+	Forward                func()
+	Folders                func(accountID string) []mc.Folder
 
 	// Account and sender forms.
 	SetupModel   func(label, initialEmail, initialName string) SetupModel
 	SaveSetup    func(SetupSubmission, func())
 	AddPreset    func(PresetSubmission, func())
 	EditAccount  func(string)
-	AddIdentity  func()
-	EditIdentity func(string)
-	CancelForm   func()
+	AddIdentity  func(string)
+	EditIdentity func(accountID, identityID string)
 
 	// Cache settings.
 	CacheAvailable    func() bool

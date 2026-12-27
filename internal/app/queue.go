@@ -173,8 +173,8 @@ func (a *app) toggleSeen(target key) {
 	a.setSeen(target, !s.Seen)
 }
 
-// move queues an archive/trash or explicit destination move. A dirty inline
-// reply on the moved message asks for confirmation before the intent is saved.
+// move queues an archive/trash or explicit destination move. An open compose
+// window is independent and never blocks moving the original message.
 func (a *app) move(target key, dest, role string) {
 	if a.Locked.Peek() {
 		return
@@ -195,10 +195,6 @@ func (a *app) move(target key, dest, role string) {
 	}
 	if dest == b.Folder {
 		a.setStatus(statusPlain, "邮件已在目标文件夹中")
-		return
-	}
-	if inline := a.inlineComposer(); inline != nil && inline.Target == target {
-		a.askDiscardInline(func() { a.queueMove(target, dest) })
 		return
 	}
 	a.queueMove(target, dest)

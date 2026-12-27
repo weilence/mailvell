@@ -15,10 +15,6 @@ func (a *app) openFolder(ac mc.Account, folder string, force bool) {
 	if a.Locked.Peek() {
 		return
 	}
-	if a.Inline.Peek() != nil {
-		a.askDiscardInline(func() { a.openNow(ac, folder, force) })
-		return
-	}
 	a.openNow(ac, folder, force)
 }
 
@@ -76,21 +72,6 @@ func (a *app) publish(b *mailbox) {
 		a.Chosen.Set(key{})
 		a.Message.Set(nil)
 		a.Picked.Set(nil)
-	}
-	if inlineUI := a.Inline.Peek(); inlineUI != nil && !a.listed(b, inlineUI.Target) {
-		inline := a.uiComposer(inlineUI)
-		a.Inline.Set(nil)
-		if inline != nil && inline.dirty() {
-			inline.Inline = false
-			inline.Target = key{}
-			inline.Recovered = true
-			inline.Editor.MarkRecovered()
-			inline.originInline = true
-			inline.RecoveryInfo.Set("原邮件已不在当前列表，已恢复为独立写信窗口。")
-			a.openComposer(inline)
-		} else if inline != nil {
-			inline.Discard()
-		}
 	}
 }
 

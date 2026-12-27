@@ -56,6 +56,11 @@ func largeCacheBody(t *testing.T, seed int64, subject, marker string) []byte {
 	return raw
 }
 
+func waitCacheUI(t *testing.T, main, settings *ui.Tester, what string, cond func() bool) {
+	t.Helper()
+	waitUI(t, main, what, cond, settings)
+	settings.Frame()
+}
 func cacheClick(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	if err := tt.Click(label); err != nil {
@@ -109,18 +114,21 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	a := newApp(st, cfg)
 	a.disk = disk
 	a.Box.Set(&mailbox{Account: work, Folder: "INBOX"})
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1280, 860)
 	defer a.cancelCacheUsageReads()
 	defer a.stopSync()
 	defer a.stopQueue()
 	cacheClick(t, tt, "设置")
-	cacheClick(t, tt, "存储与缓存")
-	waitUI(t, tt, "account usage loads", func() bool {
+	settingsWin := h.last()
+	sw := h.lastTester()
+	cacheClick(t, sw, "存储与缓存")
+	waitCacheUI(t, tt, sw, "account usage loads", func() bool {
 		pw, pp := a.CachePanels["work"], a.CachePanels["personal"]
 		return pw != nil && pp != nil && pw.Usage.Peek().Checked && pp.Usage.Peek().Checked
 	})
-	tt.Frame()
-	joined := strings.Join(tt.Texts(), "\n")
+	sw.Frame()
+	joined := strings.Join(sw.Texts(), "\n")
 	for _, want := range []string{
 		"存储与缓存", "工作邮箱", "个人邮箱", "自动离线范围", "正文缓存上限",
 		"90 天", "5 GiB", "关闭", "2 GiB",
@@ -128,7 +136,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 		"已缓存正文 " + view.FormatCacheSize(usedPersonal) + " / 上限 2 GiB",
 	} {
 		if !strings.Contains(joined, want) {
-			t.Fatalf("missing %q in %v", want, tt.Texts())
+			t.Fatalf("missing %q in %v", want, sw.Texts())
 		}
 	}
 	if a.CachePanels["work"].Offline.Peek() != "90" || a.CachePanels["work"].Limit.Peek() != view.LimitKey(5<<30) ||
@@ -137,21 +145,21 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 			a.CachePanels["work"].Offline.Peek(), a.CachePanels["work"].Limit.Peek(),
 			a.CachePanels["personal"].Offline.Peek(), a.CachePanels["personal"].Limit.Peek())
 	}
-	capture(t, tt, "settings-cache")
+	capture(t, sw, "settings-cache")
 
 	// Changing one account saves immediately and leaves the other unchanged.
-	cacheClick(t, tt, "自动离线范围 · 工作邮箱")
-	cacheClick(t, tt, "关闭")
-	waitUI(t, tt, "offline range saved", func() bool {
+	cacheClick(t, sw, "自动离线范围 · 工作邮箱")
+	cacheClick(t, sw, "关闭")
+	waitCacheUI(t, tt, sw, "offline range saved", func() bool {
 		ac := a.Config.Peek().Accounts[0]
 		return ac.OfflineDays != nil && ac.OfflineWindow() == 0 && !a.cacheSaving && len(a.cacheQueue) == 0 && a.CachePanels["work"].Note.Peek() == "已保存"
 	})
 	if loaded, err := st.Load(); err != nil || loaded.Accounts[0].OfflineWindow() != 0 || loaded.Accounts[0].OfflineDays == nil {
 		t.Fatalf("offline range not persisted: %+v %v", loaded, err)
 	}
-	cacheClick(t, tt, "正文缓存上限 · 工作邮箱")
-	cacheClick(t, tt, "2 GiB")
-	waitUI(t, tt, "cache limit saved", func() bool {
+	cacheClick(t, sw, "正文缓存上限 · 工作邮箱")
+	cacheClick(t, sw, "2 GiB")
+	waitCacheUI(t, tt, sw, "cache limit saved", func() bool {
 		ac := a.Config.Peek().Accounts[0]
 		return ac.CacheLimit == 2<<30 && ac.OfflineWindow() == 0 && !a.cacheSaving && len(a.cacheQueue) == 0 && a.CachePanels["work"].Note.Peek() == "已保存"
 	})
@@ -172,13 +180,13 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	if !strings.Contains(string(raw), `"OfflineDays": 0`) {
 		t.Fatalf("explicit off missing from %s", raw)
 	}
-	if strings.Contains(strings.Join(tt.Texts(), "\n"), "保存失败") {
-		t.Fatal(tt.Texts())
+	if strings.Contains(strings.Join(sw.Texts(), "\n"), "保存失败") {
+		t.Fatal(sw.Texts())
 	}
 	if len(keys) != 0 {
 		t.Fatalf("cache settings wrote credentials: %v", keys)
 	}
-	checkClean(t, tt)
+	checkClean(t, tt, sw)
 
 	// Rebuilding the app from disk restores the saved selections and usage.
 	reopenCfg, err := st.Load()
@@ -188,36 +196,41 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	reopened := newApp(st, reopenCfg)
 	reopened.disk = disk
 	reopened.Box.Set(&mailbox{Account: reopenCfg.Accounts[0], Folder: "INBOX"})
+	h2 := installTestWindows(t, reopened)
 	tt2 := ui.NewTester(reopened.view, 1280, 860)
 	defer reopened.cancelCacheUsageReads()
 	defer reopened.stopSync()
 	defer reopened.stopQueue()
 	defer reopened.stop()
 	cacheClick(t, tt2, "设置")
-	cacheClick(t, tt2, "存储与缓存")
-	waitUI(t, tt2, "reopened usage loads", func() bool {
+	sw2 := h2.lastTester()
+	cacheClick(t, sw2, "存储与缓存")
+	waitCacheUI(t, tt2, sw2, "reopened usage loads", func() bool {
 		pw, pp := reopened.CachePanels["work"], reopened.CachePanels["personal"]
 		return pw != nil && pp != nil && pw.Usage.Peek().Checked && pp.Usage.Peek().Checked
 	})
-	tt2.Frame()
+	sw2.Frame()
 	if reopened.CachePanels["work"].Offline.Peek() != "off" || reopened.CachePanels["work"].Limit.Peek() != view.LimitKey(2<<30) {
 		t.Fatalf("reopened selections lost: %s/%s", reopened.CachePanels["work"].Offline.Peek(), reopened.CachePanels["work"].Limit.Peek())
 	}
-	joined = strings.Join(tt2.Texts(), "\n")
+	joined = strings.Join(sw2.Texts(), "\n")
 	if !strings.Contains(joined, "关闭") || !strings.Contains(joined, "已缓存正文 "+view.FormatCacheSize(usedWork)+" / 上限 2 GiB") {
-		t.Fatalf("reopened page did not use saved settings: %v", tt2.Texts())
+		t.Fatalf("reopened page did not use saved settings: %v", sw2.Texts())
 	}
 
 	// Editing the account through the existing form must preserve the new
 	// cache fields while keeping the server settings and credentials intact.
-	cacheClick(t, tt2, "工作邮箱")
-	cacheClick(t, tt2, "编辑邮箱")
-	if !tt2.HasText("编辑邮箱") {
-		t.Fatal(tt2.Texts())
+	cacheClick(t, sw2, "工作邮箱")
+	cacheClick(t, sw2, "编辑邮箱")
+	editWin := h2.last()
+	et := h2.lastTester()
+	if !et.HasText("编辑邮箱") {
+		t.Fatal(et.Texts())
 	}
-	cacheClick(t, tt2, "保存")
-	waitUI(t, tt2, "account form saved", func() bool { return !reopened.Locked.Peek() })
-	waitUI(t, tt2, "back to settings", func() bool { return reopened.Mode.Peek() == "设置" })
+	cacheClick(t, et, "保存")
+	waitUI(t, et, "account form saved", func() bool { return !reopened.Locked.Peek() }, tt2, sw2)
+	waitUI(t, et, "back to settings", func() bool { return editWin.IsDestroyed() && !reopened.formOpen() }, tt2, sw2)
+	sw2.Frame()
 	edited, err := st.Load()
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +244,10 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	if len(keys) != 0 {
 		t.Fatalf("editing an account with blank passwords wrote credentials: %v", keys)
 	}
-	checkClean(t, tt2)
+	if !settingsWin.IsDestroyed() && !sw.HasText("存储与缓存") {
+		t.Fatal("first settings window was disturbed")
+	}
+	checkClean(t, tt, sw, tt2, sw2, et)
 }
 
 func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
@@ -259,6 +275,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	a := newApp(st, cfg)
 	a.client.Roots = roots
 	a.disk = disk
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.start, 1200, 750)
 	defer func() {
 		a.stop()
@@ -275,10 +292,12 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 
 	// Turn off automatic offline fetching through the settings page.
 	cacheClick(t, tt, "设置")
-	cacheClick(t, tt, "存储与缓存")
-	cacheClick(t, tt, "自动离线范围 · Local")
-	cacheClick(t, tt, "关闭")
-	waitUI(t, tt, "offline disabled", func() bool {
+	settingsWin := h.last()
+	sw := h.lastTester()
+	cacheClick(t, sw, "存储与缓存")
+	cacheClick(t, sw, "自动离线范围 · Local")
+	cacheClick(t, sw, "关闭")
+	waitCacheUI(t, tt, sw, "offline disabled", func() bool {
 		ac := a.Config.Peek().Accounts[0]
 		return ac.OfflineDays != nil && ac.OfflineWindow() == 0 && !a.cacheSaving && len(a.cacheQueue) == 0 && a.CachePanels["local"].Note.Peek() == "已保存"
 	})
@@ -289,9 +308,9 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	if activePrefetch != 0 {
 		t.Fatal("prefetch was not cancelled after disabling automatic offline")
 	}
-	cacheClick(t, tt, "完成")
-	if a.Mode.Peek() != "" {
-		t.Fatal(a.Mode.Peek())
+	cacheClick(t, sw, "完成")
+	if !settingsWin.IsDestroyed() || !tt.HasText("已加载 1 封    ·    可离线阅读 1 封") {
+		t.Fatal("closing settings must return to the same mail list")
 	}
 
 	// A new message in the current folder must not be fetched in the
@@ -327,7 +346,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 		return err == nil && len(items.Items) == 2 && items.Items[0].Cached && tt.HasText("Second body")
 	})
 	waitUI(t, tt, "offline count updates", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
-	checkClean(t, tt)
+	checkClean(t, tt, sw)
 }
 
 func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
@@ -386,26 +405,28 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	a.disk = disk
 	a.applyCacheLimits()
 	a.Box.Set(&mailbox{Account: work, Folder: "INBOX", Items: boxPage.Items})
+	host := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1280, 900)
 	defer a.cancelCacheUsageReads()
 	defer a.stopSync()
 	defer a.stopQueue()
 	cacheClick(t, tt, "设置")
-	cacheClick(t, tt, "存储与缓存")
-	waitUI(t, tt, "usage loads", func() bool {
+	sw := host.lastTester()
+	cacheClick(t, sw, "存储与缓存")
+	waitCacheUI(t, tt, sw, "usage loads", func() bool {
 		pw, pp := a.CachePanels["work"], a.CachePanels["personal"]
 		return pw != nil && pp != nil && pw.Usage.Peek().Checked && pp.Usage.Peek().Checked
 	})
-	tt.Frame()
-	if joined := strings.Join(tt.Texts(), "\n"); !strings.Contains(joined, "已缓存正文 "+view.FormatCacheSize(before)+" / 上限 5 GiB") {
-		t.Fatalf("initial usage missing: %v", tt.Texts())
+	sw.Frame()
+	if joined := strings.Join(sw.Texts(), "\n"); !strings.Contains(joined, "已缓存正文 "+view.FormatCacheSize(before)+" / 上限 5 GiB") {
+		t.Fatalf("initial usage missing: %v", sw.Texts())
 	}
 
 	// Lowering the limit for one account must trim that account immediately
 	// and refresh both the usage text and the loaded list markers.
-	cacheClick(t, tt, "正文缓存上限 · 工作邮箱")
-	cacheClick(t, tt, "64 MiB")
-	waitUI(t, tt, "lowered limit saved", func() bool {
+	cacheClick(t, sw, "正文缓存上限 · 工作邮箱")
+	cacheClick(t, sw, "64 MiB")
+	waitCacheUI(t, tt, sw, "lowered limit saved", func() bool {
 		ac := a.Config.Peek().Accounts[0]
 		return ac.CacheLimit == 64<<20 && !a.cacheSaving && len(a.cacheQueue) == 0 && a.CachePanels["work"].Note.Peek() == "已保存"
 	})
@@ -419,17 +440,17 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	if after > 64<<20 || after >= before {
 		t.Fatalf("limit not enforced: before=%d after=%d limit=%d", before, after, int64(64<<20))
 	}
-	waitUI(t, tt, "usage updates in UI", func() bool {
+	waitCacheUI(t, tt, sw, "usage updates in UI", func() bool {
 		u := a.CachePanels["work"].Usage.Peek()
 		return u.Checked && u.Used == after && a.CachePanels["work"].Limit.Peek() == view.LimitKey(64<<20)
 	})
-	tt.Frame()
-	joined := strings.Join(tt.Texts(), "\n")
+	sw.Frame()
+	joined := strings.Join(sw.Texts(), "\n")
 	if !strings.Contains(joined, "已缓存正文 "+view.FormatCacheSize(after)+" / 上限 64 MiB") {
-		t.Fatalf("updated usage missing: %v", tt.Texts())
+		t.Fatalf("updated usage missing: %v", sw.Texts())
 	}
 	if strings.Contains(joined, view.FormatCacheSize(before)+" / 上限 64 MiB") {
-		t.Fatalf("stale usage still shown: %v", tt.Texts())
+		t.Fatalf("stale usage still shown: %v", sw.Texts())
 	}
 	// Account B keeps its body, usage and cached markers.
 	pageP, err := disk.Load(ctx, personal, "INBOX", 0, 10)
@@ -481,7 +502,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	if cached != 4-evicted {
 		t.Fatalf("displayed cached markers not refreshed: cached=%d evicted=%d", cached, evicted)
 	}
-	checkClean(t, tt)
+	checkClean(t, tt, sw)
 }
 
 func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
@@ -496,33 +517,35 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		cfg := mc.Config{Accounts: []mc.Account{ac}}
 		a := newApp(st, cfg)
 		a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
+		h := installTestWindows(t, a)
 		tt := ui.NewTester(a.view, 1200, 820)
 		defer a.cancelCacheUsageReads()
 		cacheClick(t, tt, "设置")
-		cacheClick(t, tt, "存储与缓存")
-		waitUI(t, tt, "usage unavailable", func() bool {
+		sw := h.lastTester()
+		cacheClick(t, sw, "存储与缓存")
+		waitCacheUI(t, tt, sw, "usage unavailable", func() bool {
 			p := a.CachePanels[ac.ID]
 			return p != nil && p.Usage.Peek().Err == "本地缓存不可用"
 		})
-		tt.Frame()
-		joined := strings.Join(tt.Texts(), "\n")
+		sw.Frame()
+		joined := strings.Join(sw.Texts(), "\n")
 		if !strings.Contains(joined, "用量不可读 · 本地缓存不可用") || !strings.Contains(joined, "设置仍可保存") {
-			t.Fatalf("missing unavailable-cache notice: %v", tt.Texts())
+			t.Fatalf("missing unavailable-cache notice: %v", sw.Texts())
 		}
-		cacheClick(t, tt, "自动离线范围 · "+ac.Name)
-		cacheClick(t, tt, "7 天")
-		waitUI(t, tt, "save failure reported", func() bool {
+		cacheClick(t, sw, "自动离线范围 · "+ac.Name)
+		cacheClick(t, sw, "7 天")
+		waitCacheUI(t, tt, sw, "save failure reported", func() bool {
 			return strings.HasPrefix(a.CachePanels[ac.ID].Note.Peek(), "保存失败 · ")
 		})
-		tt.Frame()
+		sw.Frame()
 		if a.CachePanels[ac.ID].Offline.Peek() != "90" || a.Config.Peek().Accounts[0].OfflineWindow() != 90 {
 			t.Fatalf("failed save did not restore saved choice: %s %d", a.CachePanels[ac.ID].Offline.Peek(), a.Config.Peek().Accounts[0].OfflineWindow())
 		}
-		if !strings.Contains(strings.Join(tt.Texts(), "\n"), "保存失败 · ") {
-			t.Fatalf("save failure not shown: %v", tt.Texts())
+		if !strings.Contains(strings.Join(sw.Texts(), "\n"), "保存失败 · ") {
+			t.Fatalf("save failure not shown: %v", sw.Texts())
 		}
-		waitUI(t, tt, "save idle", func() bool { return !a.cacheSaving && len(a.cacheQueue) == 0 })
-		checkClean(t, tt)
+		waitCacheUI(t, tt, sw, "save idle", func() bool { return !a.cacheSaving && len(a.cacheQueue) == 0 })
+		checkClean(t, tt, sw)
 	})
 
 	t.Run("unavailable cache still saves settings", func(t *testing.T) {
@@ -535,34 +558,36 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		}
 		a := newApp(st, cfg)
 		a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
+		h := installTestWindows(t, a)
 		tt := ui.NewTester(a.view, 1200, 820)
 		defer a.cancelCacheUsageReads()
 		cacheClick(t, tt, "设置")
-		cacheClick(t, tt, "存储与缓存")
-		waitUI(t, tt, "usage unavailable", func() bool {
+		sw := h.lastTester()
+		cacheClick(t, sw, "存储与缓存")
+		waitCacheUI(t, tt, sw, "usage unavailable", func() bool {
 			p := a.CachePanels[ac.ID]
 			return p != nil && p.Usage.Peek().Err == "本地缓存不可用"
 		})
-		cacheClick(t, tt, "正文缓存上限 · "+ac.Name)
-		cacheClick(t, tt, "1 GiB")
-		waitUI(t, tt, "saved without cache", func() bool {
+		cacheClick(t, sw, "正文缓存上限 · "+ac.Name)
+		cacheClick(t, sw, "1 GiB")
+		waitCacheUI(t, tt, sw, "saved without cache", func() bool {
 			return a.Config.Peek().Accounts[0].CacheLimit == 1<<30 && !a.cacheSaving && len(a.cacheQueue) == 0 && a.CachePanels[ac.ID].Note.Peek() == "已保存；本地缓存不可用，未清理正文"
 		})
 		if loaded, err := st.Load(); err != nil || loaded.Accounts[0].CacheLimit != 1<<30 {
 			t.Fatalf("saved without cache: %+v %v", loaded, err)
 		}
-		waitUI(t, tt, "usage error stays visible", func() bool {
+		waitCacheUI(t, tt, sw, "usage error stays visible", func() bool {
 			return a.CachePanels[ac.ID].Usage.Peek().Err == "本地缓存不可用"
 		})
-		tt.Frame()
-		joined := strings.Join(tt.Texts(), "\n")
+		sw.Frame()
+		joined := strings.Join(sw.Texts(), "\n")
 		if !strings.Contains(joined, "已保存；本地缓存不可用，未清理正文") || !strings.Contains(joined, "用量不可读 · 本地缓存不可用") {
-			t.Fatalf("status missing: %v", tt.Texts())
+			t.Fatalf("status missing: %v", sw.Texts())
 		}
 		if a.Config.Peek().Accounts[0].CacheLimit != 1<<30 {
 			t.Fatalf("config not updated: %+v", a.Config.Peek().Accounts[0])
 		}
-		checkClean(t, tt)
+		checkClean(t, tt, sw)
 	})
 
 	t.Run("usage read and trim failures are reported", func(t *testing.T) {
@@ -583,38 +608,40 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		a := newApp(st, cfg)
 		a.disk = disk
 		a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
+		h := installTestWindows(t, a)
 		tt := ui.NewTester(a.view, 1200, 820)
 		defer a.cancelCacheUsageReads()
 		defer a.stopSync()
 		defer a.stopQueue()
 		cacheClick(t, tt, "设置")
-		cacheClick(t, tt, "存储与缓存")
-		waitUI(t, tt, "usage read error", func() bool {
+		sw := h.lastTester()
+		cacheClick(t, sw, "存储与缓存")
+		waitCacheUI(t, tt, sw, "usage read error", func() bool {
 			p := a.CachePanels[ac.ID]
 			return p != nil && p.Usage.Peek().Err != ""
 		})
-		tt.Frame()
-		joined := strings.Join(tt.Texts(), "\n")
+		sw.Frame()
+		joined := strings.Join(sw.Texts(), "\n")
 		if !strings.Contains(joined, "用量不可读 · ") || !strings.Contains(joined, a.CachePanels[ac.ID].Usage.Peek().Err) {
-			t.Fatalf("usage failure not shown with cause: %v", tt.Texts())
+			t.Fatalf("usage failure not shown with cause: %v", sw.Texts())
 		}
 		// The configuration is still saved; only cleaning the unusable cache
 		// fails, which must be stated separately from the saved settings.
-		cacheClick(t, tt, "自动离线范围 · "+ac.Name)
-		cacheClick(t, tt, "30 天")
-		waitUI(t, tt, "saved with broken cache", func() bool {
+		cacheClick(t, sw, "自动离线范围 · "+ac.Name)
+		cacheClick(t, sw, "30 天")
+		waitCacheUI(t, tt, sw, "saved with broken cache", func() bool {
 			return a.Config.Peek().Accounts[0].OfflineWindow() == 30 && !a.cacheSaving && len(a.cacheQueue) == 0 && strings.HasPrefix(a.CachePanels[ac.ID].Note.Peek(), "已保存，但清理缓存失败 · ")
 		})
 		if loaded, err := st.Load(); err != nil || loaded.Accounts[0].OfflineWindow() != 30 {
 			t.Fatalf("saved with broken cache: %+v %v", loaded, err)
 		}
-		tt.Frame()
-		if !strings.Contains(strings.Join(tt.Texts(), "\n"), "已保存，但清理缓存失败 · ") {
-			t.Fatalf("trim failure not shown: %v", tt.Texts())
+		sw.Frame()
+		if !strings.Contains(strings.Join(sw.Texts(), "\n"), "已保存，但清理缓存失败 · ") {
+			t.Fatalf("trim failure not shown: %v", sw.Texts())
 		}
 		if a.Config.Peek().Accounts[0].OfflineWindow() != 30 {
 			t.Fatalf("config not updated despite failed trim: %+v", a.Config.Peek().Accounts[0])
 		}
-		checkClean(t, tt)
+		checkClean(t, tt, sw)
 	})
 }

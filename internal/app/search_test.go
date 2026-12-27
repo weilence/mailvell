@@ -448,6 +448,7 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 		}
 	}
 	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{ac}})
+	h := installTestWindows(t, a)
 	a.disk = disk
 	a.directories[ac.ID] = folders
 	// Only the newest message is loaded; every other result comes from cache.
@@ -568,41 +569,47 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 			sv.Total == 1 && sv.Cached == 2 && len(sv.Items) == 1 && sv.Items[0].UID == 4 && a.Chosen.Peek().UID == 0 && !tt.HasText("Fourth 报表")
 	})
 
-	// An open inline reply on a search hit asks before archiving and queues
-	// the move only after the unsent reply is discarded.
+	// A reply is its own compose window: archiving the search hit in the main
+	// window is not blocked by the unsent reply, and discarding the reply
+	// window does not undo or duplicate the queued move.
 	click("Second 报表")
-	waitUI(t, tt, "unloaded hit opens for an inline reply", func() bool {
+	waitUI(t, tt, "unloaded hit opens for a reply", func() bool {
 		m := a.Message.Peek()
 		return a.Chosen.Peek() == (key{Box: ac.ID, Folder: "INBOX", Validity: 7, UID: 4}) && m != nil && m.Body == "正文 Second 报表" && len(ops()) == 6
 	})
 	click("回复")
-	click("正文")
-	tt.Type("草稿约束测试")
+	replyWin := h.last()
+	rt := h.lastTester()
+	clickRT := func(label string) {
+		t.Helper()
+		if err := rt.Click(label); err != nil {
+			t.Fatal(err, rt.Texts())
+		}
+	}
+	clickRT("正文")
+	rt.Type("草稿约束测试")
 	click("归档邮件")
-	if !tt.HasText("放弃未发送的回复？") || !tt.HasText("继续编辑") {
-		t.Fatal("dirty inline reply did not guard the move", tt.Texts())
+	if tt.HasText("放弃未发送的回复？") || replyWin.IsDestroyed() {
+		t.Fatal("main archive must not affect or be blocked by the reply window", tt.Texts())
 	}
-	if a.Inline.Peek() == nil || len(ops()) != 6 {
-		t.Fatal("move was queued before the reply guard was resolved")
-	}
-	click("继续编辑")
-	waitUI(t, tt, "continue editing keeps the reply and queue", func() bool {
-		return !a.Discard.Peek() && a.Inline.Peek() != nil && len(ops()) == 6 && !tt.HasText("放弃未发送的回复？")
-	})
-	click("归档邮件")
-	if !tt.HasText("放弃未发送的回复？") {
-		t.Fatal(tt.Texts())
-	}
-	click("放弃修改")
-	waitUI(t, tt, "discarding the reply archives the search hit", func() bool {
+	waitUI(t, tt, "archiving the search hit is independent of the reply", func() bool {
 		got := ops()
 		sv := a.Search.Peek()
 		page, err := a.disk.Load(ctx, ac, "INBOX", 0, 100)
 		return len(got) == 7 && got[6].Action == mailcache.ActionMove && got[6].UID == 4 && got[6].Target == "Archive" &&
-			sv.Total == 0 && sv.Cached == 1 && len(sv.Items) == 0 && a.Inline.Peek() == nil &&
+			sv.Total == 0 && sv.Cached == 1 && len(sv.Items) == 0 &&
 			a.Chosen.Peek().UID == 0 && a.Message.Peek() == nil && err == nil && len(page.Items) == 1 && page.Items[0].UID == 1 &&
 			tt.HasText("没有匹配的邮件") && hasTextPart(tt, "没有找到匹配项 · 已搜索当前文件夹已缓存的 1 封邮件") &&
 			a.QueuePending.Peek() == 7 && !a.Locked.Peek()
+	})
+	if !rt.HasText("草稿约束测试") {
+		t.Fatal("reply window lost its draft after the main window moved the original", rt.Texts())
+	}
+	clickRT("关闭")
+	rt.Frame()
+	clickRT("放弃并关闭")
+	waitUI(t, tt, "discarding the reply window", func() bool {
+		return replyWin.IsDestroyed() && len(a.composers) == 0
 	})
 
 	want := []struct {

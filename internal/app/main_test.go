@@ -30,42 +30,55 @@ import (
 
 func TestView(t *testing.T) {
 	a := newApp(mc.Store{}, mc.Config{})
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1280, 820)
 	if err := tt.Click("添加邮箱"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	if tt.HasText("IMAP 服务器") || !tt.HasText("验证并添加") {
-		t.Fatal(tt.Texts())
+	if !tt.HasText("欢迎使用 Mailvell") || h.count() != 1 {
+		t.Fatalf("main view was replaced or no dialog opened: %v", tt.Texts())
 	}
-	if err := tt.Click("邮件地址"); err != nil {
+	d := h.last()
+	if d.spec.parent != h.main || !d.spec.modal {
+		t.Fatalf("add-account dialog must be modal to main: %+v", d.spec)
+	}
+	dt := d.testerNow()
+	if dt.HasText("IMAP 服务器") || !dt.HasText("验证并添加") {
+		t.Fatal(dt.Texts())
+	}
+	if err := dt.Click("邮件地址"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("test@163.com")
-	if !tt.HasText("已识别 · 网易邮箱") {
-		t.Fatal(tt.Texts())
+	dt.Type("test@163.com")
+	if !dt.HasText("已识别 · 网易邮箱") {
+		t.Fatal(dt.Texts())
 	}
-	if err := tt.Click("查看服务器设置"); err != nil {
+	if err := dt.Click("查看服务器设置"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "smtp.163.com:465") {
-		t.Fatal(tt.Texts())
+	if !strings.Contains(strings.Join(dt.Texts(), " "), "smtp.163.com:465") {
+		t.Fatal(dt.Texts())
 	}
-	capture(t, tt, "quick")
-	if tt.HasText("同时添加发件身份") {
+	capture(t, dt, "quick")
+	if dt.HasText("同时添加发件身份") {
 		t.Fatal("primary SMTP must not be optional")
 	}
-	if err := tt.Click("手动设置"); err != nil {
+	if err := dt.Click("手动设置"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("IMAP 服务器") || !tt.HasText("imap.163.com") || !tt.HasText("smtp.163.com") {
-		t.Fatal(tt.Texts())
+	if !dt.HasText("IMAP 服务器") || !dt.HasText("imap.163.com") || !dt.HasText("smtp.163.com") {
+		t.Fatal(dt.Texts())
 	}
-	capture(t, tt, "manual")
-	if err := tt.Click("取消"); err != nil {
+	capture(t, dt, "manual")
+	if err := dt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
-	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	if !d.IsDestroyed() || !tt.HasText("欢迎使用 Mailvell") {
+		t.Fatal("cancel must close only the dialog and keep the mail view")
+	}
+	checkClean(t, tt, dt)
+	if len(h.windows) != 1 {
+		t.Fatalf("dialog was duplicated: %d", len(h.windows))
 	}
 }
 
@@ -85,6 +98,7 @@ func capture(t *testing.T, tt *ui.Tester, name string) {
 
 func TestWindowBar(t *testing.T) {
 	a := newApp(mc.Store{}, mc.Config{})
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1080, 700)
 	check := func(width float32) {
 		t.Helper()
@@ -100,14 +114,16 @@ func TestWindowBar(t *testing.T) {
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("还没有邮箱账户") {
-		t.Fatal(tt.Texts())
+	st := h.lastTester()
+	if !st.HasText("还没有邮箱账户") {
+		t.Fatal(st.Texts())
+	}
+	if !tt.HasText("欢迎使用 Mailvell") {
+		t.Fatal("settings replaced the main view", tt.Texts())
 	}
 	tt.Resize(1280, 820)
 	check(1280)
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
-	}
+	checkClean(t, tt, st)
 }
 
 func TestReaderKeepsPosition(t *testing.T) {
@@ -148,6 +164,7 @@ func TestMailbox(t *testing.T) {
 	ac := mc.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Security: "TLS"}, Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
 	cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{{ID: "alias", AccountID: "x", Email: "alias@example.net", Outgoing: mc.Endpoint{Host: "smtp.example.net", Port: "587", Security: "STARTTLS"}}}}
 	a := newApp(mc.Store{}, cfg)
+	h := installTestWindows(t, a)
 	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Sent", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}, {Name: "Projects"}}}
 	for j := 0; j < 500; j++ {
 		b.Items = append(b.Items, mc.Summary{UID: imap.UID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("产品计划与进展 · %03d", j), From: "June <june@example.org>", To: "work@example.org, jo@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0})
@@ -201,11 +218,21 @@ func TestMailbox(t *testing.T) {
 	if err := tt.ChooseMenuItem("全部回复"); err != nil {
 		t.Fatal(err)
 	}
-	capture(t, tt, "reply")
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "jo@example.org") {
-		t.Fatal(tt.Texts())
+	replyWin := h.last()
+	if replyWin.spec.title != "全部回复" || replyWin.spec.modal || replyWin.spec.frameless != true {
+		t.Fatalf("reply window options: title=%q modal=%v frameless=%v", replyWin.spec.title, replyWin.spec.modal, replyWin.spec.frameless)
 	}
-	click("放弃")
+	rt := h.lastTester()
+	capture(t, rt, "reply")
+	if !strings.Contains(strings.Join(rt.Texts(), " "), "jo@example.org") {
+		t.Fatal(rt.Texts())
+	}
+	if err := rt.Click("关闭"); err != nil {
+		t.Fatal(err, rt.Texts())
+	}
+	if !replyWin.IsDestroyed() || !tt.HasText(b.Items[0].Subject) {
+		t.Fatal("closing the reply window must leave the selected inbox message")
+	}
 	click("搜索已缓存邮件")
 	tt.Type("499")
 	if !tt.HasText(b.Items[499].Subject) || a.Chosen.Peek() != b.Key(b.Items[0]) {
@@ -218,18 +245,29 @@ func TestMailbox(t *testing.T) {
 		t.Fatal("Ctrl+N must open a new-mail draft", draft)
 	}
 	click("设置")
-	if !tt.HasText("账户设置") || !tt.HasText("独立发件身份") || !tt.HasText("alias@example.net") || !tt.HasText("imap.example.org:993") || !tt.HasText("smtp.example.org:465") {
-		t.Fatal(tt.Texts())
+	st := h.lastTester()
+	if !st.HasText("账户设置") || !st.HasText("独立发件身份") || !st.HasText("alias@example.net") || !st.HasText("imap.example.org:993") || !st.HasText("smtp.example.org:465") {
+		t.Fatal(st.Texts())
 	}
-	capture(t, tt, "account")
-	click("添加发件身份")
-	capture(t, tt, "setup")
-	if !tt.HasText("SMTP 服务器") || tt.HasText("IMAP 服务器") {
-		t.Fatal(tt.Texts())
+	capture(t, st, "account")
+	if err := st.Click("添加发件身份"); err != nil {
+		t.Fatal(err, st.Texts())
 	}
-	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	dt := h.lastTester()
+	capture(t, dt, "setup")
+	if !dt.HasText("SMTP 服务器") || dt.HasText("IMAP 服务器") {
+		t.Fatal(dt.Texts())
 	}
+	if !h.last().spec.modal || h.last().spec.parent != h.byTitle("Mailvell 设置") {
+		t.Fatal("identity dialog must be modal to settings")
+	}
+	if err := dt.Click("取消"); err != nil {
+		t.Fatal(err, dt.Texts())
+	}
+	if !st.HasText("账户设置") || !tt.HasText(b.Items[0].Subject) {
+		t.Fatal("cancel or dialog close disturbed the underlying windows")
+	}
+	checkClean(t, tt, st, dt)
 }
 
 type fakeSecrets struct{ mc.SecretStore }
@@ -521,34 +559,44 @@ func TestIncrementalRefresh(t *testing.T) {
 func TestQuickSetupDuplicate(t *testing.T) {
 	// Only exercise the local duplicate check. No network should be necessary.
 	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "existing", Email: "test@163.com", Name: "Test"}}})
+	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1080, 700)
-	click := func(label string) {
+	click := func(target *ui.Tester, label string) {
 		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err, tt.Texts())
+		if err := target.Click(label); err != nil {
+			t.Fatal(err, target.Texts())
 		}
 	}
-	click("设置")
-	click("添加邮箱")
-	click("邮件地址")
-	tt.Type("test@163.com")
-	click("密码 / 授权码")
-	tt.Type("synthetic")
-	tt.SetDark(true)
-	capture(t, tt, "quick-dark")
-	click("验证并添加")
+	click(tt, "设置")
+	st := h.lastTester()
+	click(st, "添加邮箱")
+	dt := h.lastTester()
+	click(dt, "邮件地址")
+	dt.Type("test@163.com")
+	click(dt, "密码 / 授权码")
+	dt.Type("synthetic")
+	dt.SetDark(true)
+	capture(t, dt, "quick-dark")
+	click(dt, "验证并添加")
 	deadline := time.Now().Add(2 * time.Second)
 	for a.Locked.Peek() && time.Now().Before(deadline) {
 		runtime.Gosched()
-		tt.Frame()
+		dt.Frame()
 	}
-	if !strings.Contains(a.Status.Peek(), "此邮箱已添加") || len(a.Config.Peek().Accounts) != 1 || a.Mode.Peek() != "添加邮箱" {
-		t.Fatal(tt.Texts())
+	waitUI(t, dt, "duplicate failure appears in the add dialog", func() bool {
+		return dt.HasText("此邮箱已添加") || strings.Contains(a.Status.Peek(), "此邮箱已添加")
+	})
+	dt.Frame()
+	if !dt.HasText("验证邮箱失败 · 此邮箱已添加，请在设置中编辑邮箱或添加发件身份") ||
+		len(a.Config.Peek().Accounts) != 1 || h.last().IsDestroyed() || !dt.HasText("验证并添加") ||
+		!dt.HasText("test@163.com") {
+		t.Fatal(dt.Texts(), a.Status.Peek())
 	}
-	click("取消")
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	click(dt, "取消")
+	if !h.last().IsDestroyed() || !st.HasText("设置") || !tt.HasText("Test") {
+		t.Fatal("cancel should return to settings with the mail view intact")
 	}
+	checkClean(t, tt, st, dt)
 }
 func TestSenderChoices(t *testing.T) {
 	a := mc.Account{ID: "primary", Email: "me@example.org", Outgoing: mc.Endpoint{Host: "default"}}
@@ -581,69 +629,87 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	keys := testKeyring{}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	a := newApp(st, mc.Config{})
+	h := installTestWindows(t, a)
 	defer a.stopSync()
 	defer a.stop()
 	tt := ui.NewTester(a.view, 1080, 700)
-	click := func(label string) {
+	click := func(target *ui.Tester, label string) {
 		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err, tt.Texts())
+		if err := target.Click(label); err != nil {
+			t.Fatal(err, target.Texts())
 		}
 	}
-	fill := func(label, value string) { t.Helper(); click(label); tt.Type(value) }
-	save := func(want string) {
+	fill := func(target *ui.Tester, label, value string) {
 		t.Helper()
-		click("保存")
+		click(target, label)
+		target.Type(value)
+	}
+	waitUnlocked := func(target *ui.Tester) {
+		t.Helper()
 		until := time.Now().Add(4 * time.Second)
 		for a.Locked.Peek() && time.Now().Before(until) {
 			runtime.Gosched()
-			tt.Frame()
+			target.Frame()
 		}
-		if a.Mode.Peek() != want {
-			t.Fatal(tt.Texts())
+		if a.Locked.Peek() {
+			t.Fatal("save did not settle", target.Texts())
 		}
 	}
-	addAccount := func(email string) {
+	addAccount := func(target *ui.Tester, email string) {
 		t.Helper()
-		click("添加邮箱")
-		click("手动设置")
-		fill("邮件地址", email)
-		fill("IMAP 服务器", "127.0.0.1")
-		fill("SMTP 服务器", "127.0.0.1")
-		fill("收信密码", "read-code")
-		fill("发信密码", "send-code")
-		save("")
+		click(target, "添加邮箱")
+		d := h.last()
+		dt := h.lastTester()
+		click(dt, "手动设置")
+		fill(dt, "邮件地址", email)
+		fill(dt, "IMAP 服务器", "127.0.0.1")
+		fill(dt, "SMTP 服务器", "127.0.0.1")
+		fill(dt, "收信密码", "read-code")
+		fill(dt, "发信密码", "send-code")
+		click(dt, "保存")
+		waitUnlocked(dt)
+		if !d.IsDestroyed() {
+			t.Fatal("successful save must close the add-account dialog", dt.Texts())
+		}
 	}
-	addAccount("local@example.org")
+	addAccount(tt, "local@example.org")
 	cfg, err := st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 || len(keys) != 2 {
 		t.Fatal("incomplete account", err)
 	}
+	if a.Box.Peek().Account.ID == "" || !tt.HasText("local@example.org") {
+		t.Fatal("first-run add must open the new account in the previous mail view", tt.Texts())
+	}
 	var draft *composer
 	a.openComposer = func(c *composer) { draft = c }
-	click("写邮件")
+	click(tt, "写邮件")
 	if draft == nil || draft.account.ID != cfg.Accounts[0].ID || len(draft.Labels) != 1 || draft.Labels[0] != "local@example.org" {
 		t.Fatal("new mail must open with the current account's sender", draft)
 	}
-	click("设置")
-	click("添加发件身份")
-	if !tt.HasText("邮箱账户") || tt.HasText("邮件地址") {
-		t.Fatal(tt.Texts())
+	a.openComposer = a.showComposeWindow
+	click(tt, "设置")
+	stt := h.lastTester()
+	click(stt, "添加发件身份")
+	idt := h.lastTester()
+	if !idt.HasText("邮箱账户") || idt.HasText("邮件地址") {
+		t.Fatal(idt.Texts())
 	}
-	fields := strings.Join(tt.Texts(), " ")
-	if !tt.HasText("发件邮箱地址") || strings.Index(fields, "发件邮箱地址") >= strings.Index(fields, "显示名称（可选）") {
+	fields := strings.Join(idt.Texts(), " ")
+	if !idt.HasText("发件邮箱地址") || strings.Index(fields, "发件邮箱地址") >= strings.Index(fields, "显示名称（可选）") {
 		t.Fatal("expected sender address before optional name", fields)
 	}
-	fill("SMTP 服务器", "relay.example.org")
-	fill("发信密码", "additional")
-	click("保存")
-	if !tt.HasText("请填写发件邮箱地址") || a.Locked.Peek() || len(keys) != 2 {
-		t.Fatal("missing sender address should block saving", tt.Texts())
+	fill(idt, "SMTP 服务器", "relay.example.org")
+	fill(idt, "发信密码", "additional")
+	click(idt, "保存")
+	if !idt.HasText("请填写发件邮箱地址") || a.Locked.Peek() || len(keys) != 2 {
+		t.Fatal("missing sender address should block saving", idt.Texts())
 	}
-	fill("发件邮箱地址", "alias@example.org")
-	save("设置")
-	if !tt.HasText("账户设置") || !tt.HasText("local@example.org") || a.SettingsID.Peek() != cfg.Accounts[0].ID {
-		t.Fatal("identity form should return to its account detail", tt.Texts())
+	fill(idt, "发件邮箱地址", "alias@example.org")
+	click(idt, "保存")
+	waitUnlocked(idt)
+	stt.Frame()
+	if !h.last().IsDestroyed() || !stt.HasText("账户设置") || !stt.HasText("local@example.org") || a.SettingsID.Peek() != cfg.Accounts[0].ID {
+		t.Fatal("identity dialog should return to its account detail", stt.Texts())
 	}
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 || len(keys) != 3 || cfg.Identities[0].AccountID != cfg.Accounts[0].ID {
@@ -652,24 +718,30 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	if cfg.Identities[0].Email != "alias@example.org" {
 		t.Fatal("missing sender alias")
 	}
-	addAccount("second@example.org")
+	if !tt.HasText("local@example.org") || a.Box.Peek().Account.ID != cfg.Accounts[0].ID {
+		t.Fatal("adding an identity must not perturb the main mail view")
+	}
+	addAccount(stt, "second@example.org")
+	stt.Frame()
 	if tt.HasText("添加发件身份") {
 		t.Fatal("unexpected identity shortcut in inbox")
 	}
-	click("设置")
-	click("添加发件身份")
-	if !tt.HasText("second@example.org") {
-		t.Fatal(tt.Texts())
+	click(stt, "添加发件身份")
+	idt = h.lastTester()
+	if !idt.HasText("second@example.org") {
+		t.Fatal(idt.Texts())
 	}
-	click("second@example.org")
-	tt.Type("changed")
-	if tt.HasText("local@example.org") || !tt.HasText("second@example.org") {
-		t.Fatal("mailbox must be read-only", tt.Texts())
+	click(idt, "second@example.org")
+	idt.Type("changed")
+	if idt.HasText("local@example.org") || !idt.HasText("second@example.org") {
+		t.Fatal("mailbox must be read-only", idt.Texts())
 	}
-	fill("发件邮箱地址", "second@example.org")
-	fill("SMTP 服务器", "other.example.org")
-	fill("发信密码", "other")
-	save("设置")
+	fill(idt, "发件邮箱地址", "second@example.org")
+	fill(idt, "SMTP 服务器", "other.example.org")
+	fill(idt, "发信密码", "other")
+	click(idt, "保存")
+	waitUnlocked(idt)
+	stt.Frame()
 	cfg, err = st.Load()
 	if err != nil || len(cfg.Identities) != 2 {
 		t.Fatal("missing second identity", err)
@@ -678,8 +750,15 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	if sender.AccountID != cfg.Accounts[1].ID || sender.Email != "second@example.org" || sender.Outgoing.Username != sender.Email {
 		t.Fatal("wrong mailbox or SMTP login", sender)
 	}
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	if a.Box.Peek().Account.ID != cfg.Accounts[0].ID {
+		t.Fatal("adding the second account must keep the previous main account")
+	}
+	checkClean(t, tt, stt, idt)
+	if err := stt.Click("完成"); err != nil {
+		t.Fatal(err, stt.Texts())
+	}
+	if a.settingsOpen() {
+		t.Fatal("settings window should close")
 	}
 }
 
@@ -697,81 +776,89 @@ func TestSettingsAccountContext(t *testing.T) {
 		{ID: "a-side", AccountID: side.ID, Name: "Side Alias", Email: "side-alias@example.net", Outgoing: mc.Endpoint{Host: "smtp-side-alias.example", Port: "587", Security: "STARTTLS"}},
 	}}
 	a := newApp(st, cfg)
+	h := installTestWindows(t, a)
 	b := &mailbox{Account: main, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
 	a.Box.Set(b)
 	tt := ui.NewTester(a.view, 1200, 750)
-	click := func(label string) {
+	click := func(target *ui.Tester, label string) {
 		t.Helper()
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err, tt.Texts())
+		if err := target.Click(label); err != nil {
+			t.Fatal(err, target.Texts())
 		}
 	}
 	// The account menu opens settings for the account it belongs to, even
 	// when that is not the account open in the inbox.
 	tt.SetSystemMenus(true)
-	click("副邮箱 账户菜单")
+	click(tt, "副邮箱 账户菜单")
 	if got := strings.Join(tt.Menu(), ","); got != "账户设置,刷新" {
 		t.Fatal(got)
 	}
 	if err := tt.ChooseMenuItem("账户设置"); err != nil {
 		t.Fatal(err)
 	}
-	if a.Mode.Peek() != "设置" || a.SettingsID.Peek() != side.ID {
-		t.Fatal(a.Mode.Peek(), a.SettingsID.Peek())
+	stt := h.lastTester()
+	settingsWin := h.last()
+	if a.SettingsID.Peek() != side.ID || settingsWin.spec.parent != h.main || settingsWin.spec.modal {
+		t.Fatal(a.SettingsID.Peek(), h.last().spec.parent, h.last().spec.modal)
 	}
-	if !tt.HasText("side-alias@example.net") || tt.HasText("main-alias@example.net") {
-		t.Fatal(tt.Texts())
+	if !stt.HasText("side-alias@example.net") || stt.HasText("main-alias@example.net") {
+		t.Fatal(stt.Texts())
 	}
-	if !tt.HasText("imap.side.example:993") || !tt.HasText("smtp.side.example:465") {
-		t.Fatal(tt.Texts())
+	if !stt.HasText("imap.side.example:993") || !stt.HasText("smtp.side.example:465") {
+		t.Fatal(stt.Texts())
 	}
-	capture(t, tt, "settings")
+	capture(t, stt, "settings")
 	// Selecting another account shows only that account's identities.
-	click("主邮箱")
-	if a.SettingsID.Peek() != main.ID || !tt.HasText("main-alias@example.net") || tt.HasText("side-alias@example.net") {
-		t.Fatal(tt.Texts())
+	click(stt, "主邮箱")
+	if a.SettingsID.Peek() != main.ID || !stt.HasText("main-alias@example.net") || stt.HasText("side-alias@example.net") {
+		t.Fatal(stt.Texts())
 	}
-	if !tt.HasText("imap.main.example:993") || !tt.HasText("smtp.main.example:465") {
-		t.Fatal(tt.Texts())
+	if !stt.HasText("imap.main.example:993") || !stt.HasText("smtp.main.example:465") {
+		t.Fatal(stt.Texts())
 	}
 	// Cancelling the identity form returns to the account detail it came from.
-	click("添加发件身份")
-	if !tt.HasText("main@example.org") || !tt.HasText("邮箱账户") {
-		t.Fatal(tt.Texts())
+	click(stt, "添加发件身份")
+	idlg := h.last()
+	idt := h.lastTester()
+	if idlg.spec.parent != settingsWin || !idlg.spec.modal || !idt.HasText("main@example.org") || !idt.HasText("邮箱账户") {
+		t.Fatal(idt.Texts())
 	}
-	click("取消")
-	if a.Mode.Peek() != "设置" || a.SettingsID.Peek() != main.ID {
-		t.Fatal(a.Mode.Peek(), a.SettingsID.Peek(), tt.Texts())
+	click(idt, "取消")
+	if a.SettingsID.Peek() != main.ID || !idlg.IsDestroyed() || !stt.HasText("账户设置") {
+		t.Fatal(a.SettingsID.Peek(), stt.Texts())
 	}
 	// Editing an account also returns to settings when cancelled.
-	click("编辑邮箱")
-	if !tt.HasText("编辑邮箱") || !tt.HasText("IMAP 服务器") {
-		t.Fatal(tt.Texts())
+	click(stt, "编辑邮箱")
+	edlg := h.last()
+	edt := h.lastTester()
+	if edlg.spec.parent != settingsWin || !edlg.spec.modal || !edt.HasText("编辑邮箱") || !edt.HasText("IMAP 服务器") {
+		t.Fatal(edt.Texts())
 	}
-	click("取消")
-	if a.Mode.Peek() != "设置" || a.SettingsID.Peek() != main.ID {
-		t.Fatal(a.Mode.Peek(), a.SettingsID.Peek(), tt.Texts())
+	click(edt, "取消")
+	if a.SettingsID.Peek() != main.ID || !edlg.IsDestroyed() || !stt.HasText("账户设置") {
+		t.Fatal(a.SettingsID.Peek(), stt.Texts())
 	}
 	// Saving an identity attaches it to the selected account only.
-	click("副邮箱")
-	click("添加发件身份")
-	if !tt.HasText("side@example.org") {
-		t.Fatal(tt.Texts())
+	click(stt, "副邮箱")
+	click(stt, "添加发件身份")
+	idt = h.lastTester()
+	if !idt.HasText("side@example.org") {
+		t.Fatal(idt.Texts())
 	}
-	click("发件邮箱地址")
-	tt.Type("new-side@example.net")
-	click("SMTP 服务器")
-	tt.Type("smtp-new-side.example")
-	click("发信密码")
-	tt.Type("synthetic")
-	click("保存")
+	click(idt, "发件邮箱地址")
+	idt.Type("new-side@example.net")
+	click(idt, "SMTP 服务器")
+	idt.Type("smtp-new-side.example")
+	click(idt, "发信密码")
+	idt.Type("synthetic")
+	click(idt, "保存")
 	until := time.Now().Add(4 * time.Second)
 	for a.Locked.Peek() && time.Now().Before(until) {
 		runtime.Gosched()
-		tt.Frame()
+		idt.Frame()
 	}
-	if a.Mode.Peek() != "设置" || a.SettingsID.Peek() != side.ID {
-		t.Fatal(a.Mode.Peek(), a.SettingsID.Peek(), tt.Texts())
+	if a.SettingsID.Peek() != side.ID || !h.last().IsDestroyed() {
+		t.Fatal(a.SettingsID.Peek(), stt.Texts())
 	}
 	next, err := st.Load()
 	if err != nil || len(next.Accounts) != 2 || len(next.Identities) != 3 {
@@ -781,16 +868,17 @@ func TestSettingsAccountContext(t *testing.T) {
 	if added.AccountID != side.ID || added.Email != "new-side@example.net" || added.Outgoing.Host != "smtp-new-side.example" {
 		t.Fatal("identity attached to the wrong account", added)
 	}
-	if !tt.HasText("new-side@example.net") || !tt.HasText("side-alias@example.net") || tt.HasText("main-alias@example.net") {
-		t.Fatal(tt.Texts())
+	if !stt.HasText("new-side@example.net") || !stt.HasText("side-alias@example.net") || stt.HasText("main-alias@example.net") {
+		t.Fatal(stt.Texts())
 	}
-	click("完成")
-	if a.Mode.Peek() != "" {
-		t.Fatal(a.Mode.Peek())
+	if !tt.HasText("主邮箱") || a.Box.Peek().Account.ID != main.ID {
+		t.Fatal("settings and modal dialogs must leave the main account unchanged")
 	}
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	click(stt, "完成")
+	if !settingsWin.IsDestroyed() || a.settingsOpen() {
+		t.Fatal("完成 should close the settings window")
 	}
+	checkClean(t, tt, stt, idt, edt)
 }
 
 func TestAccountMenuRefresh(t *testing.T) {
@@ -807,8 +895,8 @@ func TestAccountMenuRefresh(t *testing.T) {
 	if err := tt.ChooseMenuItem("刷新"); err != nil {
 		t.Fatal(err)
 	}
-	if a.Mode.Peek() != "" || a.Box.Peek().Account.ID != second.ID {
-		t.Fatal("refresh should open the selected account", a.Mode.Peek(), a.Box.Peek().Account.ID)
+	if a.Box.Peek().Account.ID != second.ID {
+		t.Fatal("refresh should open the selected account", a.Box.Peek().Account.ID)
 	}
 	// The synthetic account has no server settings, so sync fails at
 	// validation; the UI must not stay locked behind a stopped request.
@@ -820,7 +908,7 @@ func TestAccountMenuRefresh(t *testing.T) {
 	}
 }
 
-func waitUI(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
+func waitUI(t *testing.T, tt *ui.Tester, what string, cond func() bool, extra ...*ui.Tester) {
 	t.Helper()
 	until := time.Now().Add(4 * time.Second)
 	for !cond() {
@@ -829,6 +917,9 @@ func waitUI(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 		}
 		runtime.Gosched()
 		tt.Frame()
+		for _, other := range extra {
+			other.Frame()
+		}
 	}
 }
 
@@ -1053,7 +1144,7 @@ func TestComposeWindow(t *testing.T) {
 }
 
 func TestForwardOpensWindow(t *testing.T) {
-	a, tt, _, _, _ := inlineReplyFixture(t)
+	a, tt, _, _, _, _ := inlineReplyFixture(t)
 	b := *a.Box.Peek()
 	a.Message.Set(&mc.Message{Summary: b.Items[0], Body: "原始正文内容", Attachments: []mc.Attachment{{Name: "plan.pdf", Data: []byte("pdf")}}})
 	tt.Frame()
@@ -1068,8 +1159,8 @@ func TestForwardOpensWindow(t *testing.T) {
 	if len(opened.initialFiles) != 1 || opened.initialFiles[0].Name != "plan.pdf" || len(*opened.Attachments.Peek()) != 1 {
 		t.Fatal("forward lost its attachments", opened.initialFiles)
 	}
-	if a.Inline.Peek() != nil {
-		t.Fatal("forward must not use the inline editor")
+	if tt.HasText("放弃未发送的邮件？") {
+		t.Fatal("forward must not replace the reading view")
 	}
 	checkClean(t, tt)
 }
@@ -1134,13 +1225,14 @@ func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
 	checkClean(t, tt, ct)
 }
 
-func inlineReplyFixture(t *testing.T) (*app, *ui.Tester, mc.Account, key, key) {
+func inlineReplyFixture(t *testing.T) (*app, *ui.Tester, *testWindowHost, mc.Account, key, key) {
 	t.Helper()
 	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org", Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
 	cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{
 		{ID: "alias", AccountID: "work", Name: "别名", Email: "alias@example.org", Outgoing: mc.Endpoint{Host: "smtp-alias.example", Port: "587", Security: "STARTTLS"}},
 	}}
 	a := newApp(mc.Store{}, cfg)
+	h := installTestWindows(t, a)
 	first := mc.Summary{UID: 1, Validity: 1, MessageID: "m1", Subject: "季度计划", From: "June <june@example.org>", To: "work@example.org", Cc: "team@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local)}
 	second := mc.Summary{UID: 2, Validity: 1, MessageID: "m2", Subject: "另一封邮件", From: "July <july@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)}
 	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}, Items: []mc.Summary{first, second}}
@@ -1148,131 +1240,123 @@ func inlineReplyFixture(t *testing.T) (*app, *ui.Tester, mc.Account, key, key) {
 	a.Chosen.Set(b.Key(first))
 	a.Message.Set(&mc.Message{Summary: first, Body: "原始正文内容"})
 	tt := ui.NewTester(a.view, 1200, 750)
-	return a, tt, ac, b.Key(first), b.Key(second)
+	return a, tt, h, ac, b.Key(first), b.Key(second)
 }
 
-func TestInlineReply(t *testing.T) {
-	t.Run("opens with context and reply-all fields", func(t *testing.T) {
-		a, tt, _, first, _ := inlineReplyFixture(t)
-		click := func(label string) {
+func openReplyForTest(t *testing.T, a *app, tt *ui.Tester, h *testWindowHost, label string) (*composer, *testNativeWindow, *ui.Tester) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	if len(a.composers) == 0 {
+		t.Fatalf("%s did not create a compose window", label)
+	}
+	w := h.last()
+	c := a.composers[len(a.composers)-1]
+	if c.win != w || w.spec.title != label || w.spec.modal || w.spec.parent != nil || !w.spec.frameless || w.spec.stateKey != "compose" {
+		t.Fatalf("unexpected reply window: win=%v title=%q modal=%v parent=%v frameless=%v", c.win == w, w.spec.title, w.spec.modal, w.spec.parent, w.spec.frameless)
+	}
+	return c, w, w.testerNow()
+}
+
+func TestReplyWindow(t *testing.T) {
+	t.Run("opens standalone windows with context and reply-all fields", func(t *testing.T) {
+		a, tt, h, _, first, _ := inlineReplyFixture(t)
+		click := func(target *ui.Tester, label string) {
 			t.Helper()
-			if err := tt.Click(label); err != nil {
-				t.Fatal(err, tt.Texts())
+			if err := target.Click(label); err != nil {
+				t.Fatal(err, target.Texts())
 			}
 		}
-		click("回复")
-		tt.Frame()
-		c := a.Inline.Peek()
-		if c == nil || c.Mode != "回复" || c.Target != first {
-			t.Fatal("inline reply did not open", c)
+		c, w, ct := openReplyForTest(t, a, tt, h, "回复")
+		if c.Mode != "回复" || c.Inline || c.Target.UID != 0 {
+			t.Fatal("reply must be a standalone composer", c.Mode, c.Inline, c.Target)
 		}
 		if !strings.Contains(c.To.Peek(), "june@example.org") || c.Subject.Peek() != "Re: 季度计划" || !strings.Contains(c.Body.Peek(), "原始正文内容") {
-			t.Fatal(a.uiComposer(c).values())
+			t.Fatal(c.values())
 		}
-		if !tt.HasText("原始正文内容") || tt.HasExactText("抄送") || tt.HasExactText("密送") {
-			t.Fatal(tt.Texts())
+		if !ct.HasText("原始正文内容") || !ct.HasText("季度计划") || ct.HasText("放弃未发送的邮件？") {
+			t.Fatal(ct.Texts())
 		}
-		capture(t, tt, "inline-reply")
-		// Narrow reader widths keep the send action reachable.
-		tt.Resize(1080, 700)
-		tt.Frame()
-		tt.Frame()
-		if r, ok := tt.Find("发送"); !ok || r.X+r.W > 1080 || r.Y+r.H > 700 {
-			t.Fatal("inline reply overflow", r)
+		if a.Chosen.Peek() != first || !tt.HasText("原始正文内容") {
+			t.Fatal("reply must leave the reading view in place")
 		}
-		capture(t, tt, "inline-reply-compact")
-		tt.Resize(1200, 750)
-		tt.Frame()
-		// Reply-all opens the cc field already expanded with the other
-		// recipients.
-		click("全部回复")
-		tt.Frame()
-		c = a.Inline.Peek()
-		if c == nil || c.Mode != "全部回复" {
-			t.Fatal(c)
+		capture(t, ct, "reply-window")
+		// The first window stays open while another reply-all window is
+		// created; neither replaces the main view.
+		click(tt, "全部回复")
+		c2 := a.composers[len(a.composers)-1]
+		w2 := h.last()
+		ct2 := w2.testerNow()
+		if c2 == c || w2 == w || c2.Mode != "全部回复" || !strings.Contains(c2.Cc.Peek(), "team@example.org") || !c2.CcOpen.Peek() {
+			t.Fatal("reply-all did not open its own window", c2.Cc.Peek(), c2.CcOpen.Peek())
 		}
-		if !strings.Contains(c.Cc.Peek(), "team@example.org") || !c.CcOpen.Peek() {
-			t.Fatal(c.Cc.Peek(), c.CcOpen.Peek())
+		if !ct2.HasExactText("抄送") || !ct2.HasText("team@example.org") || !ct2.HasText("原始正文内容") {
+			t.Fatal(ct2.Texts())
 		}
-		if !tt.HasExactText("抄送") || !tt.HasText("team@example.org") || !tt.HasText("原始正文内容") {
-			t.Fatal(tt.Texts())
+		capture(t, ct2, "reply-all-window")
+		if !w.IsDestroyed() && h.count() != 2 {
+			t.Fatal("unexpected window count", h.count())
 		}
-		capture(t, tt, "inline-reply-all")
-		click("放弃")
-		tt.Frame()
-		if a.Inline.Peek() != nil || tt.HasText("放弃未发送的回复？") {
-			t.Fatal("clean reply should close directly", tt.Texts())
+		click(ct, "关闭")
+		if !w.IsDestroyed() || w2.IsDestroyed() {
+			t.Fatal("clean reply window should close without prompting or closing the other window")
 		}
-		checkClean(t, tt)
+		click(ct2, "关闭")
+		if !w2.IsDestroyed() {
+			t.Fatal("second clean reply window should close")
+		}
+		if len(a.composers) != 0 || a.Chosen.Peek() != first || !tt.HasText("原始正文内容") {
+			t.Fatal("closing reply windows disturbed the main view")
+		}
+		checkClean(t, tt, ct, ct2)
 	})
 
-	t.Run("dirty reply guards switching and closing", func(t *testing.T) {
-		a, tt, _, first, second := inlineReplyFixture(t)
-		click := func(label string) {
+	t.Run("dirty reply blocks only its own close", func(t *testing.T) {
+		a, tt, h, _, _, second := inlineReplyFixture(t)
+		click := func(target *ui.Tester, label string) {
 			t.Helper()
-			if err := tt.Click(label); err != nil {
-				t.Fatal(err, tt.Texts())
+			if err := target.Click(label); err != nil {
+				t.Fatal(err, target.Texts())
 			}
 		}
-		click("回复")
-		tt.Frame()
-		click("正文")
-		tt.Type("我的补充")
-		// Switching to another mail puts the selection back and asks first.
-		click("另一封邮件")
-		tt.Frame()
-		if a.Chosen.Peek() != first || a.Inline.Peek() == nil || !tt.HasText("放弃未发送的回复？") {
-			t.Fatal("dirty reply must ask before switching", a.Chosen.Peek(), tt.Texts())
+		c, w, ct := openReplyForTest(t, a, tt, h, "回复")
+		click(ct, "正文")
+		ct.Type("我的补充")
+		// Browsing another mail in the main window is not blocked and does
+		// not touch the draft.
+		click(tt, "另一封邮件")
+		if a.Chosen.Peek() != second || w.IsDestroyed() || ct.HasText("放弃未发送的邮件？") ||
+			!strings.Contains(c.Body.Peek(), "我的补充") {
+			t.Fatalf("browsing must stay independent of the reply window: chosen=%v body=%q", a.Chosen.Peek() == second, c.Body.Peek())
 		}
-		click("继续编辑")
-		tt.Frame()
-		if a.Chosen.Peek() != first || a.Inline.Peek() == nil || tt.HasText("放弃未发送的回复？") || !strings.Contains(a.Inline.Peek().Body.Peek(), "我的补充") {
-			t.Fatal("keeping the reply lost its content", tt.Texts())
+		// A native title-bar close of the dirty compose window is prevented.
+		w.Close()
+		if w.IsDestroyed() || !c.Confirming.Peek() {
+			t.Fatal("dirty reply close was not intercepted")
 		}
-		// Closing the main window is held back by the same confirmation.
-		e := &mygo.CloseEvent{}
-		a.mainClosing(nil, e)
-		if !e.DefaultPrevented() || !a.Discard.Peek() {
-			t.Fatal("main window close should be prevented", e.DefaultPrevented(), a.Discard.Peek())
+		ct.Frame()
+		if !ct.HasText("放弃未发送的邮件？") {
+			t.Fatal(ct.Texts())
 		}
-		tt.Frame()
-		click("放弃修改")
-		tt.Frame()
-		if a.Inline.Peek() != nil || !a.allowMainClose || tt.HasText("放弃未发送的回复？") {
-			t.Fatal("discarding should clear the inline reply", tt.Texts())
+		click(ct, "继续编辑")
+		if c.Confirming.Peek() || !strings.Contains(c.Body.Peek(), "我的补充") {
+			t.Fatal("keeping the reply lost its content")
 		}
-		// Now the selection can move on.
-		click("另一封邮件")
-		tt.Frame()
-		if a.Chosen.Peek() != second || tt.HasText("放弃未发送的回复？") {
-			t.Fatal("switching after discard failed", a.Chosen.Peek(), tt.Texts())
+		click(ct, "关闭")
+		ct.Frame()
+		click(ct, "放弃并关闭")
+		waitUI(t, tt, "discarding reply closes only its window", func() bool {
+			return w.IsDestroyed() && len(a.composers) == 0 && c.Editor.Closed()
+		})
+		if a.Chosen.Peek() != second || tt.HasText("放弃未发送的邮件？") {
+			t.Fatal("discarding the reply changed the main selection or prompted there")
 		}
-		waitUI(t, tt, "failed read should settle", func() bool { return strings.Contains(a.Status.Peek(), "读取邮件失败") })
-		checkClean(t, tt)
+		checkClean(t, tt, ct)
 	})
 
-	t.Run("clean reply closes on switch", func(t *testing.T) {
-		a, tt, _, _, second := inlineReplyFixture(t)
-		if err := tt.Click("回复"); err != nil {
-			t.Fatal(err, tt.Texts())
-		}
-		tt.Frame()
-		if a.Inline.Peek() == nil {
-			t.Fatal("inline reply did not open")
-		}
-		if err := tt.Click("另一封邮件"); err != nil {
-			t.Fatal(err, tt.Texts())
-		}
-		tt.Frame()
-		if a.Chosen.Peek() != second || a.Inline.Peek() != nil || tt.HasText("放弃未发送的回复？") {
-			t.Fatal("clean reply should close without prompting", a.Chosen.Peek(), tt.Texts())
-		}
-		waitUI(t, tt, "failed read should settle", func() bool { return strings.Contains(a.Status.Peek(), "读取邮件失败") })
-		checkClean(t, tt)
-	})
-
-	t.Run("sends once and keeps context", func(t *testing.T) {
-		a, tt, ac, _, _ := inlineReplyFixture(t)
+	t.Run("sends once and refuses close while sending", func(t *testing.T) {
+		a, tt, h, ac, first, _ := inlineReplyFixture(t)
 		var mu sync.Mutex
 		var got []sendCall
 		release := make(chan struct{})
@@ -1283,26 +1367,39 @@ func TestInlineReply(t *testing.T) {
 			<-release
 			return "", nil, nil, nil
 		}
-		if err := tt.Click("回复"); err != nil {
-			t.Fatal(err, tt.Texts())
+		c, w, ct := openReplyForTest(t, a, tt, h, "回复")
+		click := func(target *ui.Tester, label string) {
+			t.Helper()
+			if err := target.Click(label); err != nil {
+				t.Fatal(err, target.Texts())
+			}
 		}
-		if err := tt.Click("正文"); err != nil {
-			t.Fatal(err)
-		}
-		tt.Type("我的回复内容")
-		tt.Key(ui.Ctrl, ui.KeyEnter)
-		tt.Key(ui.Ctrl, ui.KeyEnter)
-		c := a.Inline.Peek()
-		if c == nil || !c.Sending.Peek() {
+		click(ct, "正文")
+		ct.Type("我的回复内容")
+		ct.Key(ui.Ctrl, ui.KeyEnter)
+		ct.Key(ui.Ctrl, ui.KeyEnter)
+		_ = ct.Click("发送")
+		if !c.Sending.Peek() {
 			t.Fatal("sending must be set synchronously")
 		}
-		waitUI(t, tt, "delivery should start", func() bool {
+		waitUI(t, ct, "delivery should start", func() bool {
 			mu.Lock()
 			defer mu.Unlock()
 			return len(got) == 1
 		})
+		w.Close()
+		if w.IsDestroyed() || c.Failure.Peek() != "正在发送邮件，请稍候" {
+			t.Fatal("sending must block closing", w.IsDestroyed(), c.Failure.Peek())
+		}
+		ct.Frame()
+		if !ct.HasText("正在发送邮件，请稍候") || !ct.HasText("我的回复内容") {
+			t.Fatal(ct.Texts())
+		}
 		close(release)
-		waitUI(t, tt, "inline reply should close after sending", func() bool { return a.Inline.Peek() == nil })
+		waitUI(t, ct, "reply closes after acceptance", func() bool {
+			return w.IsDestroyed() && c.Editor.Closed() && len(a.composers) == 0
+		})
+		tt.Frame()
 		mu.Lock()
 		if len(got) != 1 {
 			t.Fatal("duplicate submission", len(got))
@@ -1313,46 +1410,48 @@ func TestInlineReply(t *testing.T) {
 		if call.account.ID != ac.ID || call.identity.ID != ac.ID || d.To != "June <june@example.org>" || d.Subject != "Re: 季度计划" || d.InReplyTo != "m1" || !strings.Contains(d.Body, "我的回复内容") {
 			t.Fatal("wrong reply", call)
 		}
-		if a.Status.Peek() != "SMTP 已接受邮件" || !tt.HasText("原始正文内容") || tt.HasText("我的回复内容") {
+		if a.Status.Peek() != "SMTP 已接受邮件" || a.Chosen.Peek() != first || !tt.HasText("原始正文内容") || tt.HasText("我的回复内容") {
 			t.Fatal(tt.Texts(), a.Status.Peek())
 		}
-		checkClean(t, tt)
+		checkClean(t, tt, ct)
 	})
 
-	t.Run("failure keeps content and retries", func(t *testing.T) {
-		a, tt, _, _, _ := inlineReplyFixture(t)
+	t.Run("failure keeps content in the window and retries", func(t *testing.T) {
+		a, tt, h, _, first, _ := inlineReplyFixture(t)
 		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
 			return "", nil, nil, errors.New("smtp refused")
 		}
-		if err := tt.Click("回复"); err != nil {
-			t.Fatal(err, tt.Texts())
+		c, w, ct := openReplyForTest(t, a, tt, h, "回复")
+		if err := ct.Click("正文"); err != nil {
+			t.Fatal(err, ct.Texts())
 		}
-		c := a.Inline.Peek()
-		if err := tt.Click("正文"); err != nil {
-			t.Fatal(err)
+		ct.Type("保留我的回复")
+		if err := ct.Click("发送"); err != nil {
+			t.Fatal(err, ct.Texts())
 		}
-		tt.Type("保留我的回复")
-		if err := tt.Click("发送"); err != nil {
-			t.Fatal(err, tt.Texts())
+		waitUI(t, ct, "failure banner", func() bool { return ct.HasText("发送失败 · smtp refused") })
+		if w.IsDestroyed() || c.Sending.Peek() || !strings.Contains(c.Body.Peek(), "保留我的回复") || !ct.HasText("保留我的回复") {
+			t.Fatal("draft lost after failure", ct.Texts())
 		}
-		waitUI(t, tt, "failure banner", func() bool { return tt.HasText("发送失败 · smtp refused") })
-		if a.Inline.Peek() != c || c.Sending.Peek() || !strings.Contains(c.Body.Peek(), "保留我的回复") || !tt.HasText("原始正文内容") {
-			t.Fatal("draft lost after failure", tt.Texts())
+		if a.Chosen.Peek() != first || !tt.HasText("原始正文内容") {
+			t.Fatal("failure changed the main reading view")
 		}
 		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
 			return "", nil, nil, nil
 		}
-		if err := tt.Click("发送"); err != nil {
-			t.Fatal(err, tt.Texts())
+		if err := ct.Click("发送"); err != nil {
+			t.Fatal(err, ct.Texts())
 		}
-		waitUI(t, tt, "reply closes after retry", func() bool { return a.Inline.Peek() == nil })
-		checkClean(t, tt)
+		waitUI(t, tt, "reply closes after retry", func() bool {
+			return w.IsDestroyed() && len(a.composers) == 0 && c.Editor.Closed()
+		})
+		checkClean(t, tt, ct)
 	})
 }
-
 func TestListDensityAndPreview(t *testing.T) {
 	ac := mc.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org"}
 	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	h := installTestWindows(t, a)
 	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
 	for j := 0; j < 200; j++ {
 		s := mc.Summary{UID: imap.UID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("主体 %03d", j), From: "June <june@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0}
@@ -1449,10 +1548,17 @@ func TestListDensityAndPreview(t *testing.T) {
 		}
 	}
 	click("设置")
-	click("阅读与外观")
-	click("列表密度")
-	click("紧凑（两行）")
-	click("完成")
+	st := h.lastTester()
+	settingsClick := func(label string) {
+		t.Helper()
+		if err := st.Click(label); err != nil {
+			t.Fatal(err, st.Texts())
+		}
+	}
+	settingsClick("阅读与外观")
+	settingsClick("列表密度")
+	settingsClick("紧凑（两行）")
+	settingsClick("完成")
 	tt.Frame()
 	tt.Frame()
 	topAfter := -1
@@ -1470,7 +1576,7 @@ func TestListDensityAndPreview(t *testing.T) {
 	capture(t, tt, "inbox-large")
 	tt.SetDark(true)
 	capture(t, tt, "inbox-dark")
-	checkClean(t, tt)
+	checkClean(t, tt, st)
 }
 
 func TestPreferencesSettings(t *testing.T) {
@@ -1479,6 +1585,7 @@ func TestPreferencesSettings(t *testing.T) {
 	ac := mc.Account{ID: "a", Name: "主邮箱", Email: "main@example.org"}
 	cfg := mc.Config{Accounts: []mc.Account{ac}}
 	a := newApp(st, cfg)
+	h := installTestWindows(t, a)
 	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
 	var applied []string
 	a.applyTheme = func(v string) { applied = append(applied, v) }
@@ -1490,41 +1597,49 @@ func TestPreferencesSettings(t *testing.T) {
 		}
 	}
 	click("设置")
-	click("阅读与外观")
-	if !a.PrefsOpen.Peek() || !tt.HasText("列表密度") || !tt.HasText("字号") || !tt.HasText("主题") {
-		t.Fatal(tt.Texts())
+	settingsWin := h.last()
+	stt := h.lastTester()
+	settingsClick := func(label string) {
+		t.Helper()
+		if err := stt.Click(label); err != nil {
+			t.Fatal(err, stt.Texts())
+		}
 	}
-	capture(t, tt, "settings-appearance")
-	before, ok := tt.Find("设置")
+	settingsClick("阅读与外观")
+	if !a.PrefsOpen.Peek() || !stt.HasText("列表密度") || !stt.HasText("字号") || !stt.HasText("主题") {
+		t.Fatal(stt.Texts())
+	}
+	capture(t, stt, "settings-appearance")
+	before, ok := stt.Find("设置")
 	if !ok {
-		t.Fatal(tt.Texts())
+		t.Fatal(stt.Texts())
 	}
-	click("列表密度")
-	click("紧凑（两行）")
+	settingsClick("列表密度")
+	settingsClick("紧凑（两行）")
 	if a.Density.Peek() != densityCompact {
 		t.Fatal("density preference", a.Density.Peek())
 	}
-	click("字号")
-	click("较大")
-	tt.Frame()
+	settingsClick("字号")
+	settingsClick("较大")
+	stt.Frame()
 	if a.TextSize.Peek() != textSizeLarge {
 		t.Fatal("text size preference", a.TextSize.Peek())
 	}
-	after, ok := tt.Find("设置")
+	after, ok := stt.Find("设置")
 	if !ok || after.H <= before.H {
 		t.Fatal("heading did not follow the font size preference", before, after)
 	}
-	capture(t, tt, "settings-appearance-large")
-	click("主题")
-	click("深色")
-	tt.Frame()
+	capture(t, stt, "settings-appearance-large")
+	settingsClick("主题")
+	settingsClick("深色")
+	stt.Frame()
 	if a.Appearance.Peek() != appearanceDark || len(applied) != 1 || applied[0] != appearanceDark {
 		t.Fatal("appearance preference", a.Appearance.Peek(), applied)
 	}
 	// Selecting an account returns to its detail.
-	click("主邮箱")
-	if a.PrefsOpen.Peek() || !tt.HasText("账户设置") {
-		t.Fatal("account selection from preferences", tt.Texts())
+	settingsClick("主邮箱")
+	if a.PrefsOpen.Peek() || !stt.HasText("账户设置") {
+		t.Fatal("account selection from preferences", stt.Texts())
 	}
 	if err := a.saveLayout(); err != nil {
 		t.Fatal(err)
@@ -1549,5 +1664,8 @@ func TestPreferencesSettings(t *testing.T) {
 	if broken.SideWidth.Peek() != 200 || broken.ListWidth.Peek() != 320 || broken.Density.Peek() != densityComfortable || broken.Appearance.Peek() != appearanceSystem || broken.TextSize.Peek() != textSizeStandard {
 		t.Fatal("invalid preferences were accepted")
 	}
-	checkClean(t, tt)
+	if settingsWin.IsDestroyed() || !stt.HasText("账户设置") {
+		t.Fatal("settings window should still show the selected account")
+	}
+	checkClean(t, tt, stt)
 }

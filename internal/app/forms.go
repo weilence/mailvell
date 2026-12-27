@@ -3,67 +3,40 @@ package app
 import (
 	"context"
 	"errors"
-	"strings"
 
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
-// setupModel resolves the account and target of an add/edit form without
-// exposing application state to the UI. The UI renders the returned values.
+// setupModel resolves the target of the manual add-account form. Account and
+// identity edit dialogs are resolved by the dialog controller from the
+// explicit account and identity IDs the user clicked.
 func (a *app) setupModel(label, initialEmail, initialName string) view.SetupModel {
-	extra := strings.HasSuffix(label, "发件身份")
-	edit := strings.HasPrefix(label, "编辑")
-	cfg := *a.Config.Peek()
 	target := mc.Account{
 		Name: initialName, Email: initialEmail,
 		Incoming: mc.Endpoint{Port: "993", Security: "TLS"},
 		Outgoing: mc.Endpoint{Port: "465", Security: "TLS"},
 	}
-	model := view.SetupModel{Label: label, Extra: extra, Edit: edit, Target: target}
-	var ac mc.Account
-	if extra || edit {
-		var ok bool
-		ac, ok = a.settingsAccount()
-		if !ok {
-			model.Problem = "尚未添加邮箱账户"
-			return model
-		}
-	}
-	if extra {
-		model.Account = ac
-		if edit {
-			found := false
-			if i, ok := identityByID(cfg.Identities, ac.ID, a.editID); ok {
-				target.ID, target.Email, target.Name = i.ID, i.Email, i.Name
-				target.Outgoing, target.SentFolder, target.ServerSaves = i.Outgoing, i.SentFolder, i.ServerSaves
-				found = true
-			}
-			if !found {
-				model.Problem = "未找到要编辑的发件身份"
-				return model
-			}
-		}
-	} else if edit {
-		target = ac
-	} else if p, ok := mc.LookupPreset(initialEmail); ok {
+	if p, ok := mc.LookupPreset(initialEmail); ok {
 		target.Incoming, target.Outgoing, target.ServerSaves = p.Incoming, p.Outgoing, p.ServerSaves
 		if target.Incoming.Username == p.Outgoing.Username {
 			target.Incoming.Username = ""
 		}
 		target.Outgoing.Username = ""
 	}
-	model.Target = target
-	return model
+	return view.SetupModel{Label: label, Target: target}
 }
 
-// saveSetup persists the account or sender identity form and then updates the
-// runtime configuration, cache state and navigation target. onSaved lets the
-// UI clear local password inputs only after a successful write.
+// saveSetup persists the active account or sender identity dialog and then
+// updates configuration and the affected windows. The dialog stays open on
+// failure so every field, including typed secrets, remains available.
 func (a *app) saveSetup(sub view.SetupSubmission, onSaved func()) {
-	label := sub.Label
-	extra := strings.HasSuffix(label, "发件身份")
-	edit := strings.HasPrefix(label, "编辑")
+	d := a.form
+	if d == nil || d.win == nil || d.win.IsDestroyed() {
+		return
+	}
+	kind := d.kind
 	cfg := *a.Config.Peek()
 	ac := sub.Account
 	item := sub.Target
@@ -72,10 +45,12 @@ func (a *app) saveSetup(sub view.SetupSubmission, onSaved func()) {
 	item.Outgoing = sub.Outgoing
 	item.SentFolder = sub.SentFolder
 	item.ServerSaves = sub.ServerSaves
+	extra := kind == formAddIdentity || kind == formEditIdentity
 	if !extra {
 		item.Incoming = sub.Incoming
 	}
-	a.run("保存", true, func(ctx context.Context) (func(), error) {
+	d.state.Error.Set("")
+	a.runForm("保存", d.state.Error, func(ctx context.Context) (func(), error) {
 		var next mc.Config
 		var err error
 		if extra {
@@ -91,40 +66,82 @@ func (a *app) saveSetup(sub view.SetupSubmission, onSaved func()) {
 			err = nil
 		}
 		return func() {
-			if onSaved != nil {
+			if onSaved != nil && !d.win.IsDestroyed() {
 				onSaved()
 			}
 			a.updateConfig(next)
-			if extra {
-				// The identity form always returns to the account it belongs to.
+			a.closeFormDialog(d)
+			switch kind {
+			case formAddIdentity, formEditIdentity:
 				a.SettingsID.Set(ac.ID)
-				a.back = ""
-				a.Mode.Set("设置")
 				if warning != nil {
 					a.setStatus(statusPlain, warning.Error())
 				}
-				return
-			}
-			if edit {
-				clear(a.cache)
-				delete(a.directories, item.ID)
-				a.editID = ""
-				a.SettingsID.Set(item.ID)
-				a.enterMode("设置", "")
-				if a.Box.Peek().Account.ID == item.ID {
-					a.open(item, "INBOX")
-				}
-				if warning != nil {
-					a.setStatus(statusPlain, warning.Error())
-				}
-				return
-			}
-			a.back = ""
-			a.Mode.Set("")
-			a.open(next.Accounts[len(next.Accounts)-1], "INBOX")
-			if warning != nil {
-				a.setStatus(statusPlain, warning.Error())
+			case formEditAccount:
+				a.applyAccountEdit(cfg, item, warning)
+			case formAddAccount:
+				a.addedAccount(next, warning)
 			}
 		}, err
 	})
+}
+
+// applyAccountEdit keeps the open mailbox, search and selection when the
+// cache scope did not change. A changed server or login invalidates that
+// account's snapshots and reloads its current folder because old messages no
+// longer belong to it.
+func (a *app) applyAccountEdit(oldCfg mc.Config, item mc.Account, warning *mc.CleanupError) {
+	old, had := accountByID(oldCfg.Accounts, item.ID)
+	scopeChanged := !had || mailcache.Scope(old) != mailcache.Scope(item)
+	a.SettingsID.Set(item.ID)
+	if scopeChanged {
+		for key := range a.cache {
+			if key[0] == item.ID {
+				delete(a.cache, key)
+			}
+		}
+		delete(a.directories, item.ID)
+		if b := a.Box.Peek(); b.Account.ID == item.ID {
+			folder := b.Folder
+			if folder == "" {
+				folder = "INBOX"
+			}
+			a.open(item, folder)
+		}
+	} else {
+		b := *a.Box.Peek()
+		if b.Account.ID == item.ID {
+			b.Account = item
+			a.Box.Set(&b)
+		}
+		for key, cached := range a.cache {
+			if key[0] == item.ID && cached != nil {
+				copyBox := *cached
+				copyBox.Account = item
+				a.cache[key] = &copyBox
+			}
+		}
+	}
+	if warning != nil {
+		a.setStatus(statusPlain, warning.Error())
+	}
+}
+
+// addedAccount closes the add dialog back to the mail view. The existing
+// mailbox, folder, selection and scroll context stay untouched; only a
+// first-run window with no account opens the newly added account.
+func (a *app) addedAccount(next mc.Config, warning *mc.CleanupError) {
+	newAccount := next.Accounts[len(next.Accounts)-1]
+	a.SettingsID.Set(newAccount.ID)
+	if a.settingsOpen() {
+		a.PrefsOpen.Set(false)
+		a.StorageOpen.Set(false)
+		a.SyncOpen.Set(false)
+	}
+	if a.Box.Peek().Account.ID == "" {
+		a.open(newAccount, "INBOX")
+	}
+	if warning != nil {
+		a.setStatus(statusPlain, warning.Error())
+	}
 }

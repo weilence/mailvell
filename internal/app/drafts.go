@@ -17,6 +17,19 @@ func (a *app) flushOpenDrafts() {
 	}
 }
 
+// removeComposer forgets a window after its teardown handler ran, so closed
+// windows do not retain composer state or receive later global reschedules.
+func (a *app) removeComposer(target *composer) {
+	for i, c := range a.composers {
+		if c == target {
+			copy(a.composers[i:], a.composers[i+1:])
+			a.composers[len(a.composers)-1] = nil
+			a.composers = a.composers[:len(a.composers)-1]
+			return
+		}
+	}
+}
+
 func (a *app) rescheduleDraftSaves() {
 	for _, c := range a.composers {
 		if c != nil {

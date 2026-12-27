@@ -34,8 +34,8 @@ func (v *View) reader() {
 				ui.Text("欢迎使用 Mailvell").Style(v.heading())
 				ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(v.muted(), wide)
 				ui.PrimaryButton("添加邮箱").OnClick(func() {
-					if v.actions.EnterMode != nil {
-						v.actions.EnterMode("添加邮箱", "")
+					if v.actions.AddAccount != nil {
+						v.actions.AddAccount()
 					}
 				})
 				return
@@ -49,16 +49,11 @@ func (v *View) reader() {
 			}
 			r := current.item
 			m := v.state.Message.Get()
-			inline := v.state.Inline.Get()
 			ready := m != nil && b.Key(m.Summary) == k
 			v.toolbar(size, b, r, ready)
 			ui.Divider()
 			ui.ScrollView().TrackScroll(scroll).Style(wide, grow).Children(func() {
 				ui.Column().Style(wide, s.Gap(14)).Children(func() {
-					if inline != nil && inline.Target == k {
-						v.inlineComposer(inline)
-						ui.Divider()
-					}
 					ui.Text(title(r.Subject)).Style(v.heading(), wide).Selectable()
 					ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
 						ui.Text(r.From).Style(grow, s.FontWeight(s.Bold)).Selectable()
@@ -158,8 +153,8 @@ func (v *View) toolbar(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, ready 
 		}
 		switch action {
 		case "回复", "全部回复":
-			if v.actions.ReplyInline != nil {
-				v.actions.ReplyInline(action)
+			if v.actions.Reply != nil {
+				v.actions.Reply(action)
 			}
 		case "转发":
 			if v.actions.Forward != nil {

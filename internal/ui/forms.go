@@ -17,17 +17,22 @@ func (v *View) field(label, value string) *ui.Signal[string] {
 	return sig
 }
 
-func (v *View) form(label string, fn func()) {
+func (v *View) form(label string, failure *ui.Signal[string], fn func()) {
 	ui.Row().Style(wide, grow, s.Justify(s.Center)).Children(func() {
 		ui.Column().Disabled(v.state.Locked).Style(panel, s.Width(780), s.Padding(24)).Children(func() {
 			ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 				ui.Text(label).Style(v.heading(), grow)
 				ui.Button("取消").Disabled(v.state.Locked).OnClick(func() {
-					if v.actions.CancelForm != nil {
-						v.actions.CancelForm()
+					if v.actions.CloseForm != nil {
+						v.actions.CloseForm()
 					}
 				})
 			})
+			if failure != nil {
+				ui.Show(func() bool { return failure.Get() != "" }, func() {
+					ui.Text(failure).Style(wide, s.TextColor(s.Palette.Danger), v.font(13)).Selectable()
+				})
+			}
 			fn()
 		})
 	})
@@ -64,22 +69,22 @@ func (f serverFields) endpoint(email string) mc.Endpoint {
 	return mc.Endpoint{Host: strings.TrimSpace(f.host.Peek()), Port: strings.TrimSpace(f.port.Peek()), Username: username, Security: f.security.Peek()}
 }
 
-// setup renders the account or sender identity form resolved by the controller.
-func (v *View) setup(label, initialEmail, initialName string) {
-	if v.actions.SetupModel == nil {
-		return
+func (v *View) renderSetup(m SetupModel, failure *DialogState) {
+	var failureSignal *ui.Signal[string]
+	var report func(string)
+	if failure != nil {
+		failureSignal = failure.Error
+		report = func(message string) { failure.Error.Set(message) }
+	} else {
+		report = func(string) {}
 	}
-	v.renderSetup(v.actions.SetupModel(label, initialEmail, initialName))
-}
-
-func (v *View) renderSetup(m SetupModel) {
 	if m.Problem != "" {
-		v.form(m.Label, func() { ui.Text(m.Problem).Style(v.muted()) })
+		v.form(m.Label, failureSignal, func() { ui.Text(m.Problem).Style(v.muted()) })
 		return
 	}
 	target := m.Target
 	extra, edit := m.Extra, m.Edit
-	v.form(m.Label, func() {
+	v.form(m.Label, failureSignal, func() {
 		var addr, name *ui.Signal[string]
 		if extra {
 			ui.Row().Style(wide, s.Gap(10), s.Align(s.Center)).Children(func() {
@@ -113,11 +118,10 @@ func (v *View) renderSetup(m SetupModel) {
 		ui.PrimaryButton("保存").Disabled(v.state.Locked).OnClick(func() {
 			email := strings.TrimSpace(addr.Peek())
 			if extra && email == "" {
-				if v.actions.SetStatus != nil {
-					v.actions.SetStatus("请填写发件邮箱地址")
-				}
+				report("请填写发件邮箱地址")
 				return
 			}
+			report("")
 			item := target
 			item.Name = strings.TrimSpace(name.Peek())
 			item.Email = email

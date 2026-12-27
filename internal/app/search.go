@@ -116,7 +116,7 @@ func (a *app) searchChanged(raw string) {
 
 // listed reports whether a message is visible in the loaded page or in the
 // current search results. A reader kept open after clearing a query is
-// deliberately not enough for refresh and inline-reply disappearance checks.
+// deliberately not enough for refresh and current-list presence checks.
 func (a *app) listed(b *mailbox, k key) bool {
 	if k.UID == 0 {
 		return false

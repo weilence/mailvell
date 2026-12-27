@@ -3,12 +3,20 @@ package ui
 import (
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 const ChooseSenderLabel = "请选择发件身份"
+
+// ComposerWindow is the small native window surface a compose editor uses.
+// *mygo.Window implements it; the application adapter keeps the same shape
+// for tests and for the window lifecycle it owns.
+type ComposerWindow interface {
+	Minimize()
+	Close()
+	IsDestroyed() bool
+}
 
 // Composer holds the reactive fields and window state of one compose editor.
 // Its local-draft lifecycle belongs to internal/drafts; the application keeps
@@ -32,7 +40,7 @@ type Composer struct {
 	Target          Key
 	IdentityWarning string
 	Context         *ui.Context
-	Window          *mygo.Window
+	Window          ComposerWindow
 }
 
 func NewComposer(mode string, labels []string, d mc.Draft, files []mc.Attachment, inline bool) *Composer {

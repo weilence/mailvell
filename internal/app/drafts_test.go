@@ -477,9 +477,9 @@ func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 	}
 }
 
-func TestDraftInlineReplyRestoresStandalone(t *testing.T) {
+func TestReplyDraftRestoresStandalone(t *testing.T) {
 	dir := t.TempDir()
-	a1, tt1, _, _, _ := inlineReplyFixture(t)
+	a1, tt1, h, _, _, _ := inlineReplyFixture(t)
 	disk1, err := mailcache.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -492,26 +492,34 @@ func TestDraftInlineReplyRestoresStandalone(t *testing.T) {
 		}
 	}
 	click(tt1, "回复")
-	click(tt1, "发件人")
-	click(tt1, "别名 <alias@example.org>")
-	click(tt1, "正文")
-	tt1.Type("内嵌回复草稿正文")
-	advanceDraftSave(tt1)
+	replyWin := h.last()
+	ct1 := h.lastTester()
+	click(ct1, "发件人")
+	click(ct1, "别名 <alias@example.org>")
+	click(ct1, "正文")
+	ct1.Type("独立回复草稿正文")
+	advanceDraftSave(ct1)
 	var saved mailcache.Draft
-	waitUI(t, tt1, "inline reply should autosave as a local draft", func() bool {
+	waitUI(t, ct1, "reply should autosave as a local draft", func() bool {
 		drafts, err := disk1.Drafts(context.Background(), "")
 		if err != nil || len(drafts) != 1 {
 			return false
 		}
 		saved = drafts[0]
-		return strings.Contains(saved.Body, "内嵌回复草稿正文")
+		return strings.Contains(saved.Body, "独立回复草稿正文")
 	})
-	if !saved.Inline || saved.Mode != "回复" || saved.InReplyTo != "m1" ||
+	if saved.Inline || saved.Mode != "回复" || saved.InReplyTo != "m1" ||
 		saved.AccountID != "work" || saved.SenderID != "alias" ||
 		!strings.Contains(saved.To, "june@example.org") || saved.Subject != "Re: 季度计划" {
-		t.Fatalf("inline draft metadata wrong: %+v", saved)
+		t.Fatalf("reply draft metadata wrong: %+v", saved)
 	}
-	checkClean(t, tt1)
+	// A forced teardown (the same path as exiting the app with the compose
+	// window still open) flushes the unsent draft for the next start.
+	replyWin.destroy()
+	if !replyWin.IsDestroyed() {
+		t.Fatal("reply window did not close cleanly")
+	}
+	checkClean(t, tt1, ct1)
 	tt1.Close()
 	a1.stopDrafts()
 	if err := disk1.Close(); err != nil {
@@ -529,20 +537,20 @@ func TestDraftInlineReplyRestoresStandalone(t *testing.T) {
 	var restored []*composer
 	a2.openComposer = func(c *composer) { restored = append(restored, c) }
 	main2 := ui.NewTester(a2.start, 1200, 750)
-	waitUI(t, main2, "inline reply should restore as a standalone composer", func() bool { return len(restored) == 1 })
+	waitUI(t, main2, "reply should restore as a standalone composer", func() bool { return len(restored) == 1 })
 	c2 := restored[0]
 	if c2.Inline || !c2.Recovered || c2.Mode != "回复" || c2.inReplyTo != "m1" ||
 		c2.account.ID != "work" || c2.From.Peek() != "别名 <alias@example.org>" ||
 		!strings.Contains(c2.To.Peek(), "june@example.org") || c2.Subject.Peek() != "Re: 季度计划" ||
-		!strings.Contains(c2.Body.Peek(), "内嵌回复草稿正文") {
-		t.Fatalf("restored inline draft lost thread or identity: %+v mode=%s", c2.values(), c2.Mode)
+		!strings.Contains(c2.Body.Peek(), "独立回复草稿正文") {
+		t.Fatalf("restored reply draft lost thread or identity: %+v mode=%s", c2.values(), c2.Mode)
 	}
-	if a2.Inline.Peek() != nil || len(a2.Box.Peek().Items) != 0 {
-		t.Fatal("inline draft should not require the original message in the current list")
+	if len(a2.Box.Peek().Items) != 0 {
+		t.Fatal("restored reply draft should not require the original message in the current list")
 	}
 	ct2 := ui.NewTester(c2.windowView, 880, 720)
-	if !ct2.HasText("恢复草稿 · 回复") || !ct2.HasText("已从本机恢复未发送的内嵌回复，已作为独立写信窗口打开。") ||
-		!ct2.HasText("内嵌回复草稿正文") {
+	if !ct2.HasText("恢复草稿 · 回复") || !ct2.HasText("已从本机恢复未发送的草稿，继续编辑后会自动保存。") ||
+		!ct2.HasText("独立回复草稿正文") {
 		t.Fatal(ct2.Texts())
 	}
 	if err := ct2.Click("正文"); err != nil {
@@ -550,15 +558,15 @@ func TestDraftInlineReplyRestoresStandalone(t *testing.T) {
 	}
 	ct2.Type(" 已继续编辑")
 	if !strings.Contains(c2.Body.Peek(), "已继续编辑") {
-		t.Fatal("restored inline reply is not editable")
+		t.Fatal("restored reply is not editable")
 	}
 	checkClean(t, main2, ct2)
 	click(ct2, "关闭")
 	if !ct2.HasText("放弃未发送的邮件？") {
-		t.Fatal("restored inline reply should ask before closing", ct2.Texts())
+		t.Fatal("restored reply should ask before closing", ct2.Texts())
 	}
 	click(ct2, "放弃并关闭")
-	waitUI(t, main2, "discarding restored inline reply should delete its draft", func() bool {
+	waitUI(t, main2, "discarding restored reply should delete its draft", func() bool {
 		_, err := disk2.Draft(context.Background(), saved.ID)
 		return errors.Is(err, sql.ErrNoRows)
 	})
