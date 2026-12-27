@@ -207,6 +207,113 @@ func localDelivery(t *testing.T, start bool) {
 	}
 }
 
+func TestIncrementalSync(t *testing.T) {
+	cert := httptest.NewTLSServer(nil)
+	cert.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(cert.Certificate())
+	mem := imapmemserver.New()
+	u := imapmemserver.NewUser("user", "secret")
+	for _, folder := range []string{"INBOX", "Archive"} {
+		if err := u.Create(folder, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for j := 0; j < 3; j++ {
+		raw := fmt.Sprintf("From: sender%d@example.org\r\nSubject: Mail %d\r\nContent-Type: text/plain\r\n\r\nBody %d", j, j, j)
+		if _, err := u.Append("INBOX", strings.NewReader(raw), &imap.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.AddUser(u)
+	srv := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+		return mem.NewSession(), nil, nil
+	}, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}})
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: cert.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	go srv.Serve(ln)
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	a := Account{ID: "a", Email: "user@example.org", Incoming: Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	c := Client{Secrets: memorySecrets{AccountSecret(a.ID): "secret"}, Roots: roots}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	items, err := c.List(ctx, a, "INBOX", 0, 100)
+	if err != nil || len(items) != 3 {
+		t.Fatal(items, err)
+	}
+	state := SyncState{Validity: items[0].Validity, UIDs: []imap.UID{items[2].UID, items[1].UID, items[0].UID}}
+	changes, err := c.Sync(ctx, a, "INBOX", state, 100)
+	if err != nil || changes.Full || len(changes.Added) != 0 || len(changes.Removed) != 0 || changes.More || len(changes.Existing) != 3 {
+		t.Fatalf("unchanged mailbox reported changes: %+v %v", changes, err)
+	}
+	for uid, seen := range changes.Existing {
+		if seen {
+			t.Fatalf("unchanged message %d reported seen", uid)
+		}
+	}
+
+	// Read one message in another client, move another and add a new one.
+	if err = c.Change(ctx, a, "INBOX", items[1], ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Change(ctx, a, "INBOX", items[2], "Archive"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = u.Append("INBOX", strings.NewReader("From: new@example.org\r\nSubject: Fresh\r\nContent-Type: text/plain\r\n\r\nNew body"), &imap.AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = c.Sync(ctx, a, "INBOX", state, 100)
+	if err != nil || changes.Full || len(changes.Added) != 1 || len(changes.Removed) != 1 {
+		t.Fatalf("incremental changes: %+v %v", changes, err)
+	}
+	added := changes.Added[0]
+	if added.Subject != "Fresh" || added.Seen || !strings.Contains(added.From, "new@example.org") || len(changes.Existing) != 2 {
+		t.Fatalf("wrong added message: %+v %+v", added, changes.Existing)
+	}
+	if seen, ok := changes.Existing[items[1].UID]; !ok || !seen {
+		t.Fatalf("flag change missing: %+v", changes.Existing)
+	}
+	if seen, ok := changes.Existing[items[0].UID]; !ok || seen {
+		t.Fatalf("unchanged flag missing: %+v", changes.Existing)
+	}
+	if changes.Removed[0] != items[2].UID {
+		t.Fatalf("removed UID: %+v", changes.Removed)
+	}
+	if changes.More {
+		t.Fatal("complete cache reported older messages")
+	}
+
+	// A cache holding only the newest message still knows older mail exists.
+	partial, err := c.Sync(ctx, a, "INBOX", SyncState{Validity: state.Validity, UIDs: []imap.UID{added.UID}}, 100)
+	if err != nil || partial.Full || len(partial.Added) != 0 || !partial.More {
+		t.Fatalf("partial cache: %+v %v", partial, err)
+	}
+
+	// A changed UIDVALIDITY and a burst larger than the limit require a full
+	// page refresh instead of an incremental update.
+	if full, err := c.Sync(ctx, a, "INBOX", SyncState{Validity: state.Validity + 1, UIDs: state.UIDs}, 100); err != nil || !full.Full {
+		t.Fatalf("validity change: %+v %v", full, err)
+	}
+	for j := 0; j < 2; j++ {
+		raw := fmt.Sprintf("From: burst%d@example.org\r\nSubject: Burst %d\r\nContent-Type: text/plain\r\n\r\nBurst", j, j)
+		if _, err := u.Append("INBOX", strings.NewReader(raw), &imap.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := state
+	next.UIDs = []imap.UID{items[1].UID, items[0].UID, added.UID}
+	if full, err := c.Sync(ctx, a, "INBOX", next, 1); err != nil || !full.Full {
+		t.Fatalf("burst over limit: %+v %v", full, err)
+	}
+	if burst, err := c.Sync(ctx, a, "INBOX", next, 2); err != nil || burst.Full || len(burst.Added) != 2 || len(burst.Removed) != 0 {
+		t.Fatalf("burst within limit: %+v %v", burst, err)
+	}
+}
+
 func TestCancelGreeting(t *testing.T) {
 	l, ep := listen(t, "u")
 	ep.Security = "STARTTLS"

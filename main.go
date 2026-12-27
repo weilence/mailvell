@@ -338,6 +338,33 @@ func (a *app) sync(more bool) {
 				}
 			})
 		}
+		if !more && a.disk != nil {
+			if state, ok, stateErr := a.disk.State(ctx, b.Account, b.Folder); stateErr == nil && ok {
+				changes, syncErr := a.client.Sync(ctx, b.Account, b.Folder, state, 100)
+				if syncErr != nil {
+					return nil, syncErr
+				}
+				if !changes.Full {
+					// Apply the UID and flag delta, then show the refreshed
+					// top page from the cache. Any cache failure falls back
+					// to the full page refresh below.
+					cacheErr := a.disk.ApplySync(ctx, b.Account, b.Folder, changes)
+					if cacheErr == nil {
+						cacheErr = a.disk.SaveFolders(ctx, b.Account, b.Folders)
+					}
+					if cacheErr == nil {
+						if page, loadErr := a.disk.Load(ctx, b.Account, b.Folder, 0, 100); loadErr == nil {
+							b.Items = page.Items
+							b.More = page.More
+							return func() {
+								a.publish(&b)
+								a.prefetch(b)
+							}, nil
+						}
+					}
+				}
+			}
+		}
 		items, err := a.client.List(ctx, b.Account, b.Folder, uint32(offset), 100)
 		if err != nil {
 			return nil, err

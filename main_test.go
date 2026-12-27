@@ -431,6 +431,89 @@ func testInboxAction(t *testing.T, action string) {
 	wait("已读状态未同步")
 	wait("同步未完成")
 }
+
+func TestIncrementalRefresh(t *testing.T) {
+	cert := httptest.NewTLSServer(nil)
+	cert.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(cert.Certificate())
+	mem := imapmemserver.New()
+	u := imapmemserver.NewUser("user", "test")
+	for _, folder := range []string{"INBOX", "Archive"} {
+		if err := u.Create(folder, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, msg := range []string{
+		"From: sender@example.org\r\nSubject: Project\r\nContent-Type: text/plain\r\n\r\nLocal message",
+		"From: second@example.org\r\nSubject: Second\r\nContent-Type: text/plain\r\n\r\nOther body",
+	} {
+		if _, err := u.Append("INBOX", strings.NewReader(msg), &imap.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.AddUser(u)
+	srv := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+		return mem.NewSession(), nil, nil
+	}, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapListStatus: {}}})
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: cert.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	go srv.Serve(ln)
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}}})
+	a.client.Roots = roots
+	a.disk, err = mailcache.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { a.stop(); a.stopPrefetch(); a.disk.Close() }()
+	tt := ui.NewTester(a.start, 1200, 750)
+	waitUI(t, tt, "initial sync", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
+	waitUI(t, tt, "initial previews", func() bool { return tt.HasText("Local message") && tt.HasText("Other body") })
+
+	// Another client adds a message, reads Project and moves Second away
+	// while this window is open.
+	ac := a.box.Peek().Account
+	items, err := a.client.List(t.Context(), ac, "INBOX", 0, 100)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	bySubject := map[string]mc.Summary{}
+	for _, s := range items {
+		bySubject[s.Subject] = s
+	}
+	if err = a.client.Change(t.Context(), ac, "INBOX", bySubject["Project"], ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.client.Change(t.Context(), ac, "INBOX", bySubject["Second"], "Archive"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = u.Append("INBOX", strings.NewReader("From: fresh@example.org\r\nSubject: Fresh\r\nContent-Type: text/plain\r\n\r\nFresh body"), &imap.AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tt.Click("刷新"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	waitUI(t, tt, "incremental refresh", func() bool {
+		b := a.box.Peek()
+		if len(b.Items) != 2 || b.Items[0].Subject != "Fresh" || b.Items[1].Subject != "Project" {
+			return false
+		}
+		return b.Items[1].Seen && b.Items[1].Cached && b.Items[1].Preview == "Local message" && b.Items[0].Cached && b.Items[0].Preview == "Fresh body"
+	})
+	if err := tt.Click("Project"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	waitUI(t, tt, "cached body still opens", func() bool { return tt.HasText("Local message") })
+	if !tt.HasText("已加载 2 封    ·    可离线阅读 2 封") {
+		t.Fatal(tt.Texts())
+	}
+	checkClean(t, tt)
+}
+
 func TestQuickSetupDuplicate(t *testing.T) {
 	// Only exercise the local duplicate check. No network should be necessary.
 	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "existing", Email: "test@163.com", Name: "Test"}}})

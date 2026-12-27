@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	_ "modernc.org/sqlite"
 )
@@ -149,6 +150,16 @@ func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) 
 	return folders, nil
 }
 
+// SaveFolders stores the latest folder list without touching cached pages.
+func (c *Cache) SaveFolders(ctx context.Context, a mc.Account, folders []mc.Folder) error {
+	data, err := json.Marshal(folders)
+	if err != nil {
+		return err
+	}
+	_, err = c.db.ExecContext(ctx, "INSERT INTO folders(scope,data) VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET data=excluded.data", scope(a), data)
+	return err
+}
+
 func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, limit int) (Page, error) {
 	var p Page
 	var data []byte
@@ -185,6 +196,107 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		p.Items = append(p.Items, s)
 	}
 	return p, rows.Err()
+}
+
+// State returns the cached UIDs of a folder in ascending order for an
+// incremental refresh. ok is false when the folder has no cached page or its
+// rows disagree about UIDVALIDITY; the caller then reloads the newest page.
+func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.SyncState, bool, error) {
+	var state mc.SyncState
+	key := scope(a)
+	var one int
+	err := c.db.QueryRowContext(ctx, "SELECT 1 FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state, false, nil
+	}
+	if err != nil {
+		return state, false, err
+	}
+	rows, err := c.db.QueryContext(ctx, "SELECT validity,uid FROM messages WHERE scope=? AND folder=? ORDER BY uid", key, folder)
+	if err != nil {
+		return state, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var validity, uid uint32
+		if err = rows.Scan(&validity, &uid); err != nil {
+			return state, false, err
+		}
+		if len(state.UIDs) == 0 {
+			state.Validity = validity
+		} else if state.Validity != validity {
+			return mc.SyncState{}, false, nil
+		}
+		state.UIDs = append(state.UIDs, imap.UID(uid))
+	}
+	if err = rows.Err(); err != nil {
+		return state, false, err
+	}
+	if len(state.UIDs) == 0 {
+		return mc.SyncState{}, false, nil
+	}
+	return state, true, nil
+}
+
+// ApplySync merges an incremental refresh into the cache. Flag changes keep
+// the stored hash, preview and attachment marker of each message.
+func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, changes mc.SyncChanges) error {
+	if changes.Full || changes.Validity == 0 {
+		return errors.New("incremental sync result required")
+	}
+	key := scope(a)
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, uid := range changes.Removed {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", key, folder, changes.Validity, uint32(uid)); err != nil {
+			return err
+		}
+	}
+	for uid, seen := range changes.Existing {
+		var data []byte
+		err := tx.QueryRowContext(ctx, "SELECT summary FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", key, folder, changes.Validity, uint32(uid)).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var s mc.Summary
+		if err = json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		if s.Seen == seen {
+			continue
+		}
+		s.Seen = seen
+		if data, err = json.Marshal(s); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, key, folder, changes.Validity, uint32(uid)); err != nil {
+			return err
+		}
+	}
+	for _, s := range changes.Added {
+		if s.Validity != changes.Validity || s.UID == 0 {
+			return errors.New("invalid mailbox UID")
+		}
+		data, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary) VALUES(?,?,?,?,?)
+ ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary`, key, folder, s.Validity, uint32(s.UID), data); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO mailboxes(scope,folder,more) VALUES(?,?,?)
+ ON CONFLICT(scope,folder) DO UPDATE SET more=excluded.more`, key, folder, changes.More); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // StorePage reconciles only the fetched UID interval. A short final page

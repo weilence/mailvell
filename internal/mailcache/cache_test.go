@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -188,6 +190,72 @@ func TestCachedPreviewAndAttachmentFlag(t *testing.T) {
 	must(t, err)
 	if page.Items[0].Cached || page.Items[0].Preview != "第一行 第二行" || !page.Items[0].HasAttachments {
 		t.Fatalf("eviction result: %+v", page.Items[0])
+	}
+}
+
+func TestIncrementalCacheSync(t *testing.T) {
+	ctx := t.Context()
+	c := openTest(t, t.TempDir())
+	a := mc.Account{ID: "a"}
+	s1 := mc.Summary{UID: 10, Validity: 4, Subject: "ten"}
+	s2 := mc.Summary{UID: 11, Validity: 4, Subject: "eleven"}
+	s3 := mc.Summary{UID: 12, Validity: 4, Subject: "twelve"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Folders: []mc.Folder{{Name: "INBOX"}}, Items: []mc.Summary{s3, s2, s1}, More: true}, true))
+	raw, _, err := mc.BuildMessage(mc.Identity{Email: "a@example.org"}, mc.Draft{To: "b@example.org", Body: "保留的正文\n\n第二段"})
+	must(t, err)
+	must(t, c.PutBody(ctx, a, "INBOX", s2, raw))
+
+	state, ok, err := c.State(ctx, a, "INBOX")
+	must(t, err)
+	if !ok || state.Validity != 4 || !slices.Equal(state.UIDs, []imap.UID{10, 11, 12}) {
+		t.Fatalf("wrong cached state: %+v %v", state, ok)
+	}
+	if _, ok, err = c.State(ctx, a, "Archive"); err != nil || ok {
+		t.Fatal("unknown folder reported cached state", ok, err)
+	}
+
+	s4 := mc.Summary{UID: 13, Validity: 4, Subject: "thirteen"}
+	changes := mc.SyncChanges{
+		Validity: 4,
+		Added:    []mc.Summary{s4},
+		Existing: map[imap.UID]bool{11: true, 12: false},
+		Removed:  []imap.UID{10},
+		More:     false,
+	}
+	must(t, c.ApplySync(ctx, a, "INBOX", changes))
+	page, err := c.Load(ctx, a, "INBOX", 0, 10)
+	must(t, err)
+	if page.More || len(page.Items) != 3 || page.Items[0].UID != 13 || page.Items[1].UID != 12 || page.Items[2].UID != 11 {
+		t.Fatalf("applied page: %+v", page)
+	}
+	if seen := page.Items[2]; !seen.Seen || !seen.Cached || seen.Preview != "保留的正文 第二段" {
+		t.Fatalf("flag update dropped metadata: %+v", seen)
+	}
+	if seen := page.Items[1]; seen.Seen {
+		t.Fatalf("unchanged flag overwritten: %+v", seen)
+	}
+	if page.Items[0].Seen {
+		t.Fatalf("new message reported seen: %+v", page.Items[0])
+	}
+
+	// Saving folders must not disturb cached pages, and State reflects the
+	// applied delta.
+	must(t, c.SaveFolders(ctx, a, []mc.Folder{{Name: "INBOX"}, {Name: "Archive"}}))
+	folders, err := c.Folders(ctx, a)
+	must(t, err)
+	if len(folders) != 2 {
+		t.Fatal(folders)
+	}
+	state, ok, err = c.State(ctx, a, "INBOX")
+	must(t, err)
+	if !ok || !slices.Equal(state.UIDs, []imap.UID{11, 12, 13}) {
+		t.Fatalf("state after sync: %+v", state)
+	}
+	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Full: true}); err == nil {
+		t.Fatal("full resync applied incrementally")
+	}
+	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Added: []mc.Summary{{UID: 14, Validity: 5}}}); err == nil {
+		t.Fatal("stale validity accepted")
 	}
 }
 

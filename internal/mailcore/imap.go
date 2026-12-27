@@ -193,33 +193,157 @@ func (c Client) List(ctx context.Context, a Account, folder string, offset, limi
 	}
 	out := make([]Summary, 0, len(data))
 	for _, m := range data {
-		v := Summary{UID: m.UID, Validity: sel.UIDValidity, Date: m.InternalDate, Size: m.RFC822Size}
-		if m.Envelope != nil {
-			v.To = addresses(m.Envelope.To)
-			v.Cc = addresses(m.Envelope.Cc)
-			if ids := m.Envelope.InReplyTo; len(ids) > 0 {
-				v.Parent = ids[len(ids)-1]
-			}
-			v.Subject = m.Envelope.Subject
-			v.From = firstAddress(m.Envelope.From)
-			v.ReplyTo = firstAddress(m.Envelope.ReplyTo)
-			if v.ReplyTo == "" {
-				v.ReplyTo = v.From
-			}
-			v.MessageID = m.Envelope.MessageID
-			if !m.Envelope.Date.IsZero() {
-				v.Date = m.Envelope.Date
-			}
-		}
-		for _, f := range m.Flags {
-			if f == imap.FlagSeen {
-				v.Seen = true
-			}
-		}
-		out = append(out, v)
+		out = append(out, summaryFromFetch(m, sel.UIDValidity))
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UID > out[j].UID })
 	return out, nil
+}
+
+func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary {
+	v := Summary{UID: m.UID, Validity: validity, Date: m.InternalDate, Size: m.RFC822Size}
+	if m.Envelope != nil {
+		v.To = addresses(m.Envelope.To)
+		v.Cc = addresses(m.Envelope.Cc)
+		if ids := m.Envelope.InReplyTo; len(ids) > 0 {
+			v.Parent = ids[len(ids)-1]
+		}
+		v.Subject = m.Envelope.Subject
+		v.From = firstAddress(m.Envelope.From)
+		v.ReplyTo = firstAddress(m.Envelope.ReplyTo)
+		if v.ReplyTo == "" {
+			v.ReplyTo = v.From
+		}
+		v.MessageID = m.Envelope.MessageID
+		if !m.Envelope.Date.IsZero() {
+			v.Date = m.Envelope.Date
+		}
+	}
+	for _, f := range m.Flags {
+		if f == imap.FlagSeen {
+			v.Seen = true
+			break
+		}
+	}
+	return v
+}
+
+// SyncState identifies the cached messages of one folder at a UIDVALIDITY.
+type SyncState struct {
+	Validity uint32
+	UIDs     []imap.UID
+}
+
+// SyncChanges describes what an incremental refresh found. Full asks the
+// caller to reload the newest page instead: the folder's UIDVALIDITY changed
+// or more than limit messages are new. Existing holds the seen flag for every
+// cached UID still present; Removed lists cached UIDs that vanished.
+type SyncChanges struct {
+	Validity uint32
+	Full     bool
+	More     bool
+	Added    []Summary
+	Existing map[imap.UID]bool
+	Removed  []imap.UID
+}
+
+// Sync compares the cached UIDs with the mailbox without downloading
+// envelopes for messages already cached. It fetches flags for the cached
+// UIDs and envelopes only for UIDs newer than the highest cached one.
+func (c Client) Sync(ctx context.Context, a Account, folder string, state SyncState, limit uint32) (SyncChanges, error) {
+	changes := SyncChanges{Validity: state.Validity}
+	if limit == 0 || limit > 200 {
+		limit = 100
+	}
+	if state.Validity == 0 || len(state.UIDs) == 0 {
+		changes.Full = true
+		return changes, nil
+	}
+	var known imap.UIDSet
+	for _, uid := range state.UIDs {
+		if uid == 0 {
+			changes.Full = true
+			return changes, nil
+		}
+		known.AddNum(uid)
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return changes, err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return changes, err
+	}
+	if sel.UIDValidity != state.Validity {
+		changes.Full = true
+		return changes, nil
+	}
+	fetched, err := cl.Fetch(known, &imap.FetchOptions{UID: true, Flags: true}).Collect()
+	if err != nil {
+		return changes, err
+	}
+	present := make(map[imap.UID]bool, len(fetched))
+	changes.Existing = make(map[imap.UID]bool, len(fetched))
+	for _, m := range fetched {
+		present[m.UID] = true
+		seen := false
+		for _, f := range m.Flags {
+			if f == imap.FlagSeen {
+				seen = true
+				break
+			}
+		}
+		changes.Existing[m.UID] = seen
+	}
+	highest := imap.UID(0)
+	for _, uid := range state.UIDs {
+		if uid > highest {
+			highest = uid
+		}
+		if !present[uid] {
+			changes.Removed = append(changes.Removed, uid)
+		}
+	}
+	if highest < ^imap.UID(0) {
+		var newer imap.UIDSet
+		newer.AddRange(highest+1, 0)
+		found, err := cl.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{newer}}, &imap.SearchOptions{}).Wait()
+		if err != nil {
+			return changes, err
+		}
+		var uids []imap.UID
+		for _, uid := range found.AllUIDs() {
+			// Some servers return the last message even when the range
+			// starts above it; it is already part of the cached state.
+			if uid > highest {
+				uids = append(uids, uid)
+			}
+		}
+		if len(uids) > int(limit) {
+			changes.Full = true
+			changes.Added = nil
+			changes.Existing = nil
+			changes.Removed = nil
+			return changes, nil
+		}
+		if len(uids) > 0 {
+			var set imap.UIDSet
+			set.AddNum(uids...)
+			data, err := cl.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+			if err != nil {
+				return changes, err
+			}
+			for _, m := range data {
+				if m.UID > highest {
+					changes.Added = append(changes.Added, summaryFromFetch(m, state.Validity))
+				}
+			}
+			sort.SliceStable(changes.Added, func(i, j int) bool { return changes.Added[i].UID > changes.Added[j].UID })
+		}
+	}
+	changes.More = len(present)+len(changes.Added) < int(sel.NumMessages)
+	return changes, nil
 }
 
 const MaxMessageSize = 25 << 20
