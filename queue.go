@@ -311,23 +311,22 @@ func (a *app) setSeen(target key, seen bool) {
 		return
 	}
 	b := *a.box.Peek()
-	j := b.find(target)
-	if j < 0 || b.Items[j].Seen == seen {
+	s, ok := a.locate(target)
+	if !ok || s.Seen == seen {
 		return
 	}
-	a.queueMutation(b, j, mailcache.ActionSeen, strconv.FormatBool(seen), seen)
+	a.queueMutation(b, s, mailcache.ActionSeen, strconv.FormatBool(seen), seen)
 }
 
 func (a *app) toggleSeen(target key) {
 	if a.locked.Peek() {
 		return
 	}
-	b := *a.box.Peek()
-	j := b.find(target)
-	if j < 0 {
+	s, ok := a.locate(target)
+	if !ok {
 		return
 	}
-	a.setSeen(target, !b.Items[j].Seen)
+	a.setSeen(target, !s.Seen)
 }
 
 // move queues an archive/trash or explicit destination move. A dirty inline
@@ -337,7 +336,7 @@ func (a *app) move(target key, dest, role string) {
 		return
 	}
 	b := *a.box.Peek()
-	if b.find(target) < 0 {
+	if _, ok := a.locate(target); !ok {
 		return
 	}
 	if role != "" {
@@ -370,19 +369,18 @@ func (a *app) queueMove(target key, dest string) {
 		return
 	}
 	b := *a.box.Peek()
-	j := b.find(target)
-	if j < 0 {
+	s, ok := a.locate(target)
+	if !ok {
 		return
 	}
-	a.queueMutation(b, j, mailcache.ActionMove, dest, false)
+	a.queueMutation(b, s, mailcache.ActionMove, dest, false)
 }
 
-func (a *app) queueMutation(b mailbox, j int, action, target string, seen bool) {
+func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen bool) {
 	if a.disk == nil {
 		a.status.Set("本地缓存不可用，无法保存待同步操作")
 		return
 	}
-	s := b.Items[j]
 	k := b.key(s)
 	original := a.chosen.Peek()
 	a.run("更新邮件", true, func(ctx context.Context) (func(), error) {
@@ -393,10 +391,11 @@ func (a *app) queueMutation(b mailbox, j int, action, target string, seen bool) 
 		return func() {
 			next := *a.box.Peek()
 			at := next.find(k)
-			if at >= 0 {
-				next.Items = append([]mc.Summary(nil), next.Items...)
-				switch action {
-				case mailcache.ActionSeen:
+			boxChanged := false
+			switch action {
+			case mailcache.ActionSeen:
+				if at >= 0 {
+					next.Items = append([]mc.Summary(nil), next.Items...)
 					if next.Items[at].Seen != seen {
 						if seen {
 							next.adjustUnread(next.Folder, -1)
@@ -405,22 +404,37 @@ func (a *app) queueMutation(b mailbox, j int, action, target string, seen bool) 
 						}
 						next.Items[at].Seen = seen
 					}
-				case mailcache.ActionMove:
+					boxChanged = true
+				}
+				a.searchSetSeen(k, seen)
+				a.updatePicked(k, func(p *mc.Summary) { p.Seen = seen })
+				if m := a.message.Peek(); m != nil && next.key(m.Summary) == k {
+					cp := *m
+					cp.Summary.Seen = seen
+					a.message.Set(&cp)
+				}
+			case mailcache.ActionMove:
+				// The destination cache no longer reflects what the next open
+				// should assume, even when the moved hit came from an old page.
+				delete(a.cache, [2]string{next.Account.ID, target})
+				if at >= 0 {
+					next.Items = append([]mc.Summary(nil), next.Items...)
 					if !next.Items[at].Seen {
 						next.adjustUnread(next.Folder, -1)
 						next.adjustUnread(target, 1)
 					}
-					delete(a.cache, [2]string{next.Account.ID, target})
 					next.Items = append(next.Items[:at], next.Items[at+1:]...)
+					boxChanged = true
 				}
+				a.searchRemove(k)
+				if original == k {
+					a.chosen.Set(key{})
+					a.message.Set(nil)
+					a.picked.Set(nil)
+				}
+			}
+			if boxChanged {
 				a.publish(&next)
-				if action == mailcache.ActionSeen {
-					if m := a.message.Peek(); m != nil && next.key(m.Summary) == k {
-						cp := *m
-						cp.Summary.Seen = seen
-						a.message.Set(&cp)
-					}
-				}
 			}
 			a.applyQueueSnapshot(snapshot)
 			a.status.Set("已更新本地，等待同步")

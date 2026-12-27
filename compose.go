@@ -518,9 +518,9 @@ func (a *app) replyInline(mode string) {
 	}
 	b := *a.box.Peek()
 	k := a.chosen.Peek()
-	j := b.find(k)
+	summary, ok := a.locate(k)
 	m := a.message.Peek()
-	if j < 0 || m == nil || b.key(m.Summary) != k {
+	if !ok || m == nil || b.key(m.Summary) != k {
 		return
 	}
 	if cur := a.inline.Peek(); cur != nil && cur.target == k && cur.mode == mode {
@@ -528,7 +528,6 @@ func (a *app) replyInline(mode string) {
 	}
 	cfg := *a.config.Peek()
 	ac := b.Account
-	summary := b.Items[j]
 	body := m.Body
 	start := func() {
 		senders, selected := senderChoices(cfg, ac, &summary)

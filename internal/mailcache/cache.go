@@ -37,7 +37,7 @@ var errSchema = errors.New("unsupported cache schema")
 // OpenCurrent keeps incompatible caches (including unsaved sent copies and
 // local drafts) separate from this build's index and message files.
 func OpenCurrent(dir string) (*Cache, error) {
-	separate := filepath.Join(dir, "cache-v4")
+	separate := filepath.Join(dir, "cache-v5")
 	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
 		return Open(separate)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -74,7 +74,7 @@ func initSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v != 0 && v != 4 {
+	if v != 0 && v != 5 {
 		return fmt.Errorf("%w %d", errSchema, v)
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
@@ -88,7 +88,7 @@ func initSchema(db *sql.DB) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v == 4 {
+	if v == 5 {
 		return tx.Commit()
 	}
 	if v != 0 {
@@ -107,7 +107,8 @@ func initSchema(db *sql.DB) error {
  );
  CREATE TABLE messages (
  scope TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
- summary BLOB NOT NULL, hash TEXT REFERENCES objects(hash) ON DELETE SET NULL,
+ summary BLOB NOT NULL, summary_search TEXT NOT NULL DEFAULT '',
+ body_search TEXT NOT NULL DEFAULT '', hash TEXT REFERENCES objects(hash) ON DELETE SET NULL,
  preview TEXT NOT NULL DEFAULT '', has_attachments INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(scope,folder,validity,uid)
  ) WITHOUT ROWID;
@@ -146,7 +147,7 @@ func initSchema(db *sql.DB) error {
  );
  CREATE INDEX by_draft_account ON drafts(account_id, position DESC);
  CREATE INDEX by_draft_position ON drafts(position DESC);
- PRAGMA user_version=4;`)
+ PRAGMA user_version=5;`)
 	if err != nil {
 		return err
 	}
@@ -304,7 +305,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		if data, err = json.Marshal(s); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, key, folder, changes.Validity, uint32(uid)); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=?,summary_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, summarySearch(s), key, folder, changes.Validity, uint32(uid)); err != nil {
 			return err
 		}
 	}
@@ -316,8 +317,8 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary) VALUES(?,?,?,?,?)
- ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary`, key, folder, s.Validity, uint32(s.UID), data); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary,summary_search) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary,summary_search=excluded.summary_search`, key, folder, s.Validity, uint32(s.UID), data, summarySearch(s)); err != nil {
 			return err
 		}
 	}
@@ -380,8 +381,8 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
  (validity<>? OR (uid BETWEEN ? AND ? AND uid NOT IN (SELECT value FROM json_each(?))))`, key, folder, validity, low, high, string(ids)); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary) VALUES(?,?,?,?,?)
- ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary,summary_search) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary,summary_search=excluded.summary_search`)
 	if err != nil {
 		return err
 	}
@@ -391,7 +392,7 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 		if err != nil {
 			return err
 		}
-		if _, err = stmt.ExecContext(ctx, key, folder, s.Validity, s.UID, data); err != nil {
+		if _, err = stmt.ExecContext(ctx, key, folder, s.Validity, s.UID, data, summarySearch(s)); err != nil {
 			return err
 		}
 	}
@@ -407,6 +408,6 @@ func (c *Cache) Update(ctx context.Context, a mc.Account, folder string, s mc.Su
 	if err != nil {
 		return err
 	}
-	_, err = c.db.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, Scope(a), folder, s.Validity, s.UID)
+	_, err = c.db.ExecContext(ctx, "UPDATE messages SET summary=?,summary_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, summarySearch(s), Scope(a), folder, s.Validity, s.UID)
 	return err
 }

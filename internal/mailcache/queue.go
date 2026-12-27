@@ -104,7 +104,7 @@ func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 		if data, err = json.Marshal(s); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, op.Scope, op.Folder, op.Validity, uint32(op.UID))
+		_, err = tx.ExecContext(ctx, "UPDATE messages SET summary=?,summary_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, summarySearch(s), op.Scope, op.Folder, op.Validity, uint32(op.UID))
 		return err
 	case ActionMove:
 		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, uint32(op.UID))

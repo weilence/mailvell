@@ -32,7 +32,7 @@ func must(t *testing.T, err error) {
 func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	dir := t.TempDir()
 	original := openTest(t, dir)
-	_, err := original.db.Exec("PRAGMA user_version=5")
+	_, err := original.db.Exec("PRAGMA user_version=6")
 	must(t, err)
 	must(t, original.Close())
 
@@ -44,8 +44,8 @@ func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	if _, err := Open(dir); !errors.Is(err, errSchema) {
 		t.Fatalf("original schema replaced: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "cache-v4", "mail.db")); err != nil {
-		t.Fatalf("isolated cache-v4 database missing: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "cache-v5", "mail.db")); err != nil {
+		t.Fatalf("isolated cache-v5 database missing: %v", err)
 	}
 	c, err = OpenCurrent(dir)
 	must(t, err)

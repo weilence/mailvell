@@ -102,6 +102,7 @@ func (a *app) view() {
 	ui.OnCleanup(a.stop)
 	ui.OnCleanup(a.stopPrefetch)
 	ui.OnCleanup(a.stopQueue)
+	ui.OnCleanup(a.stopSearch)
 	ui.Watch(a.textSize.Get, func(_, _ string) { a.applyTextTheme(ui.Current()) })
 	ui.Watch(a.appearance.Get, func(v, prev string) {
 		if prev != "" && v != prev && a.applyTheme != nil {
@@ -235,6 +236,7 @@ func (a *app) inbox() {
 // reply. Changing the selection away from the replied mail asks first and
 // puts the highlight back until the user decides.
 func (a *app) selectionChanged(k, prev key) {
+	a.syncPicked(k)
 	if inline := a.inline.Peek(); inline != nil && k != prev && k.UID != 0 && k != inline.target {
 		if inline.dirty() {
 			a.chosen.Set(prev)

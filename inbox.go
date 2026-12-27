@@ -197,24 +197,22 @@ func (a *app) messageList() {
 			}).Style(a.heading(), grow, s.MaxLines(1)).TooltipTruncated()
 			iconAction(refreshIcon, "刷新").Tooltip("刷新 (Ctrl + R)").OnClick(func() { a.sync(false) })
 		})
-		ui.TextInput(a.query).Placeholder("搜索已加载的主题、发件人或收件人").Label("搜索").Style(wide)
-		rows := ui.NewMemoFunc(func() []row { return a.box.Get().rows(a.query.Get()) }, func(_, _ []row) bool { return false })
+		ui.SearchField(a.query).Placeholder("搜索已缓存邮件的主题、地址和正文").Label("搜索已缓存邮件").
+			Tooltip("匹配当前文件夹全部已缓存邮件的主题、发件人、收件人、抄送和已缓存正文。不访问网络，最多显示最新 200 封。").
+			Style(wide).OnChange(func() { a.searchChanged(a.query.Peek()) })
+		rows := ui.NewMemoFunc(func() []row {
+			b := a.box.Get()
+			if sv := a.search.Get(); sv != nil {
+				return searchRows(b, sv)
+			}
+			return b.rows()
+		}, func(_, _ []row) bool { return false })
+		searching := ui.NewMemo(func() bool { return a.search.Get() != nil })
 		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
-			ui.Text(func() string {
-				if strings.TrimSpace(a.query.Get()) != "" {
-					return "没有匹配的邮件"
-				}
-				if a.box.Get().Account.ID == "" {
-					return "尚未添加邮箱"
-				}
-				if a.status.Get() == "同步…" {
-					return "正在同步…"
-				}
-				if strings.HasPrefix(a.status.Get(), "同步失败") {
-					return "未能加载邮件"
-				}
-				return "当前文件夹为空"
-			}).Style(a.muted(), s.Padding(10))
+			ui.Text(func() string { return a.listEmptyText() }).Style(a.muted(), s.Padding(10))
+			ui.Show(func() bool { return a.listEmptyHint() != "" }, func() {
+				ui.Text(func() string { return a.listEmptyHint() }).Style(a.muted(), s.PaddingLeft(10), s.PaddingRight(10), s.PaddingBottom(10))
+			})
 		})
 		ui.Dynamic(func() {
 			comfortable := a.density.Get() == densityComfortable
@@ -223,6 +221,10 @@ func (a *app) messageList() {
 				rowHeight = 86
 			}
 			rowHeight *= textSizeScale(a.textSize.Get())
+			scroll := a.listScroll
+			if searching.Get() {
+				scroll = a.searchScroll
+			}
 			ui.List(rows.Get, func(r row) key { return r.Key }, func(r row, item ui.ListRow) { a.messageRow(r, item, comfortable) }).
 				Select(a.chosen).MenuKeepsSelection().RowHeight(rowHeight).
 				RowLabel(func(r row) string {
@@ -234,19 +236,15 @@ func (a *app) messageList() {
 						name += " 可离线阅读"
 					}
 					return name
-				}).Label("邮件列表").Style(wide, grow).TrackScroll(a.listScroll)
+				}).Label("邮件列表").Style(wide, grow).TrackScroll(scroll)
 		})
 		ui.Divider()
-		ui.Text(func() string {
-			b := a.box.Get()
-			n := 0
-			for _, item := range b.Items {
-				if item.Cached {
-					n++
-				}
+		ui.Text(func() string { return a.listStats() }).Style(a.muted()).Tooltip(func() string {
+			if sv := a.search.Get(); sv != nil && sv.problem != "" {
+				return "本地搜索失败：" + sv.problem
 			}
-			return fmt.Sprintf("已加载 %d 封    ·    可离线阅读 %d 封", len(b.Items), n)
-		}).Style(a.muted())
+			return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
+		})
 		ui.Show(func() bool { return a.box.Get().More }, func() { ui.Button("加载更早邮件").OnClick(func() { a.sync(true) }) })
 	})
 }
@@ -254,14 +252,13 @@ func (a *app) messageList() {
 func (a *app) messageRow(r row, item ui.ListRow, comfortable bool) {
 	item.Element().ContextMenu(func(menu *ui.Menu) {
 		b := a.box.Peek()
-		j := b.find(r.Key)
-		if j < 0 || a.locked.Peek() {
+		summary, ok := a.locate(r.Key)
+		if !ok || a.locked.Peek() {
 			return
 		}
-		seen := b.Items[j].Seen
+		seen := summary.Seen
 		menu.Item(markLabel(seen)).OnClick(func() {
-			box := a.box.Peek()
-			if i := box.find(r.Key); i >= 0 && box.Items[i].Seen == seen {
+			if cur, ok := a.locate(r.Key); ok && cur.Seen == seen {
 				a.setSeen(r.Key, !seen)
 			}
 		})

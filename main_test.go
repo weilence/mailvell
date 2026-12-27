@@ -220,7 +220,7 @@ func TestMailbox(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	click("放弃")
-	click("搜索")
+	click("搜索已缓存邮件")
 	tt.Type("499")
 	if !tt.HasText(b.Items[499].Subject) || a.chosen.Peek() != b.key(b.Items[0]) {
 		t.Fatal(tt.Texts())

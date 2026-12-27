@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,8 +47,7 @@ func (b mailbox) find(k key) int {
 
 // Put replies directly below their parent, keeping newest conversations first.
 // Message IDs are untrusted and may be duplicated or cyclic.
-func (b mailbox) rows(query string) []row {
-	q := strings.ToLower(strings.TrimSpace(query))
+func (b mailbox) rows() []row {
 	ids := map[string]int{}
 	for j, s := range b.Items {
 		if s.MessageID != "" {
@@ -73,9 +71,7 @@ func (b mailbox) rows(query string) []row {
 		}
 		done[j] = true
 		s := b.Items[j]
-		if q == "" || strings.Contains(strings.ToLower(s.Subject+" "+s.From+" "+s.To+" "+s.Cc), q) {
-			out = append(out, row{s, b.key(s), d})
-		}
+		out = append(out, row{s, b.key(s), d})
 		for _, n := range children[j] {
 			visit(n, min(4, d+1))
 		}
@@ -114,6 +110,12 @@ type app struct {
 	chosen               *ui.Signal[key]
 	message              *ui.Signal[*mc.Message]
 	status, mode, query  *ui.Signal[string]
+	search               *ui.Signal[*searchView]
+	searchScroll         *ui.ScrollState
+	searchSerial         int
+	searchCancel         context.CancelFunc
+	searchCache          func(context.Context, mc.Account, string, string, int) (mailcache.SearchResult, error)
+	picked               *ui.Signal[*mc.Summary]
 	locked               *ui.Signal[bool]
 	cancel               context.CancelFunc
 	serial               int
@@ -187,12 +189,15 @@ func newApp(st mc.Store, c mc.Config) *app {
 		status:       ui.NewSignal("就绪"),
 		mode:         ui.NewSignal(""),
 		query:        ui.NewSignal(""),
+		search:       ui.NewSignal[*searchView](nil),
+		picked:       ui.NewSignal[*mc.Summary](nil),
 		locked:       ui.NewSignal(false),
 		cache:        map[[2]string]*mailbox{},
 		pending:      ui.NewSignal[*copyJob](nil),
 		inline:       ui.NewSignal[*composer](nil),
 		discard:      ui.NewSignal(false),
 		listScroll:   ui.NewScrollState(),
+		searchScroll: ui.NewScrollState(),
 		density:      ui.NewSignal(defaultDensity),
 		appearance:   ui.NewSignal(defaultAppearance),
 		textSize:     ui.NewSignal(defaultTextSize),
@@ -313,6 +318,8 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	}
 	a.chosen.Set(key{})
 	a.message.Set(nil)
+	a.picked.Set(nil)
+	a.clearSearch()
 	a.query.Set("")
 	a.box.Set(b)
 	if a.listScroll != nil {
@@ -328,11 +335,13 @@ func (a *app) publish(b *mailbox) {
 	}
 	a.cache[[2]string{b.Account.ID, b.Folder}] = b
 	a.box.Set(b)
-	if b.find(a.chosen.Peek()) < 0 {
+	a.reconcileSearch(b)
+	if !a.listed(b, a.chosen.Peek()) {
 		a.chosen.Set(key{})
 		a.message.Set(nil)
+		a.picked.Set(nil)
 	}
-	if inline := a.inline.Peek(); inline != nil && b.find(inline.target) < 0 {
+	if inline := a.inline.Peek(); inline != nil && !a.listed(b, inline.target) {
 		a.inline.Set(nil)
 		if inline.dirty() {
 			inline.inline = false
@@ -487,11 +496,10 @@ func (a *app) read(k key) {
 	}
 	a.message.Set(nil)
 	b := *a.box.Peek()
-	j := b.find(k)
-	if j < 0 {
+	s, ok := a.locate(k)
+	if !ok {
 		return
 	}
-	s := b.Items[j]
 	a.runProgress("读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
 		show := func(m mc.Message, status string, snapshot queueSnapshot, queued bool) func() {
 			return func() {
@@ -501,17 +509,20 @@ func (a *app) read(k key) {
 					a.applyQueueSnapshot(snapshot)
 					a.kickQueue()
 				}
-				next := *a.box.Peek()
-				at := next.find(k)
-				if at < 0 || a.chosen.Peek() != k {
+				if a.chosen.Peek() != k {
 					return
 				}
-				next.Items = append([]mc.Summary(nil), next.Items...)
-				if !next.Items[at].Seen && m.Summary.Seen {
-					next.adjustUnread(next.Folder, -1)
+				next := *a.box.Peek()
+				if at := next.find(k); at >= 0 {
+					next.Items = append([]mc.Summary(nil), next.Items...)
+					if !next.Items[at].Seen && m.Summary.Seen {
+						next.adjustUnread(next.Folder, -1)
+					}
+					next.Items[at] = m.Summary
+					a.publish(&next)
 				}
-				next.Items[at] = m.Summary
-				a.publish(&next)
+				a.searchReplace(k, m.Summary)
+				a.updatePicked(k, func(p *mc.Summary) { *p = m.Summary })
 				a.message.Set(&m)
 				if status != "" {
 					a.status.Set(status)
@@ -545,6 +556,7 @@ func (a *app) read(k key) {
 						next.Items[at].Cached = false
 						a.publish(&next)
 					}
+					a.searchSetCached(k, false)
 				})
 			}
 			return nil, fmt.Errorf("本地无可用正文 · %w", err)

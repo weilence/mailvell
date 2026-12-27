@@ -16,16 +16,15 @@ func (a *app) reader() {
 	type selection struct {
 		box   *mailbox
 		key   key
-		index int
+		item  mc.Summary
+		found bool
 	}
 	selected := ui.NewMemoFunc(func() selection {
 		b, k := a.box.Get(), a.chosen.Get()
-		return selection{b, k, b.find(k)}
+		item, ok := resolveSelection(b, a.search.Get(), a.picked.Get(), a.message.Get(), k)
+		return selection{b, k, item, ok}
 	}, func(x, y selection) bool {
-		if x.key != y.key || x.index < 0 || y.index < 0 {
-			return x.index < 0 && y.index < 0
-		}
-		return x.box.Items[x.index] == y.box.Items[y.index] && slices.Equal(x.box.Folders, y.box.Folders)
+		return x.key == y.key && x.found == y.found && x.item == y.item && slices.Equal(x.box.Folders, y.box.Folders)
 	})
 	pane := ui.Column().Style(full, s.PaddingX(18), s.PaddingY(12), s.Gap(12))
 	size := pane.Size()
@@ -38,13 +37,13 @@ func (a *app) reader() {
 				return
 			}
 			current := selected.Get()
-			b, k, j := current.box, current.key, current.index
-			if j < 0 {
+			b, k := current.box, current.key
+			if !current.found {
 				ui.Text("选择一封邮件").Style(a.heading())
 				ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(a.muted())
 				return
 			}
-			r := b.Items[j]
+			r := current.item
 			m := a.message.Get()
 			inline := a.inline.Get()
 			ready := m != nil && b.key(m.Summary) == k
