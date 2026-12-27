@@ -44,6 +44,17 @@ func TestSyncSettingsDefaultsAndEffectiveSanitization(t *testing.T) {
 	if cleaned := bad.Effective(); cleaned != defaults {
 		t.Fatalf("invalid settings were not sanitized: %+v", cleaned)
 	}
+	overrides := SyncSettings{
+		SelectedFolderSeconds: 45, InboxIdleSafetySeconds: 999999, BackoffBaseSeconds: 600,
+	}
+	kept := overrides.Overrides()
+	if kept.SelectedFolderSeconds != 45 || kept.InboxIdleSafetySeconds != 0 ||
+		kept.BackoffBaseSeconds != 0 || kept.DraftDebounceMilliseconds != 0 {
+		t.Fatalf("invalid or unset overrides were not cleared: %+v", kept)
+	}
+	if kept := defaults.Overrides(); kept != (SyncSettings{}) {
+		t.Fatalf("default-valued fields were kept as overrides: %+v", kept)
+	}
 }
 
 func TestSyncSettingsValidationRanges(t *testing.T) {
@@ -59,19 +70,19 @@ func TestSyncSettingsValidationRanges(t *testing.T) {
 			t.Fatalf("%s accepted %+v", name, s)
 		}
 	}
-	check("zero idle safety", func(s *SyncSettings) { s.InboxIdleSafetySeconds = 0 })
+	check("negative idle safety", func(s *SyncSettings) { s.InboxIdleSafetySeconds = -1 })
 	check("negative poll", func(s *SyncSettings) { s.InboxPollSeconds = -1 })
 	check("too small selected", func(s *SyncSettings) { s.SelectedFolderSeconds = 4 })
 	check("too large other", func(s *SyncSettings) { s.OtherFolderSeconds = 86401 })
 	check("too large folder list", func(s *SyncSettings) { s.FolderListSeconds = 86401 })
 	check("idle wait over 28 minutes", func(s *SyncSettings) { s.IdleWaitSeconds = 1681 })
 	check("idle wait below minimum", func(s *SyncSettings) { s.IdleWaitSeconds = 29 })
-	check("zero backoff", func(s *SyncSettings) { s.BackoffBaseSeconds = 0 })
+	check("negative backoff", func(s *SyncSettings) { s.BackoffBaseSeconds = -1 })
 	check("reversed backoff", func(s *SyncSettings) {
 		s.BackoffBaseSeconds = 600
 		s.BackoffMaxSeconds = 300
 	})
-	check("backoff max zero", func(s *SyncSettings) { s.BackoffMaxSeconds = 0 })
+	check("negative backoff max", func(s *SyncSettings) { s.BackoffMaxSeconds = -1 })
 	check("job timeout negative", func(s *SyncSettings) { s.JobTimeoutSeconds = -1 })
 	check("draft debounce too small", func(s *SyncSettings) { s.DraftDebounceMilliseconds = 99 })
 	check("draft debounce too large", func(s *SyncSettings) { s.DraftDebounceMilliseconds = 60001 })
@@ -90,6 +101,32 @@ func TestSyncSettingsValidationRanges(t *testing.T) {
 		DraftDebounceMilliseconds: 60000}).Validate(); err != nil {
 		t.Fatalf("equal backoff boundaries rejected: %v", err)
 	}
+	// Zero/omitted fields mean unset and inherit defaults.
+	if err := (SyncSettings{}).Validate(); err != nil {
+		t.Fatalf("all-default settings rejected: %v", err)
+	}
+	partial := SyncSettings{SelectedFolderSeconds: 45, DraftDebounceMilliseconds: 250}
+	if err := partial.Validate(); err != nil {
+		t.Fatalf("partial settings rejected: %v", err)
+	}
+	effective := partial.Effective()
+	if effective.SelectedFolderSeconds != 45 || effective.DraftDebounceMilliseconds != 250 ||
+		effective.InboxIdleSafetySeconds != DefaultInboxIdleSafetySeconds ||
+		effective.OtherFolderSeconds != DefaultOtherFolderSeconds {
+		t.Fatalf("partial settings did not use defaults for omitted fields: %+v", effective)
+	}
+	if err := (SyncSettings{BackoffBaseSeconds: 600}).Validate(); err == nil {
+		t.Fatal("base above the default max was accepted")
+	}
+	if err := (SyncSettings{BackoffMaxSeconds: 2}).Validate(); err == nil {
+		t.Fatal("max below the default base was accepted")
+	}
+	if err := (SyncSettings{BackoffMaxSeconds: 600}).Validate(); err != nil {
+		t.Fatalf("max above the default base was rejected: %v", err)
+	}
+	if err := (SyncSettings{BackoffBaseSeconds: 600, BackoffMaxSeconds: 600}).Validate(); err != nil {
+		t.Fatalf("equal explicit backoff was rejected: %v", err)
+	}
 }
 
 func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
@@ -106,9 +143,7 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeSecrets := len(secrets)
-	custom := DefaultSyncSettings()
-	custom.SelectedFolderSeconds = 45
-	custom.DraftDebounceMilliseconds = 250
+	custom := SyncSettings{SelectedFolderSeconds: 45, DraftDebounceMilliseconds: 250}
 	updated, err := st.PutSyncSettings(next, custom)
 	if err != nil {
 		t.Fatal(err)
@@ -123,8 +158,28 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	if loaded.Sync == nil || loaded.Sync.SelectedFolderSeconds != 45 || loaded.Sync.DraftDebounceMilliseconds != 250 ||
-		loaded.Sync.InboxIdleSafetySeconds != DefaultInboxIdleSafetySeconds {
+		loaded.Sync.InboxIdleSafetySeconds != 0 || loaded.Sync.OtherFolderSeconds != 0 {
 		t.Fatalf("sync settings not persisted: %+v", loaded.Sync)
+	}
+	if got := loaded.EffectiveSync(); got.InboxIdleSafetySeconds != DefaultInboxIdleSafetySeconds ||
+		got.SelectedFolderSeconds != 45 || got.DraftDebounceMilliseconds != 250 {
+		t.Fatalf("unset fields did not use defaults: %+v", got)
+	}
+	raw, err := os.ReadFile(st.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	var storedSync map[string]int
+	if err := json.Unmarshal(stored["Sync"], &storedSync); err != nil {
+		t.Fatal(err)
+	}
+	if len(storedSync) != 2 || storedSync["SelectedFolderSeconds"] != 45 ||
+		storedSync["DraftDebounceMilliseconds"] != 250 {
+		t.Fatalf("unset defaults were written to mailboxes.json: %v", storedSync)
 	}
 	// Invalid input is rejected without changing the file.
 	invalid := custom
@@ -148,6 +203,22 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 	merged, err := st.Load()
 	if err != nil || merged.Sync == nil || *merged.Sync != custom {
 		t.Fatalf("account save erased sync settings: %+v %v", merged.Sync, err)
+	}
+	cleared, err := st.PutSyncSettings(merged, SyncSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.Sync != nil {
+		t.Fatalf("clearing explicit settings did not restore defaults: %+v", cleared.Sync)
+	}
+	if got := cleared.EffectiveSync(); got != DefaultSyncSettings() {
+		t.Fatalf("cleared settings did not use defaults: %+v", got)
+	}
+	if afterClear, err := st.Load(); err != nil || afterClear.Sync != nil {
+		t.Fatalf("cleared Sync section still persisted: %+v %v", afterClear.Sync, err)
+	}
+	if next, err := st.PutSyncSettings(cleared, DefaultSyncSettings()); err != nil || next.Sync != nil {
+		t.Fatalf("default-valued overrides were persisted: %+v %v", next.Sync, err)
 	}
 	// A hand-edited or legacy file with missing Sync section still loads safely.
 	if err := os.WriteFile(st.Path, []byte(`{"Accounts":[{"ID":"a"}]}`), 0600); err != nil {
@@ -174,7 +245,7 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 
 func TestSyncSettingsFieldNamesInErrors(t *testing.T) {
 	s := DefaultSyncSettings()
-	s.InboxIdleSafetySeconds = 0
+	s.InboxIdleSafetySeconds = -1
 	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "收件箱 IDLE 安全核对") {
 		t.Fatalf("range error lacks field name: %v", err)
 	}
@@ -193,8 +264,7 @@ func TestConcurrentAccountAndSyncSettingsSavesPreserveBoth(t *testing.T) {
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	custom := DefaultSyncSettings()
-	custom.SelectedFolderSeconds = 37
+	custom := SyncSettings{SelectedFolderSeconds: 37}
 	updatedAccount := ac
 	updatedAccount.Name = "新名称"
 	var wg sync.WaitGroup

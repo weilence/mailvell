@@ -3,9 +3,12 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"net"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,43 +51,50 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 		tt.Type(value)
 		tt.Frame()
 	}
+	clear := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+		tt.Key(ui.Ctrl, ui.KeyA)
+		tt.Key(0, ui.KeyBackspace)
+		tt.Frame()
+	}
 	click("设置")
 	click("同步与自动保存")
 	p := a.syncPanelFor()
 	if !a.syncOpen.Peek() {
 		t.Fatal("sync settings category not selected")
 	}
-	for _, label := range []string{
-		"收件箱 IDLE 安全核对", "无 IDLE 收件箱轮询", "当前文件夹检查",
-		"其他文件夹低频检查", "文件夹列表刷新", "IDLE 单次最长等待",
-		"失败退避起点", "失败退避上限", "同步任务超时", "草稿自动保存防抖",
-	} {
-		if _, ok := tt.Find(label); !ok {
-			t.Fatalf("missing setting %q: %v", label, tt.Texts())
+	defaults := mc.DefaultSyncSettings()
+	for _, field := range p.fields() {
+		if _, ok := tt.Find(field.label); !ok {
+			t.Fatalf("missing setting %q: %v", field.label, tt.Texts())
 		}
-	}
-	if p.inboxSafety.Peek() != "900" || p.inboxPoll.Peek() != "180" ||
-		p.selectedFolder.Peek() != "180" || p.otherFolder.Peek() != "900" ||
-		p.folderList.Peek() != "900" || p.idleWait.Peek() != "1200" ||
-		p.backoffBase.Peek() != "5" || p.backoffMax.Peek() != "300" ||
-		p.jobTimeout.Peek() != "180" || p.draftDebounce.Peek() != "800" {
-		t.Fatalf("old config did not display defaults: %+v", []string{
-			p.inboxSafety.Peek(), p.inboxPoll.Peek(), p.selectedFolder.Peek(), p.otherFolder.Peek(),
-			p.folderList.Peek(), p.idleWait.Peek(), p.backoffBase.Peek(), p.backoffMax.Peek(),
-			p.jobTimeout.Peek(), p.draftDebounce.Peek(),
-		})
+		access, ok := tt.AccessByRole(ui.RoleTextField, field.label)
+		if !ok {
+			t.Fatalf("missing text field for %q", field.label)
+		}
+		if access.Value != "" || field.signal.Peek() != "" {
+			t.Fatalf("unset %s displayed a value instead of a placeholder: %q / %q", field.label, access.Value, field.signal.Peek())
+		}
+		want := strconv.Itoa(field.def)
+		if access.Placeholder != want || field.def != field.get(defaults) {
+			t.Fatalf("%s placeholder/default mismatch: access=%q def=%d get=%d", field.label, access.Placeholder, field.def, field.get(defaults))
+		}
 	}
 	// Zero/negative/out-of-range values are rejected with a specific reason.
 	replace("收件箱 IDLE 安全核对", "0")
 	click("保存并应用")
 	waitUI(t, tt, "zero rejected", func() bool {
 		return strings.Contains(p.note.Peek(), "收件箱 IDLE 安全核对") &&
-			strings.Contains(p.note.Peek(), "30–86400") && !a.locked.Peek()
+			strings.Contains(p.note.Peek(), "不能为 0") &&
+			strings.Contains(p.note.Peek(), "留空可使用默认值") && !a.locked.Peek()
 	})
 	if cfg, err := st.Load(); err != nil || cfg.Sync != nil {
 		t.Fatalf("invalid zero value was persisted: %+v %v", cfg.Sync, err)
 	}
-	replace("收件箱 IDLE 安全核对", "900")
+	clear("收件箱 IDLE 安全核对")
 	replace("失败退避起点", "600")
 	replace("失败退避上限", "300")
 	click("保存并应用")
@@ -100,8 +110,8 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	if cfg, err := st.Load(); err != nil || cfg.Sync != nil {
 		t.Fatalf("invalid overflow value was persisted: %+v %v", cfg.Sync, err)
 	}
-	replace("失败退避起点", "5")
-	replace("失败退避上限", "300")
+	clear("失败退避起点")
+	clear("失败退避上限")
 	replace("当前文件夹检查", "45")
 	tt.Scroll(ui.Point{X: 850, Y: 560}, 0, 500)
 	tt.Frame()
@@ -110,7 +120,10 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	waitUI(t, tt, "valid settings saved and applied", func() bool {
 		sync := a.config.Peek().Sync
 		return sync != nil && sync.SelectedFolderSeconds == 45 &&
-			sync.DraftDebounceMilliseconds == 250 && p.note.Peek() == "已保存并立即生效" &&
+			sync.DraftDebounceMilliseconds == 250 && sync.InboxIdleSafetySeconds == 0 &&
+			sync.OtherFolderSeconds == 0 && sync.BackoffBaseSeconds == 0 && sync.BackoffMaxSeconds == 0 &&
+			a.config.Peek().EffectiveSync().InboxIdleSafetySeconds == mc.DefaultInboxIdleSafetySeconds &&
+			p.note.Peek() == "已保存并立即生效" &&
 			!a.locked.Peek()
 	})
 	loaded, err := st.Load()
@@ -118,19 +131,62 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if loaded.Sync == nil || loaded.Sync.SelectedFolderSeconds != 45 || loaded.Sync.DraftDebounceMilliseconds != 250 ||
-		loaded.Sync.InboxIdleSafetySeconds != 900 || len(loaded.Accounts) != 1 || loaded.Accounts[0].ID != "local" {
+		loaded.Sync.InboxIdleSafetySeconds != 0 || loaded.Sync.OtherFolderSeconds != 0 ||
+		len(loaded.Accounts) != 1 || loaded.Accounts[0].ID != "local" {
 		t.Fatalf("saved sync settings: %+v", loaded)
+	}
+	effective := defaults
+	effective.SelectedFolderSeconds = 45
+	effective.DraftDebounceMilliseconds = 250
+	if got := loaded.EffectiveSync(); got != effective {
+		t.Fatalf("omitted fields did not use defaults: %+v", got)
+	}
+	raw, err := os.ReadFile(st.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored struct {
+		Sync map[string]int `json:"Sync"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Sync) != 2 || stored.Sync["SelectedFolderSeconds"] != 45 ||
+		stored.Sync["DraftDebounceMilliseconds"] != 250 {
+		t.Fatalf("unset defaults were written to mailboxes.json: %v", stored.Sync)
 	}
 	click("恢复默认")
 	waitUI(t, tt, "restore defaults applied", func() bool {
 		sync := a.config.Peek().Sync
-		return sync != nil && *sync == mc.DefaultSyncSettings() &&
-			p.selectedFolder.Peek() == "180" && p.draftDebounce.Peek() == "800" &&
-			p.note.Peek() == "已保存并立即生效" && !a.locked.Peek()
+		return sync == nil && p.selectedFolder.Peek() == "" && p.draftDebounce.Peek() == "" &&
+			p.inboxSafety.Peek() == "" &&
+			a.config.Peek().EffectiveSync() == defaults &&
+			p.note.Peek() == "已恢复默认并立即生效" && !a.locked.Peek()
 	})
 	loaded, err = st.Load()
-	if err != nil || loaded.Sync == nil || *loaded.Sync != mc.DefaultSyncSettings() {
-		t.Fatalf("defaults not persisted: %+v %v", loaded.Sync, err)
+	if err != nil || loaded.Sync != nil {
+		t.Fatalf("restore defaults still persisted overrides: %+v %v", loaded.Sync, err)
+	}
+	if got := loaded.EffectiveSync(); got != defaults {
+		t.Fatalf("restored config effective defaults: %+v", got)
+	}
+	raw, err = os.ReadFile(st.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"Sync"`) {
+		t.Fatalf("restored defaults were written as explicit values: %s", raw)
+	}
+	tt.Scroll(ui.Point{X: 850, Y: 560}, 0, -1000)
+	tt.Frame()
+	for _, field := range p.fields() {
+		access, ok := tt.AccessByRole(ui.RoleTextField, field.label)
+		if !ok {
+			t.Fatalf("missing text field for %q after restore", field.label)
+		}
+		if access.Value != "" || access.Placeholder != strconv.Itoa(field.def) || field.signal.Peek() != "" {
+			t.Fatalf("after restore %s shows value=%q placeholder=%q signal=%q", field.label, access.Value, access.Placeholder, field.signal.Peek())
+		}
 	}
 	checkClean(t, tt)
 }
@@ -161,12 +217,10 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 		Outgoing:    mc.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"},
 		OfflineDays: &days,
 	}
-	initial := mc.DefaultSyncSettings()
-	initial.InboxIdleSafetySeconds = 1800
-	initial.InboxPollSeconds = 1800
-	initial.SelectedFolderSeconds = 1800
-	initial.OtherFolderSeconds = 1800
-	initial.FolderListSeconds = 1800
+	initial := mc.SyncSettings{
+		InboxIdleSafetySeconds: 1800, InboxPollSeconds: 1800,
+		SelectedFolderSeconds: 1800, OtherFolderSeconds: 1800, FolderListSeconds: 1800,
+	}
 	dir := t.TempDir()
 	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
 	cfg := mc.Config{Accounts: []mc.Account{ac}, Sync: &initial}

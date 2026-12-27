@@ -69,9 +69,10 @@ const (
 	DefaultCacheLimit = int64(5 << 30)
 )
 
-// SyncSettings holds global background-sync timing and draft autosave
-// debounce. Durations are stored as integer seconds or milliseconds to keep
-// mailboxes.json readable and validation explicit.
+// SyncSettings holds explicit overrides for global background-sync timing
+// and draft autosave debounce. Durations are stored as integer seconds or
+// milliseconds to keep mailboxes.json readable and validation explicit. A
+// zero/omitted field means "not set" and uses DefaultSyncSettings.
 type SyncSettings struct {
 	InboxIdleSafetySeconds    int `json:"InboxIdleSafetySeconds,omitempty"`
 	InboxPollSeconds          int `json:"InboxPollSeconds,omitempty"`
@@ -122,7 +123,7 @@ func effectiveSyncValue(v, def, lo, hi int) int {
 	return v
 }
 
-// Effective returns defaults for missing, out-of-range or reversed values.
+// Effective returns defaults for unset, out-of-range or reversed values.
 // This keeps hand-edited or older mailboxes.json files safe without writing
 // migration code; new values still go through Validate before saving.
 func (s SyncSettings) Effective() SyncSettings {
@@ -146,7 +147,36 @@ func (s SyncSettings) Effective() SyncSettings {
 	return out
 }
 
+// Overrides returns only the explicit values that survive the same
+// sanitization as Effective and differ from the documented defaults. Unset,
+// default-valued or ignored invalid entries are zero so a form can show the
+// defaults as placeholders instead of filling them in.
+func (s SyncSettings) Overrides() SyncSettings {
+	eff := s.Effective()
+	def := DefaultSyncSettings()
+	keep := func(v, defaultValue, effective int) int {
+		if v != 0 && v == effective && v != defaultValue {
+			return v
+		}
+		return 0
+	}
+	return SyncSettings{
+		InboxIdleSafetySeconds:    keep(s.InboxIdleSafetySeconds, def.InboxIdleSafetySeconds, eff.InboxIdleSafetySeconds),
+		InboxPollSeconds:          keep(s.InboxPollSeconds, def.InboxPollSeconds, eff.InboxPollSeconds),
+		SelectedFolderSeconds:     keep(s.SelectedFolderSeconds, def.SelectedFolderSeconds, eff.SelectedFolderSeconds),
+		OtherFolderSeconds:        keep(s.OtherFolderSeconds, def.OtherFolderSeconds, eff.OtherFolderSeconds),
+		FolderListSeconds:         keep(s.FolderListSeconds, def.FolderListSeconds, eff.FolderListSeconds),
+		IdleWaitSeconds:           keep(s.IdleWaitSeconds, def.IdleWaitSeconds, eff.IdleWaitSeconds),
+		BackoffBaseSeconds:        keep(s.BackoffBaseSeconds, def.BackoffBaseSeconds, eff.BackoffBaseSeconds),
+		BackoffMaxSeconds:         keep(s.BackoffMaxSeconds, def.BackoffMaxSeconds, eff.BackoffMaxSeconds),
+		JobTimeoutSeconds:         keep(s.JobTimeoutSeconds, def.JobTimeoutSeconds, eff.JobTimeoutSeconds),
+		DraftDebounceMilliseconds: keep(s.DraftDebounceMilliseconds, def.DraftDebounceMilliseconds, eff.DraftDebounceMilliseconds),
+	}
+}
+
 // Validate checks the editor/persistence ranges and ordering constraints.
+// Zero fields mean "not set" and are valid; an explicitly entered zero is
+// rejected by the settings form before reaching this method.
 func (s SyncSettings) Validate() error {
 	checks := []struct {
 		name, unit string
@@ -165,12 +195,22 @@ func (s SyncSettings) Validate() error {
 		{"草稿自动保存防抖", "毫秒", s.DraftDebounceMilliseconds, 100, 60000},
 	}
 	for _, check := range checks {
+		if check.value == 0 {
+			continue
+		}
 		if check.value < check.lo || check.value > check.hi {
 			return fmt.Errorf("%s需为 %d–%d %s（当前 %d）", check.name, check.lo, check.hi, check.unit, check.value)
 		}
 	}
-	if s.BackoffBaseSeconds > s.BackoffMaxSeconds {
-		return fmt.Errorf("失败退避上限不能小于起点（%d 秒 < %d 秒）", s.BackoffMaxSeconds, s.BackoffBaseSeconds)
+	base, limit := s.BackoffBaseSeconds, s.BackoffMaxSeconds
+	if base == 0 {
+		base = DefaultBackoffBaseSeconds
+	}
+	if limit == 0 {
+		limit = DefaultBackoffMaxSeconds
+	}
+	if base > limit {
+		return fmt.Errorf("失败退避上限不能小于起点（%d 秒 < %d 秒）", limit, base)
 	}
 	return nil
 }
@@ -484,8 +524,12 @@ func (s Store) PutSyncSettings(c Config, settings SyncSettings) (Config, error) 
 		next.Accounts = latest.Accounts
 		next.Identities = latest.Identities
 	}
-	copy := settings
-	next.Sync = &copy
+	copy := settings.Overrides()
+	if copy == (SyncSettings{}) {
+		next.Sync = nil
+	} else {
+		next.Sync = &copy
+	}
 	if err := s.saveUnlocked(next); err != nil {
 		return c, err
 	}
