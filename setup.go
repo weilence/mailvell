@@ -87,7 +87,7 @@ func (a *app) addMailbox() {
 							next, err := a.store.AddPreset(ctx, cfg, email, display, code, a.client.VerifyPreset)
 							return func() {
 								secret.Set("")
-								a.config.Set(&next)
+								a.updateConfig(next)
 								a.back = ""
 								a.mode.Set("")
 								a.open(next.Accounts[len(next.Accounts)-1], "INBOX")

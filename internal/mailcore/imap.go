@@ -53,6 +53,53 @@ type Client struct {
 	Roots   *x509.CertPool
 }
 
+var (
+	ErrMailboxChanged      = errors.New("mailbox UIDVALIDITY changed")
+	ErrUnsupportedMove     = errors.New("server lacks safe MOVE or UIDPLUS")
+	ErrFolderMissing       = errors.New("target folder does not exist")
+	ErrSourceFolderMissing = errors.New("source folder does not exist")
+	ErrInvalidTarget       = errors.New("invalid message target")
+	ErrAuthFailed          = errors.New("authentication failed")
+)
+
+// PermanentError marks an operation that retrying the same target cannot fix.
+// Other errors are treated as transient by the offline operation queue.
+type PermanentError struct{ Err error }
+
+func (e *PermanentError) Error() string { return e.Err.Error() }
+func (e *PermanentError) Unwrap() error { return e.Err }
+func IsPermanent(err error) bool {
+	var p *PermanentError
+	return errors.As(err, &p)
+}
+func permanent(err error) error { return &PermanentError{Err: err} }
+
+// commandError classifies definite IMAP refusals; a generic NO, a transport
+// error or a timeout stays transient so the queued intent can be retried.
+func commandError(err error) error {
+	if err == nil || IsPermanent(err) {
+		return err
+	}
+	var e *imap.Error
+	if errors.As(err, &e) {
+		if e.Type == imap.StatusResponseTypeBad {
+			return permanent(err)
+		}
+		switch e.Code {
+		case imap.ResponseCodeAuthenticationFailed, imap.ResponseCodeAuthorizationFailed,
+			imap.ResponseCodeNoPerm, imap.ResponseCodeNonExistent, imap.ResponseCodeTryCreate,
+			imap.ResponseCodeAlreadyExists:
+			return permanent(err)
+		}
+	}
+	return err
+}
+
+func missingFolder(err error) bool {
+	var e *imap.Error
+	return errors.As(err, &e) && (e.Code == imap.ResponseCodeNonExistent || e.Code == imap.ResponseCodeTryCreate)
+}
+
 func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, error) {
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
@@ -94,6 +141,10 @@ func (c Client) loginIMAP(ctx context.Context, ep Endpoint, secret string) (*ima
 	}
 	if err = cl.Login(ep.Username, secret).Wait(); err != nil {
 		cl.Close()
+		var e *imap.Error
+		if errors.As(err, &e) && (e.Code == imap.ResponseCodeAuthenticationFailed || e.Code == imap.ResponseCodeAuthorizationFailed) {
+			return nil, permanent(fmt.Errorf("%w: %v", ErrAuthFailed, err))
+		}
 		return nil, err
 	}
 	return cl, nil
@@ -368,7 +419,7 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 		return v, err
 	}
 	defer cl.Close()
-	sel, err := cl.Select(folder, nil).Wait()
+	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
 		return v, err
 	}
@@ -384,12 +435,6 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 	if err != nil {
 		return v, err
 	}
-	if !s.Seen {
-		if err = cl.Store(imap.UIDSetNum(s.UID), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen}, Silent: true}, nil).Close(); err != nil {
-			return v, fmt.Errorf("mark as read: %w", err)
-		}
-	}
-	v.Summary.Seen = true
 	return v, nil
 }
 
@@ -496,7 +541,13 @@ func guard(ctx context.Context, c net.Conn) net.Conn {
 	return &guarded{c, cancel, context.AfterFunc(ctx, func() { c.Close() })}
 }
 
-func (c Client) Change(ctx context.Context, a Account, folder string, s Summary, dest string) error {
+// SetSeen sets the target flag explicitly. Messages already gone from the
+// source folder are treated as complete so a replay after a timeout or a
+// concurrent move has no second side effect.
+func (c Client) SetSeen(ctx context.Context, a Account, folder string, s Summary, seen bool) error {
+	if folder == "" || s.Validity == 0 || s.UID == 0 {
+		return permanent(fmt.Errorf("%w: folder, UIDVALIDITY and UID are required", ErrInvalidTarget))
+	}
 	cl, err := c.connect(ctx, a)
 	if err != nil {
 		return err
@@ -504,36 +555,98 @@ func (c Client) Change(ctx context.Context, a Account, folder string, s Summary,
 	defer cl.Close()
 	sel, err := cl.Select(folder, nil).Wait()
 	if err != nil {
-		return err
+		if missingFolder(err) {
+			return permanent(fmt.Errorf("%w: %s", ErrSourceFolderMissing, folder))
+		}
+		return commandError(err)
 	}
-	if s.Validity == 0 || s.UID == 0 || sel.UIDValidity != s.Validity {
-		return errors.New("mailbox changed; refresh first")
+	if sel.UIDValidity != s.Validity {
+		return permanent(fmt.Errorf("%w: expected %d, server has %d", ErrMailboxChanged, s.Validity, sel.UIDValidity))
 	}
-	set := imap.UIDSetNum(s.UID)
-	if dest != "" {
-		if dest == folder {
-			return errors.New("choose another folder")
+	data, err := cl.Fetch(imap.UIDSetNum(s.UID), &imap.FetchOptions{UID: true, Flags: true}).Collect()
+	if err != nil {
+		return commandError(err)
+	}
+	found, current := false, false
+	for _, m := range data {
+		if m.UID != s.UID {
+			continue
 		}
-		if !cl.Caps().Has(imap.CapMove) && !cl.Caps().Has(imap.CapUIDPlus) {
-			return errors.New("server lacks safe MOVE or UIDPLUS")
+		found = true
+		for _, f := range m.Flags {
+			if f == imap.FlagSeen {
+				current = true
+			}
 		}
-		if cl.Caps().Has(imap.CapMove) {
-			_, err = cl.Move(set, dest).Wait()
-			return err
-		}
-		if _, err = cl.Copy(set, dest).Wait(); err != nil {
-			return err
-		}
-		if err = cl.Store(set, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted}, Silent: true}, nil).Close(); err != nil {
-			return fmt.Errorf("copy saved, delete failed: %w", err)
-		}
-		return cl.UIDExpunge(set).Close()
+	}
+	if !found || current == seen {
+		return nil
 	}
 	op := imap.StoreFlagsAdd
-	if s.Seen {
+	if !seen {
 		op = imap.StoreFlagsDel
 	}
-	return cl.Store(set, &imap.StoreFlags{Op: op, Flags: []imap.Flag{imap.FlagSeen}, Silent: true}, nil).Close()
+	return commandError(cl.Store(imap.UIDSetNum(s.UID), &imap.StoreFlags{Op: op, Flags: []imap.Flag{imap.FlagSeen}, Silent: true}, nil).Close())
+}
+
+// Move checks the source folder UIDVALIDITY, the target folder and the source
+// UID before moving. A missing source UID is complete: a replay after a
+// timeout finds nothing left to move and never repeats a side effect.
+func (c Client) Move(ctx context.Context, a Account, folder string, s Summary, dest string) error {
+	if folder == "" || dest == "" || s.Validity == 0 || s.UID == 0 {
+		return permanent(fmt.Errorf("%w: source, destination and message identity are required", ErrInvalidTarget))
+	}
+	if dest == folder {
+		return permanent(fmt.Errorf("%w: source and destination are the same", ErrInvalidTarget))
+	}
+	cl, err := c.connect(ctx, a)
+	if err != nil {
+		return err
+	}
+	defer cl.Close()
+	sel, err := cl.Select(folder, nil).Wait()
+	if err != nil {
+		if missingFolder(err) {
+			return permanent(fmt.Errorf("%w: %s", ErrSourceFolderMissing, folder))
+		}
+		return commandError(err)
+	}
+	if sel.UIDValidity != s.Validity {
+		return permanent(fmt.Errorf("%w: expected %d, server has %d", ErrMailboxChanged, s.Validity, sel.UIDValidity))
+	}
+	if !cl.Caps().Has(imap.CapMove) && !cl.Caps().Has(imap.CapUIDPlus) {
+		return permanent(ErrUnsupportedMove)
+	}
+	folders, err := cl.List("", "*", nil).Collect()
+	if err != nil {
+		return commandError(err)
+	}
+	exists := false
+	for _, f := range folders {
+		if f.Mailbox == dest || (strings.EqualFold(dest, "INBOX") && strings.EqualFold(f.Mailbox, "INBOX")) {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		return permanent(fmt.Errorf("%w: %s", ErrFolderMissing, dest))
+	}
+	data, err := cl.Fetch(imap.UIDSetNum(s.UID), &imap.FetchOptions{UID: true}).Collect()
+	if err != nil {
+		return commandError(err)
+	}
+	found := false
+	for _, m := range data {
+		if m.UID == s.UID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil
+	}
+	_, err = cl.Move(imap.UIDSetNum(s.UID), dest).Wait()
+	return commandError(err)
 }
 
 func Special(fs []Folder, role string) string {

@@ -6,6 +6,8 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -130,6 +132,19 @@ type app struct {
 	applyTheme           func(string)
 	deliverMail          func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
 	openComposer         func(*composer)
+	queuePending         *ui.Signal[int]
+	queueFailed          *ui.Signal[int]
+	queueReason          *ui.Signal[string]
+	queueWait            *ui.Signal[string]
+	queueMu              sync.Mutex
+	queueCtx             context.Context
+	queueCancel          context.CancelFunc
+	queueWake            chan struct{}
+	queueDone            chan struct{}
+	queueOnce            sync.Once
+	queueStarted         atomic.Bool
+	queueCfg             atomic.Pointer[mc.Config]
+	win                  *ui.Context
 }
 
 type copyJob struct {
@@ -146,32 +161,41 @@ func newApp(st mc.Store, c mc.Config) *app {
 		b.Account = c.Accounts[0]
 	}
 	a := &app{
-		sideWidth:   ui.NewSignal(float32(defaultSide)),
-		listWidth:   ui.NewSignal(float32(defaultList)),
-		settingsID:  ui.NewSignal(""),
-		expanded:    make(map[string]*ui.Signal[bool]),
-		directories: make(map[string][]mc.Folder),
-		syncFailed:  ui.NewSignal(false),
-		store:       st,
-		client:      mc.Client{Secrets: st.Secrets},
-		config:      ui.NewSignal(&c),
-		box:         ui.NewSignal(b),
-		chosen:      ui.NewSignal(key{}),
-		message:     ui.NewSignal[*mc.Message](nil),
-		status:      ui.NewSignal("就绪"),
-		mode:        ui.NewSignal(""),
-		query:       ui.NewSignal(""),
-		locked:      ui.NewSignal(false),
-		cache:       map[[2]string]*mailbox{},
-		pending:     ui.NewSignal[*copyJob](nil),
-		inline:      ui.NewSignal[*composer](nil),
-		discard:     ui.NewSignal(false),
-		listScroll:  ui.NewScrollState(),
-		density:     ui.NewSignal(defaultDensity),
-		appearance:  ui.NewSignal(defaultAppearance),
-		textSize:    ui.NewSignal(defaultTextSize),
-		prefsOpen:   ui.NewSignal(false),
+		sideWidth:    ui.NewSignal(float32(defaultSide)),
+		listWidth:    ui.NewSignal(float32(defaultList)),
+		settingsID:   ui.NewSignal(""),
+		expanded:     make(map[string]*ui.Signal[bool]),
+		directories:  make(map[string][]mc.Folder),
+		syncFailed:   ui.NewSignal(false),
+		store:        st,
+		client:       mc.Client{Secrets: st.Secrets},
+		config:       ui.NewSignal(&c),
+		box:          ui.NewSignal(b),
+		chosen:       ui.NewSignal(key{}),
+		message:      ui.NewSignal[*mc.Message](nil),
+		status:       ui.NewSignal("就绪"),
+		mode:         ui.NewSignal(""),
+		query:        ui.NewSignal(""),
+		locked:       ui.NewSignal(false),
+		cache:        map[[2]string]*mailbox{},
+		pending:      ui.NewSignal[*copyJob](nil),
+		inline:       ui.NewSignal[*composer](nil),
+		discard:      ui.NewSignal(false),
+		listScroll:   ui.NewScrollState(),
+		density:      ui.NewSignal(defaultDensity),
+		appearance:   ui.NewSignal(defaultAppearance),
+		textSize:     ui.NewSignal(defaultTextSize),
+		prefsOpen:    ui.NewSignal(false),
+		queuePending: ui.NewSignal(0),
+		queueFailed:  ui.NewSignal(0),
+		queueReason:  ui.NewSignal(""),
+		queueWait:    ui.NewSignal(""),
+		queueWake:    make(chan struct{}, 1),
+		queueDone:    make(chan struct{}),
 	}
+	a.queueCtx, a.queueCancel = context.WithCancel(context.Background())
+	cp := c
+	a.queueCfg.Store(&cp)
 	a.applyTheme = func(v string) {
 		if mygo.App.IsReady() {
 			mygo.Theme.SetSource(themeSource(v))
@@ -307,11 +331,16 @@ func (a *app) sync(more bool) {
 	}
 	a.stopPrefetch()
 	a.runProgress("同步", false, func(ctx context.Context, post func(func())) (func(), error) {
+		a.queueMu.Lock()
+		defer a.queueMu.Unlock()
 		if !more {
 			b.Items = nil
 		}
 		offset := len(b.Items)
 		if a.disk != nil {
+			if err := a.disk.ReapplyQueue(ctx, b.Account); err != nil {
+				return nil, fmt.Errorf("本地待同步状态恢复失败 · %w", err)
+			}
 			page, err := a.disk.Load(ctx, b.Account, b.Folder, offset, 100)
 			if err == nil && (!more || len(page.Items) > 0) {
 				local := b
@@ -323,6 +352,13 @@ func (a *app) sync(more bool) {
 					post(func() { a.publish(&local); a.status.Set("已加载本地邮件，正在同步…") })
 				}
 			}
+		}
+		flushed := a.flushQueueLocked(ctx)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if flushed.err != nil && (flushed.accountID == "" || flushed.accountID == b.Account.ID) {
+			return nil, fmt.Errorf("待同步操作未完成 · %w", flushed.err)
 		}
 		if !more {
 			fs, err := a.client.Folders(ctx, b.Account)
@@ -337,6 +373,18 @@ func (a *app) sync(more bool) {
 					a.publish(&current)
 				}
 			})
+		}
+		reload := func() error {
+			if a.disk == nil {
+				return nil
+			}
+			page, err := a.disk.Load(ctx, b.Account, b.Folder, 0, max(100, len(b.Items)))
+			if err != nil {
+				return err
+			}
+			b.Items = page.Items
+			b.More = page.More
+			return nil
 		}
 		if !more && a.disk != nil {
 			if state, ok, stateErr := a.disk.State(ctx, b.Account, b.Folder); stateErr == nil && ok {
@@ -353,13 +401,16 @@ func (a *app) sync(more bool) {
 						cacheErr = a.disk.SaveFolders(ctx, b.Account, b.Folders)
 					}
 					if cacheErr == nil {
-						if page, loadErr := a.disk.Load(ctx, b.Account, b.Folder, 0, 100); loadErr == nil {
-							b.Items = page.Items
-							b.More = page.More
+						cacheErr = a.disk.ReapplyQueue(ctx, b.Account)
+					}
+					if cacheErr == nil {
+						if loadErr := reload(); loadErr == nil {
 							return func() {
 								a.publish(&b)
 								a.prefetch(b)
 							}, nil
+						} else {
+							cacheErr = loadErr
 						}
 					}
 				}
@@ -377,23 +428,10 @@ func (a *app) sync(more bool) {
 		if a.disk != nil {
 			cacheErr = a.disk.StorePage(ctx, b.Account, b.Folder, mailcache.Page{Folders: b.Folders, Items: items, More: b.More}, !more)
 			if cacheErr == nil {
-				// Read back local availability and preview metadata, preserving
-				// them across flag refreshes.
-				var saved mailcache.Page
-				saved, cacheErr = a.disk.Load(ctx, b.Account, b.Folder, 0, len(b.Items))
-				if cacheErr == nil {
-					cached := map[key]mc.Summary{}
-					for _, s := range saved.Items {
-						cached[b.key(s)] = s
-					}
-					for j := range b.Items {
-						if s, ok := cached[b.key(b.Items[j])]; ok {
-							b.Items[j].Cached = s.Cached
-							b.Items[j].Preview = s.Preview
-							b.Items[j].HasAttachments = s.HasAttachments
-						}
-					}
-				}
+				cacheErr = a.disk.ReapplyQueue(ctx, b.Account)
+			}
+			if cacheErr == nil {
+				cacheErr = reload()
 			}
 		}
 		return func() {
@@ -419,10 +457,14 @@ func (a *app) read(k key) {
 	}
 	s := b.Items[j]
 	a.runProgress("读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
-		show := func(m mc.Message, status string) func() {
+		show := func(m mc.Message, status string, snapshot queueSnapshot, queued bool) func() {
 			return func() {
 				m.Summary.Preview = mc.PreviewText(m.Body)
 				m.Summary.HasAttachments = len(m.Attachments) > 0
+				if queued {
+					a.applyQueueSnapshot(snapshot)
+					a.kickQueue()
+				}
 				next := *a.box.Peek()
 				at := next.find(k)
 				if at < 0 || a.chosen.Peek() != k {
@@ -442,21 +484,19 @@ func (a *app) read(k key) {
 		}
 		if a.disk != nil {
 			if m, err := a.disk.Message(ctx, b.Account, b.Folder, s); err == nil {
-				if s.Seen {
-					return show(m, "已从本地读取"), nil
+				status := "已从本地读取"
+				var snapshot queueSnapshot
+				queued := false
+				if !s.Seen {
+					if _, err = a.disk.EnqueueOperation(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
+						status = "已从本地读取，已读状态保存失败 · " + err.Error()
+					} else {
+						m.Summary.Seen = true
+						snapshot, _ = a.snapshotQueue(ctx)
+						queued = true
+					}
 				}
-				post(show(m, "已从本地读取，正在同步已读状态…"))
-				if err = a.client.Change(ctx, b.Account, b.Folder, s, ""); err != nil {
-					return func() {
-						a.syncFailed.Set(true)
-						show(m, "已从本地读取，已读状态未同步")()
-					}, nil
-				}
-				m.Summary.Seen = true
-				if err = a.disk.Update(ctx, b.Account, b.Folder, m.Summary, false); err != nil {
-					return show(m, "已读状态未写入缓存"), nil
-				}
-				return show(m, "已从本地读取"), nil
+				return show(m, status, snapshot, queued), nil
 			}
 		}
 		m, err := a.client.Read(ctx, b.Account, b.Folder, s)
@@ -474,22 +514,34 @@ func (a *app) read(k key) {
 			return nil, fmt.Errorf("本地无可用正文 · %w", err)
 		}
 		status := ""
+		var snapshot queueSnapshot
+		queued := false
 		if a.disk != nil {
 			if err = a.disk.PutBody(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
 				m.Summary.Cached = true
-				err = a.disk.Update(ctx, b.Account, b.Folder, m.Summary, false)
-			}
-			if err != nil {
+				if !s.Seen {
+					if _, err = a.disk.EnqueueOperation(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
+						status = "邮件已打开，已读状态保存失败 · " + err.Error()
+					} else {
+						m.Summary.Seen = true
+						snapshot, _ = a.snapshotQueue(ctx)
+						queued = true
+					}
+				}
+			} else {
 				status = "邮件已打开，本地缓存失败 · " + err.Error()
+				if !s.Seen {
+					status += "；已读状态未同步"
+				}
+			}
+		} else {
+			if !s.Seen {
+				status = "邮件已打开，本地缓存不可用，已读状态未同步"
 			}
 		}
 		m.Raw = nil
-		return show(m, status), nil
+		return show(m, status, snapshot, queued), nil
 	})
-}
-
-func (a *app) change(dest, role string) {
-	a.changeMessage(a.chosen.Peek(), dest, role)
 }
 
 func (b *mailbox) adjustUnread(folder string, delta int) {
@@ -501,76 +553,6 @@ func (b *mailbox) adjustUnread(folder string, delta int) {
 		b.Folders[i].Unseen = uint32(max(0, int(f.Unseen)+delta))
 		return
 	}
-}
-
-func (a *app) changeMessage(target key, dest, role string) {
-	b := *a.box.Peek()
-	if b.find(target) < 0 {
-		return
-	}
-	if role != "" {
-		dest = mc.Special(b.Folders, role)
-		if dest == "" {
-			a.status.Set("未识别目标文件夹，请手动选择移动位置")
-			return
-		}
-	}
-	if dest != "" {
-		// Moving the replied mail away closes its inline reply; a dirty
-		// draft needs confirmation first.
-		if inline := a.inline.Peek(); inline != nil && inline.target == target {
-			a.askDiscardInline(func() { a.changeMessageNow(target, dest) })
-			return
-		}
-	}
-	a.changeMessageNow(target, dest)
-}
-
-func (a *app) changeMessageNow(target key, dest string) {
-	b := *a.box.Peek()
-	original := a.chosen.Peek()
-	j := b.find(target)
-	if j < 0 {
-		return
-	}
-	a.run("更新邮件", true, func(ctx context.Context) (func(), error) {
-		err := a.client.Change(ctx, b.Account, b.Folder, b.Items[j], dest)
-		var cacheErr error
-		if err == nil && a.disk != nil {
-			row := b.Items[j]
-			row.Seen = !row.Seen
-			cacheErr = a.disk.Update(ctx, b.Account, b.Folder, row, dest != "")
-		}
-		return func() {
-			b := *a.box.Peek()
-			j := b.find(target)
-			if j < 0 {
-				return
-			}
-			if !b.Items[j].Seen {
-				b.adjustUnread(b.Folder, -1)
-				if dest != "" {
-					b.adjustUnread(dest, 1)
-				}
-			} else if dest == "" {
-				b.adjustUnread(b.Folder, 1)
-			}
-			b.Items = append([]mc.Summary(nil), b.Items...)
-			if dest != "" {
-				delete(a.cache, [2]string{b.Account.ID, dest})
-				b.Items = append(b.Items[:j], b.Items[j+1:]...)
-			} else {
-				b.Items[j].Seen = !b.Items[j].Seen
-			}
-			a.publish(&b)
-			if cacheErr != nil {
-				a.status.Set("服务器已更新，本地缓存失败 · " + cacheErr.Error())
-			}
-			if k := a.chosen.Peek(); k.UID != 0 && k != original {
-				a.read(k)
-			}
-		}, err
-	})
 }
 
 // Read just the sidebar before creating the window. Message pages still
@@ -590,6 +572,7 @@ func (a *app) restoreFolders() {
 }
 
 func (a *app) start() {
+	a.loadQueueState()
 	a.view()
 	c := ui.Current()
 	id := a.serial
@@ -597,6 +580,7 @@ func (a *app) start() {
 		if a.serial == id {
 			a.sync(false)
 		}
+		a.kickQueue()
 	})
 	var tick func()
 	var cancel func()
@@ -655,6 +639,7 @@ func main() {
 	if err = mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+	a.stopQueue()
 	if err := a.saveLayout(); err != nil {
 		log.Print("window layout could not be saved")
 	}

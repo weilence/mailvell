@@ -293,7 +293,12 @@ func testInboxAction(t *testing.T, action string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { a.stop(); a.stopPrefetch(); a.disk.Close() }()
+	defer func() {
+		a.stop()
+		a.stopPrefetch()
+		a.stopQueue()
+		a.disk.Close()
+	}()
 	tt := ui.NewTester(a.start, 1200, 750)
 	wait := func(text string) {
 		t.Helper()
@@ -330,7 +335,7 @@ func testInboxAction(t *testing.T, action string) {
 		if err := tt.ChooseMenuItem("标为已读"); err != nil {
 			t.Fatal(err, tt.Menu())
 		}
-		wait("更新邮件完成")
+		wait("待同步操作已完成")
 		if a.chosen.Peek() != chosen || !tt.HasText("Local message") || slices.Contains(tt.Texts(), "1") {
 			t.Fatal("changed selection or stale unread count", tt.Texts())
 		}
@@ -395,12 +400,16 @@ func testInboxAction(t *testing.T, action string) {
 	}
 	wait("Project")
 	wait("已加载 1 封    ·    可离线阅读 1 封")
+	waitUI(t, tt, "queued operation settles", func() bool {
+		return a.queuePending.Peek() == 0 && a.queueFailed.Peek() == 0
+	})
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 	// Close both server and database, then start a fresh UI with no network.
 	a.stop()
 	a.stopPrefetch()
+	a.stopQueue()
 	srv.Close()
 	if err = a.disk.Close(); err != nil {
 		t.Fatal(err)
@@ -428,7 +437,8 @@ func testInboxAction(t *testing.T, action string) {
 		t.Fatal(err)
 	}
 	wait("Local message")
-	wait("已读状态未同步")
+	wait("标为未读")
+	wait("待同步 1 项")
 	wait("同步未完成")
 }
 
@@ -469,7 +479,12 @@ func TestIncrementalRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { a.stop(); a.stopPrefetch(); a.disk.Close() }()
+	defer func() {
+		a.stop()
+		a.stopPrefetch()
+		a.stopQueue()
+		a.disk.Close()
+	}()
 	tt := ui.NewTester(a.start, 1200, 750)
 	waitUI(t, tt, "initial sync", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
 	waitUI(t, tt, "initial previews", func() bool { return tt.HasText("Local message") && tt.HasText("Other body") })
@@ -485,10 +500,10 @@ func TestIncrementalRefresh(t *testing.T) {
 	for _, s := range items {
 		bySubject[s.Subject] = s
 	}
-	if err = a.client.Change(t.Context(), ac, "INBOX", bySubject["Project"], ""); err != nil {
+	if err = a.client.SetSeen(t.Context(), ac, "INBOX", bySubject["Project"], true); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.client.Change(t.Context(), ac, "INBOX", bySubject["Second"], "Archive"); err != nil {
+	if err = a.client.Move(t.Context(), ac, "INBOX", bySubject["Second"], "Archive"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = u.Append("INBOX", strings.NewReader("From: fresh@example.org\r\nSubject: Fresh\r\nContent-Type: text/plain\r\n\r\nFresh body"), &imap.AppendOptions{}); err != nil {

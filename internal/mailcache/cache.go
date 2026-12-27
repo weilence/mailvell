@@ -37,7 +37,7 @@ var errSchema = errors.New("unsupported cache schema")
 // OpenCurrent keeps incompatible caches (including unsaved sent copies)
 // separate from this build's index and message files.
 func OpenCurrent(dir string) (*Cache, error) {
-	separate := filepath.Join(dir, "cache-v2")
+	separate := filepath.Join(dir, "cache-v3")
 	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
 		return Open(separate)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -74,7 +74,7 @@ func initSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v != 0 && v != 2 {
+	if v != 0 && v != 3 {
 		return fmt.Errorf("%w %d", errSchema, v)
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
@@ -88,7 +88,7 @@ func initSchema(db *sql.DB) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v == 2 {
+	if v == 3 {
 		return tx.Commit()
 	}
 	if v != 0 {
@@ -117,7 +117,15 @@ func initSchema(db *sql.DB) error {
  id TEXT PRIMARY KEY, scope TEXT NOT NULL, identity_id TEXT NOT NULL,
  created INTEGER NOT NULL, raw BLOB NOT NULL
  );
- PRAGMA user_version=2;`)
+ CREATE TABLE operations (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ scope TEXT NOT NULL, account_id TEXT NOT NULL,
+ folder TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
+ action TEXT NOT NULL, target TEXT NOT NULL, created INTEGER NOT NULL,
+ failed INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT ''
+ );
+ CREATE INDEX by_operation_scope ON operations(scope, seq);
+ PRAGMA user_version=3;`)
 	if err != nil {
 		return err
 	}
@@ -126,7 +134,7 @@ func initSchema(db *sql.DB) error {
 
 // Changing a password or display name preserves the cache. Repointing
 // an account to another server or login must never reuse its UIDs.
-func scope(a mc.Account) string {
+func Scope(a mc.Account) string {
 	b, _ := json.Marshal([]string{a.ID, a.Incoming.Host, a.Incoming.Port, a.Incoming.Username})
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
@@ -139,7 +147,7 @@ type Page struct {
 
 func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) {
 	var data []byte
-	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", scope(a)).Scan(&data)
+	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", Scope(a)).Scan(&data)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +164,7 @@ func (c *Cache) SaveFolders(ctx context.Context, a mc.Account, folders []mc.Fold
 	if err != nil {
 		return err
 	}
-	_, err = c.db.ExecContext(ctx, "INSERT INTO folders(scope,data) VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET data=excluded.data", scope(a), data)
+	_, err = c.db.ExecContext(ctx, "INSERT INTO folders(scope,data) VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET data=excluded.data", Scope(a), data)
 	return err
 }
 
@@ -167,7 +175,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	if p.Folders, err = c.Folders(ctx, a); err != nil {
 		return p, err
 	}
-	key := scope(a)
+	key := Scope(a)
 	err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
 	if err != nil {
 		return p, err
@@ -203,7 +211,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 // rows disagree about UIDVALIDITY; the caller then reloads the newest page.
 func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.SyncState, bool, error) {
 	var state mc.SyncState
-	key := scope(a)
+	key := Scope(a)
 	var one int
 	err := c.db.QueryRowContext(ctx, "SELECT 1 FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -244,7 +252,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 	if changes.Full || changes.Validity == 0 {
 		return errors.New("incremental sync result required")
 	}
-	key := scope(a)
+	key := Scope(a)
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -302,7 +310,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 // StorePage reconciles only the fetched UID interval. A short final page
 // also retires the remaining tail. Preserve hashes on matching UIDs.
 func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Page, first bool) error {
-	key := scope(a)
+	key := Scope(a)
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -371,13 +379,13 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 
 func (c *Cache) Update(ctx context.Context, a mc.Account, folder string, s mc.Summary, removed bool) error {
 	if removed {
-		_, err := c.db.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", scope(a), folder, s.Validity, s.UID)
+		_, err := c.db.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", Scope(a), folder, s.Validity, s.UID)
 		return err
 	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	_, err = c.db.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, scope(a), folder, s.Validity, s.UID)
+	_, err = c.db.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, Scope(a), folder, s.Validity, s.UID)
 	return err
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/mail"
 	"os"
 	"path/filepath"
@@ -97,8 +98,10 @@ func (a *app) cancelForm() {
 }
 
 func (a *app) view() {
+	a.win = ui.Current()
 	ui.OnCleanup(a.stop)
 	ui.OnCleanup(a.stopPrefetch)
+	ui.OnCleanup(a.stopQueue)
 	ui.Watch(a.textSize.Get, func(_, _ string) { a.applyTextTheme(ui.Current()) })
 	ui.Watch(a.appearance.Get, func(v, prev string) {
 		if prev != "" && v != prev && a.applyTheme != nil {
@@ -137,6 +140,34 @@ func (a *app) view() {
 				ui.Text("同步未完成").Style(s.TextColor(s.Palette.Danger)).Tooltip("正在显示已有内容，请检查网络或账户设置后刷新")
 			})
 			ui.Text(a.status).Style(a.muted(), grow, s.MaxLines(2)).Selectable()
+			ui.Show(func() bool { return a.queuePending.Get()+a.queueFailed.Get() > 0 }, func() {
+				ui.Text(func() string {
+					pending, failed := a.queuePending.Get(), a.queueFailed.Get()
+					if failed > 0 {
+						text := fmt.Sprintf("%d 项操作未同步", failed)
+						if pending > 0 {
+							text = fmt.Sprintf("待同步 %d 项，%d 项未同步", pending, failed)
+						}
+						if reason := a.queueReason.Get(); reason != "" {
+							text += "：" + reason
+						}
+						return text
+					}
+					return fmt.Sprintf("待同步 %d 项", pending)
+				}).Style(a.muted(), s.MaxWidth(420), s.MaxLines(2)).Tooltip(func() string {
+					if reason := a.queueReason.Get(); reason != "" {
+						return reason
+					}
+					if wait := a.queueWait.Get(); wait != "" {
+						return "尚未同步：" + wait
+					}
+					return "操作已保存到本地，正在等待同步"
+				})
+				ui.Button("重试").Disabled(a.locked).Tooltip("立即重试待同步操作").OnClick(func() { a.retryQueue() })
+				ui.Show(func() bool { return a.queueFailed.Get() > 0 }, func() {
+					ui.Button("放弃未同步").Disabled(a.locked).Tooltip("放弃未完成的待同步操作；放弃后刷新会显示服务器上的状态").OnClick(func() { a.abandonQueue() })
+				})
+			})
 			ui.Show(func() bool { return a.pending.Get() != nil }, func() {
 				ui.Text("已发送，归档待确认").Style(a.muted()).Tooltip("邮件已被 SMTP 接受，请勿重复发送")
 				ui.Button("仅重试归档").Disabled(a.locked).OnClick(func() {

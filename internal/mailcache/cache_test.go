@@ -32,7 +32,7 @@ func must(t *testing.T, err error) {
 func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	dir := t.TempDir()
 	original := openTest(t, dir)
-	_, err := original.db.Exec("PRAGMA user_version=3")
+	_, err := original.db.Exec("PRAGMA user_version=4")
 	must(t, err)
 	must(t, original.Close())
 

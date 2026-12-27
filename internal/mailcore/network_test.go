@@ -184,10 +184,10 @@ func localDelivery(t *testing.T, start bool) {
 	if _, err = c.Read(ctx, a, "Sent", bad); err == nil {
 		t.Fatal("stale read")
 	}
-	if err = c.Change(ctx, a, "Sent", bad, "Trash"); err == nil {
+	if err = c.Move(ctx, a, "Sent", bad, "Trash"); err == nil {
 		t.Fatal("stale move")
 	}
-	if err = c.Change(ctx, a, "Sent", s, ""); err != nil {
+	if err = c.SetSeen(ctx, a, "Sent", s, false); err != nil {
 		t.Fatal(err)
 	}
 	list, err = c.List(ctx, a, "Sent", 0, 1)
@@ -198,7 +198,14 @@ func localDelivery(t *testing.T, start bool) {
 	if err != nil || m.Body != "example" || len(m.Attachments) != 1 || m.Attachments[0].Name != "文件.dat" || !bytes.Equal(m.Attachments[0].Data, d.Attachments[0].Data) {
 		t.Fatal(m, err)
 	}
-	if err = c.Change(ctx, a, "Sent", s, "Archive"); err != nil {
+	list, err = c.List(ctx, a, "Sent", 0, 1)
+	if err != nil || len(list) != 1 || list[0].Seen {
+		t.Fatal("reading body changed the seen flag", list, err)
+	}
+	if err = c.SetSeen(ctx, a, "Sent", list[0], true); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Move(ctx, a, "Sent", s, "Archive"); err != nil {
 		t.Fatal(err)
 	}
 	list, err = c.List(ctx, a, "Archive", 0, 1)
@@ -257,10 +264,10 @@ func TestIncrementalSync(t *testing.T) {
 	}
 
 	// Read one message in another client, move another and add a new one.
-	if err = c.Change(ctx, a, "INBOX", items[1], ""); err != nil {
+	if err = c.SetSeen(ctx, a, "INBOX", items[1], true); err != nil {
 		t.Fatal(err)
 	}
-	if err = c.Change(ctx, a, "INBOX", items[2], "Archive"); err != nil {
+	if err = c.Move(ctx, a, "INBOX", items[2], "Archive"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = u.Append("INBOX", strings.NewReader("From: new@example.org\r\nSubject: Fresh\r\nContent-Type: text/plain\r\n\r\nNew body"), &imap.AppendOptions{}); err != nil {

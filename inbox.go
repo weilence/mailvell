@@ -262,13 +262,13 @@ func (a *app) messageRow(r row, item ui.ListRow, comfortable bool) {
 		menu.Item(markLabel(seen)).OnClick(func() {
 			box := a.box.Peek()
 			if i := box.find(r.Key); i >= 0 && box.Items[i].Seen == seen {
-				a.changeMessage(r.Key, "", "")
+				a.setSeen(r.Key, !seen)
 			}
 		})
 		menu.Separator()
 		menu.Submenu("移动到", func(sub *ui.Menu) { a.moveMenu(sub, b, r.Key) }).Disabled(!canMove(b))
-		menu.Item("归档").OnClick(func() { a.changeMessage(r.Key, "", "archive") })
-		menu.Item("移至废纸篓").OnClick(func() { a.changeMessage(r.Key, "", "trash") })
+		menu.Item("归档").OnClick(func() { a.move(r.Key, "", "archive") })
+		menu.Item("移至废纸篓").OnClick(func() { a.move(r.Key, "", "trash") })
 	})
 	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(6+float32(r.Depth)*12), s.Gap(5)).Children(func() {
 		ui.Column().Style(s.Width(9), s.PaddingTop(3)).Children(func() {

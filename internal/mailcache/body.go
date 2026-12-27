@@ -105,7 +105,7 @@ func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE messages SET hash=?, preview=?, has_attachments=? WHERE scope=? AND folder=? AND validity=? AND uid=?", hash, preview, hasAttachments, scope(a), folder, s.Validity, s.UID)
+	res, err := tx.ExecContext(ctx, "UPDATE messages SET hash=?, preview=?, has_attachments=? WHERE scope=? AND folder=? AND validity=? AND uid=?", hash, preview, hasAttachments, Scope(a), folder, s.Validity, s.UID)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summ
 	c.files.Lock()
 	defer c.files.Unlock()
 	var hash string
-	err := c.db.QueryRowContext(ctx, "SELECT hash FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash IS NOT NULL", scope(a), folder, s.Validity, s.UID).Scan(&hash)
+	err := c.db.QueryRowContext(ctx, "SELECT hash FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash IS NOT NULL", Scope(a), folder, s.Validity, s.UID).Scan(&hash)
 	if err != nil {
 		return nil, err
 	}

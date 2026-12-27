@@ -130,7 +130,7 @@ func (a *app) moveMenu(menu *ui.Menu, b *mailbox, k key) {
 	labels := folderLabels(b.Folders)
 	for _, f := range b.Folders {
 		if f.Selectable && f.Name != b.Folder {
-			menu.Item(labels[f.Name]).OnClick(func() { a.changeMessage(k, f.Name, "") })
+			menu.Item(labels[f.Name]).OnClick(func() { a.move(k, f.Name, "") })
 		}
 	}
 }
@@ -149,12 +149,12 @@ func (a *app) toolbar(size ui.Reader[ui.Size], b *mailbox, r mc.Summary, ready b
 		}
 	}
 	ui.Row().Disabled(a.locked).Style(wide, s.Align(s.Center), s.Gap(2)).Children(func() {
-		iconAction(folderIcons["归档"], "归档邮件").OnClick(func() { a.change("", "archive") })
-		iconAction(folderIcons["已删除"], "移至废纸篓").OnClick(func() { a.change("", "trash") })
+		iconAction(folderIcons["归档"], "归档邮件").OnClick(func() { a.moveChosen("", "archive") })
+		iconAction(folderIcons["已删除"], "移至废纸篓").OnClick(func() { a.moveChosen("", "trash") })
 		ui.MenuButton("移动到", func(menu *ui.Menu) {
 			a.moveMenu(menu, b, k)
 		}).Style(flat).Disabled(!canMove(b))
-		ui.Button(markLabel(r.Seen)).Style(flat).OnClick(func() { a.change("", "") })
+		ui.Button(markLabel(r.Seen)).Style(flat).OnClick(func() { a.toggleSeen(k) })
 		ui.Row().Style(grow)
 		ui.Button("").Label("回复").Style(flat).Disabled(!ready).OnClick(func() { act("回复") }).Children(func() {
 			ui.Icon(replyIcon).Style(s.FontSize(16))

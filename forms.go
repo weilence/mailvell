@@ -164,7 +164,7 @@ func (a *app) setup(label, initialEmail, initialName string) {
 					if !extra {
 						in.password.Set("")
 					}
-					a.config.Set(&next)
+					a.updateConfig(next)
 					if extra {
 						// The identity form always returns to the account it belongs to.
 						a.settingsID.Set(ac.ID)

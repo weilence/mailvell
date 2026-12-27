@@ -1,0 +1,252 @@
+package mailcache
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+)
+
+const (
+	ActionSeen = "seen"
+	ActionMove = "move"
+)
+
+// Operation is one IMAP mutation waiting for the server. Scope pins the
+// account's ID, server, port and login, so a changed account never reuses a
+// queued UID. Seq is the enqueue order replayed across restarts.
+type Operation struct {
+	Seq       int64
+	Scope     string
+	AccountID string
+	Folder    string
+	Validity  uint32
+	UID       imap.UID
+	Action    string
+	Target    string
+	Failed    bool
+	Reason    string
+}
+
+// EnqueueOperation stores the intent and applies it to the cache in one
+// transaction. Seen targets "true" or "false"; move targets a folder name.
+func (c *Cache) EnqueueOperation(ctx context.Context, a mc.Account, folder string, s mc.Summary, action, target string) (Operation, error) {
+	op := Operation{Scope: Scope(a), AccountID: a.ID, Folder: folder, Validity: s.Validity, UID: s.UID, Action: action, Target: target}
+	if folder == "" || s.Validity == 0 || s.UID == 0 {
+		return Operation{}, errors.New("操作缺少邮件所在的文件夹、UIDVALIDITY 或 UID")
+	}
+	switch action {
+	case ActionSeen:
+		seen, err := strconv.ParseBool(target)
+		if err != nil {
+			return Operation{}, fmt.Errorf("无效的已读状态 %q", target)
+		}
+		op.Target = strconv.FormatBool(seen)
+	case ActionMove:
+		if target == "" || target == folder {
+			return Operation{}, errors.New("移动目标不能为空，也不能与源文件夹相同")
+		}
+	default:
+		return Operation{}, fmt.Errorf("未知的待同步操作 %q", action)
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Operation{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO operations(scope,account_id,folder,validity,uid,action,target,created)
+ VALUES(?,?,?,?,?,?,?,?)`, op.Scope, op.AccountID, op.Folder, op.Validity, uint32(op.UID), op.Action, op.Target, time.Now().UnixNano())
+	if err != nil {
+		return Operation{}, err
+	}
+	if op.Seq, err = res.LastInsertId(); err != nil {
+		return Operation{}, err
+	}
+	if err = applyOperationTx(ctx, tx, op); err != nil {
+		return Operation{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Operation{}, err
+	}
+	return op, nil
+}
+
+func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
+	switch op.Action {
+	case ActionSeen:
+		seen, err := strconv.ParseBool(op.Target)
+		if err != nil {
+			return fmt.Errorf("无效的已读状态 %q", op.Target)
+		}
+		var data []byte
+		err = tx.QueryRowContext(ctx, "SELECT summary FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, uint32(op.UID)).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var s mc.Summary
+		if err = json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		if s.Seen == seen {
+			return nil
+		}
+		s.Seen = seen
+		if data, err = json.Marshal(s); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, op.Scope, op.Folder, op.Validity, uint32(op.UID))
+		return err
+	case ActionMove:
+		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, uint32(op.UID))
+		return err
+	default:
+		return fmt.Errorf("未知的待同步操作 %q", op.Action)
+	}
+}
+
+func scanOperation(scan func(...any) error) (Operation, error) {
+	var op Operation
+	var uid uint32
+	var failed bool
+	err := scan(&op.Seq, &op.Scope, &op.AccountID, &op.Folder, &op.Validity, &uid, &op.Action, &op.Target, &failed, &op.Reason)
+	op.UID = imap.UID(uid)
+	op.Failed = failed
+	return op, err
+}
+
+func (c *Cache) Operations(ctx context.Context) ([]Operation, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason
+ FROM operations ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Operation
+	for rows.Next() {
+		op, err := scanOperation(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, op)
+	}
+	return out, rows.Err()
+}
+
+// QueueStats reports pending and failed counts and the distinct reasons of
+// failed operations, so the status bar can explain what still needs action.
+func (c *Cache) QueueStats(ctx context.Context) (pending, failed int, reason string, err error) {
+	rows, err := c.db.QueryContext(ctx, "SELECT failed,reason FROM operations ORDER BY seq")
+	if err != nil {
+		return 0, 0, "", err
+	}
+	defer rows.Close()
+	var reasons []string
+	seen := map[string]bool{}
+	for rows.Next() {
+		var isFailed bool
+		var text string
+		if err = rows.Scan(&isFailed, &text); err != nil {
+			return 0, 0, "", err
+		}
+		if !isFailed {
+			pending++
+			continue
+		}
+		failed++
+		if text != "" && !seen[text] {
+			seen[text] = true
+			reasons = append(reasons, text)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return 0, 0, "", err
+	}
+	return pending, failed, strings.Join(reasons, "；"), nil
+}
+
+// CompleteOperation removes an executed intent and reapplies its result to the
+// cache, healing any server refresh that raced with it. Missing rows are fine.
+func (c *Cache) CompleteOperation(ctx context.Context, op Operation) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "DELETE FROM operations WHERE seq=?", op.Seq); err != nil {
+		return err
+	}
+	if err = applyOperationTx(ctx, tx, op); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// FailOperation keeps the intent with its reason and stops automatic replay.
+func (c *Cache) FailOperation(ctx context.Context, op Operation, reason string) error {
+	_, err := c.db.ExecContext(ctx, "UPDATE operations SET failed=1, reason=? WHERE seq=?", reason, op.Seq)
+	return err
+}
+
+func (c *Cache) RetryFailed(ctx context.Context) error {
+	_, err := c.db.ExecContext(ctx, "UPDATE operations SET failed=0, reason='' WHERE failed<>0")
+	return err
+}
+
+func (c *Cache) AbandonOperation(ctx context.Context, seq int64) error {
+	_, err := c.db.ExecContext(ctx, "DELETE FROM operations WHERE seq=?", seq)
+	return err
+}
+
+func (c *Cache) AbandonFailed(ctx context.Context) error {
+	_, err := c.db.ExecContext(ctx, "DELETE FROM operations WHERE failed<>0")
+	return err
+}
+
+// ReapplyQueue overlays every queued intent of an account on its cached page.
+// A refresh may briefly bring back stale flags or a moved message; applying
+// this before reading the page keeps the optimistic state authoritative.
+func (c *Cache) ReapplyQueue(ctx context.Context, a mc.Account) error {
+	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason
+ FROM operations WHERE scope=? ORDER BY seq`, Scope(a))
+	if err != nil {
+		return err
+	}
+	var ops []Operation
+	for rows.Next() {
+		op, err := scanOperation(rows.Scan)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		ops = append(ops, op)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(ops) == 0 {
+		return nil
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, op := range ops {
+		if err = applyOperationTx(ctx, tx, op); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

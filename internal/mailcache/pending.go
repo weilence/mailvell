@@ -18,7 +18,7 @@ type Pending struct {
 }
 
 func sentScope(a mc.Account) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(scope(a)+"\x00"+a.Email)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(Scope(a)+"\x00"+a.Email)))
 }
 func (c *Cache) QueueSent(ctx context.Context, a mc.Account, i mc.Identity, raw []byte) (string, error) {
 	id := mc.NewID()

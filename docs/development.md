@@ -18,7 +18,8 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| `main.go` | 应用启动、MyGo 状态、异步调度、分页和选中 |
+| `main.go` | 应用启动、MyGo 状态、异步调度、同步、分页和选中 |
+| `queue.go` | 离线操作的乐观更新、后台重放、账户冲突和失败状态 |
 | `view.go` | 窗口布局、快捷键、选信和归档重试 |
 | `windowbar.go`、`border_windows.go` | 无边框窗口的拖动区、窗口控制按钮和 Windows 细边线处理 |
 | `inbox.go`、`reader.go` | 账户导航、目录显示名、虚拟列表、阅读区与操作菜单 |
@@ -27,18 +28,20 @@
 | `layout.go` | 启动时读取栏宽、列表密度、字号和主题偏好，主事件循环退出后保存 |
 | `setup.go`、`forms.go` | 快速添加、手动配置和发件身份表单 |
 | `prefetch.go` | 当前文件夹的后台只读预取、取消和预览元数据回填 |
-| `internal/mailcore` | 配置、系统凭证、服务商预设、IMAP、SMTP 和 MIME |
-| `internal/mailcache` | SQLite 初始化、摘要、Zstd 文件、去重、淘汰和已发送待办 |
+| `internal/mailcore` | 配置、系统凭证、服务商预设、IMAP（显式已读与移动）、SMTP 和 MIME |
+| `internal/mailcache` | SQLite 初始化、摘要、Zstd 文件、去重、淘汰、已发送待办和离线操作队列 |
 
 ### 启动和同步
 
-`main` 加载配置，通过 `mailcache.OpenCurrent` 打开本地库，在创建窗口前读取各账户已缓存的目录并恢复待归档任务。`app.start` 构建原生 UI，通过窗口上下文的 `Post` 在构建完成后发起当前账户的首次同步，并安排空闲刷新。每个文件夹先通过 `Cache.Load` 分页读取本地快照。IMAP LIST 返回后立即显示更新的目录，再等待邮件列表。刷新已缓存文件夹时，`Cache.State` 提供 UIDVALIDITY 和全部已缓存 UID，`Client.Sync` 只为这些 UID 读取标记、用 UID SEARCH 检查高于最高缓存 UID 的新邮件，`ApplySync` 在事务内合并新增、删除和已读变化；随后从缓存重读最新一页。UIDVALIDITY 变化、新邮件超过一页或缓存合并失败时，改用 `StorePage` 在事务内更新最新 UID 区间，保留匹配正文。已有缓存时网络错误不清空列表。
+`main` 加载配置，通过 `mailcache.OpenCurrent` 打开本地库，在创建窗口前读取各账户已缓存的目录并恢复待归档任务。`app.start` 构建原生 UI，通过窗口上下文的 `Post` 在构建完成后发起当前账户的首次同步并唤醒队列重放，同时安排空闲刷新；启动时先读取队列数量显示待同步状态。每个文件夹先通过 `Cache.Load` 分页读取本地快照。IMAP LIST 返回后立即显示更新的目录，再等待邮件列表。刷新已缓存文件夹时，`Cache.State` 提供 UIDVALIDITY 和全部已缓存 UID，`Client.Sync` 只为这些 UID 读取标记、用 UID SEARCH 检查高于最高缓存 UID 的新邮件，`ApplySync` 在事务内合并新增、删除和已读变化；随后从缓存重读最新一页。UIDVALIDITY 变化、新邮件超过一页或缓存合并失败时，改用 `StorePage` 在事务内更新最新 UID 区间，保留匹配正文。已有缓存时网络错误不清空列表。
 
-`runProgress` 为交互请求分配序号。读取本地快照可以先发布一次，网络结果稍后发布。切换目标会取消旧请求，过期回调无法覆盖新视图。发送和移动等写操作进行时锁定入口。后台预取有独立取消函数，只发送 EXAMINE 和 BODY.PEEK，完成后按消息键更新本地可用标记，并从数据库回填正文摘要与附件标记。
+离线操作的入队事务同时写入 `operations` 并乐观更新本地摘要（已读目标）或删除源文件夹中的邮件（移动）；界面随后应用同一结果，再异步交给后台队列。`queue.go` 按 `seq` 顺序重放，读取或写入缓存和服务器同步共用同一把互斥锁。同步在刷新远程列表前先重放队列；远程写入缓存后再调用 `ReapplyQueue` 恢复尚未完成或失败的乐观状态，并从缓存重读页面，避免旧服务器标记或已移动邮件覆盖本地结果。同一邮件的前序操作永久失败时，后续操作也会标记为未完成并暂停。账户被删除、服务器/端口/登录名改变（scope 不一致）、UIDVALIDITY 变化、源或目标文件夹不存在，以及服务器明确拒绝的永久错误，都会写入中文原因并将该项标记为失败，自动重放会跳过它；网络、超时等临时错误保留原顺序等待下次启动、打开账户、同步、刷新或「重试」。源 UID 已不在文件夹（例如服务器在超时前已完成移动）按已完成处理，已读操作写入明确的已读目标而不是取反。
+
+`runProgress` 为交互请求分配序号。读取本地快照可以先发布一次，网络结果稍后发布。切换目标会取消旧请求，过期回调无法覆盖新视图。发送等需要等待服务器的写操作进行时锁定入口；标记已读、移动、归档和删除只做短暂的本地入队，随后释放入口并立即显示乐观结果。后台预取有独立取消函数，只发送 EXAMINE 和 BODY.PEEK，完成后按消息键更新本地可用标记，并从数据库回填正文摘要与附件标记。
 
 ### 读取和发送
 
-命中正文缓存时先校验、解压，通过 `mailcore.DecodeMessage` 解析正文和附件。未命中时从 IMAP 下载并缓存原始字节。HTML 通过 tokenizer 转为文字，不加载远程内容。网易预设在已验证的 TLS 连接上先完成 ID 交换，再由 IMAP 库登录。
+命中正文缓存时先校验、解压，通过 `mailcore.DecodeMessage` 解析正文和附件。未命中时从 IMAP 下载并缓存原始字节。`Client.Read` 只以 EXAMINE 和 BODY.PEEK 读取正文，不修改已读状态；正文成功展示后由离线队列入队标为已读，缓存正文离线打开走同一路径。HTML 通过 tokenizer 转为文字，不加载远程内容。网易预设在已验证的 TLS 连接上先完成 ID 交换，再由 IMAP 库登录。
 
 发件身份的 `AccountID` 指定归档邮箱，SMTP 凭证独立。界面先调用 `Deliver`，再写入待办、执行 `ArchiveSent`。手动重试调用 `SaveSent`，只处理归档。存储结构与故障边界见 [本地存储](storage.md)。
 
@@ -56,8 +59,9 @@ git diff --check
 ```
 
 - `go test -run TestInboxThroughView -count=1 .` 使用本地 TLS IMAP 和 MyGo Tester，检查预取未改已读、打开正文、移动、关闭服务器、重启及离线读取。
-- `go test -count=1 ./internal/mailcache` 检查数据库重开、账户隔离、UID 回收、原信校验、附件、分页和待归档副本。
-- `go test -count=1 ./internal/mailcore` 检查本地 TLS/STARTTLS、认证、MIME、凭证回滚和投递结果。
+- `go test -run 'TestOfflineQueue|TestQueue' -count=1 .` 使用可切换的本地回环代理和 MyGo Tester，检查离线标记、移动、归档、删除的即时界面与缓存更新，重启和恢复网络后的顺序重放，以及永久冲突的中文原因与放弃处理。
+- `go test -count=1 ./internal/mailcache` 检查数据库重开、账户隔离、UID 回收、原信校验、附件、分页、待归档副本和离线操作队列的持久化、顺序、失败、重试与清理。
+- `go test -count=1 ./internal/mailcore` 检查本地 TLS/STARTTLS、认证、MIME、凭证回滚、投递结果，以及显式已读目标、移动幂等和永久冲突。
 - 需查看合成截图时，先创建 `build` 目录，在当前会话设置 `$env:MAILVELL_RENDER='1'`，然后运行 `go test -count=1 -run 'TestView|TestMailbox|TestQuickSetupDuplicate' .`。
 - 竞态检测需配置可用的 C 编译器，并在独立会话启用 CGO 后执行 `go test -race ./...`。
 
@@ -75,4 +79,4 @@ Start-Process -FilePath (Resolve-Path build/windows-amd64/Mailvell.exe) -Environ
 
 ## 后续工作
 
-界面调整按[交互与布局设计草案](interaction.md)分阶段推进，五个阶段均已完成。刷新已缓存文件夹时按 UID 增量同步新邮件、已读标记和删除，未做全历史后台同步或全账户实时推送。后续可扩展离线操作队列、草稿恢复、正文全文搜索和每账户缓存设置。
+界面调整按[交互与布局设计草案](interaction.md)分阶段推进，五个阶段均已完成。离线操作队列已覆盖已缓存/已加载邮件的标记、移动、归档和删除。刷新已缓存文件夹时按 UID 增量同步新邮件、已读标记和删除，未做全历史后台同步或全账户实时推送。后续可扩展草稿恢复、正文全文搜索和每账户缓存设置。
