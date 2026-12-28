@@ -183,13 +183,13 @@ func TestMailbox(t *testing.T) {
 		}
 	}
 	click("详情")
-	if !tt.HasText("抄送  team@example.org") {
+	if !tt.HasText("抄送") || !tt.HasText("team@example.org") {
 		t.Fatal(tt.Texts())
 	}
 	click("收起")
 	tt.SetSystemMenus(true)
-	click("移动到")
-	if strings.Join(tt.Menu(), ",") != "已发送,归档,已删除" {
+	click("邮件操作 " + b.Items[0].Subject)
+	if !strings.Contains(strings.Join(tt.Menu(), ","), "移动到") {
 		t.Fatal(tt.Menu())
 	}
 	tt.CloseMenu()

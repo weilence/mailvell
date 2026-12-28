@@ -2,11 +2,15 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
+
+// MyGo paints overlay scrollbars at the right edge. Reserve their track in mail content.
+const mailScrollbarGutter = 14
 
 var (
 	wide  = s.Width(s.Fill)
@@ -100,15 +104,37 @@ func (v *View) Root() {
 		if CustomTitleBar {
 			v.windowBar()
 		}
+		v.syncNotices()
 		v.inbox()
-		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
-			if !v.actions.CacheAvailable() {
+	})
+}
+
+func (v *View) syncNotices() {
+	ctx := ui.Current()
+	ui.Watch(v.state.Status.Get, func(message, previous string) {
+		if message == previous || message == "" || message == "就绪" ||
+			v.state.StatusKind.Peek() != StatusPlain || strings.HasSuffix(message, "…") ||
+			message == "已从本地读取" || message == "读取邮件完成" || strings.HasPrefix(message, "待同步 ") ||
+			message == "已更新本地，等待同步" || strings.HasPrefix(message, "加载更早邮件失败") {
+			return
+		}
+		ctx.AddToast(ui.Toast{ID: "mail-operation", Title: message})
+	})
+	cacheUnavailable := v.actions.CacheAvailable != nil && !v.actions.CacheAvailable()
+	ui.Show(func() bool {
+		return cacheUnavailable || v.state.SyncFailed.Get() ||
+			v.state.QueuePending.Get()+v.state.QueueFailed.Get() > 0 || v.state.Pending.Get()
+	}, func() {
+		ui.Row().Label("同步通知").Style(wide, s.Wrap(true), s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
+			if cacheUnavailable {
 				ui.Text("本地缓存异常").Style(v.muted()).Tooltip("部分离线邮件或待归档副本可能无法读取")
 			}
 			ui.Show(v.state.SyncFailed.Get, func() {
 				ui.Text("同步未完成").Style(s.TextColor(s.Palette.Danger)).Tooltip("正在显示已有内容，请检查网络或账户设置后刷新")
 			})
-			ui.Text(v.state.Status).Style(v.muted(), grow, s.MaxLines(2)).Selectable()
+			ui.Show(v.state.SyncFailed.Get, func() {
+				ui.Text(v.state.Status).Style(v.muted(), grow, s.MaxLines(2)).Selectable()
+			})
 			ui.Show(func() bool { return v.state.QueuePending.Get()+v.state.QueueFailed.Get() > 0 }, func() {
 				ui.Text(func() string {
 					pending, failed := v.state.QueuePending.Get(), v.state.QueueFailed.Get()

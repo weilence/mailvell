@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -66,15 +65,23 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 		bodies.Set(kept)
 		load(scope, missing)
 	}, slices.Equal[[]Key])
-	ui.Text(func() string {
-		if rows := group.Get(); len(rows) != 0 {
-			return title(rows[0].Subject)
-		}
-		return ""
-	}).Style(v.heading(), wide).Selectable()
-	ui.Text(func() string { return fmt.Sprintf("线程 · %d 封邮件", len(group.Get())) }).Style(v.muted())
+	expansion := ui.NewSignal(0)
+	ui.Row().Label("线程标题栏").Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(func() string {
+			if rows := group.Get(); len(rows) != 0 {
+				return title(rows[0].Subject)
+			}
+			return ""
+		}).Style(v.heading(), grow).Selectable()
+		ui.Button("全部展开").Style(flat, v.muted()).OnClick(func() {
+			expansion.Set(absExpansion(expansion.Peek()) + 1)
+		})
+		ui.Button("全部收起").Style(flat, v.muted()).OnClick(func() {
+			expansion.Set(-absExpansion(expansion.Peek()) - 1)
+		})
+	})
 	ui.ScrollView().Label("线程邮件").TrackScroll(scroll).Style(wide, grow).Children(func() {
-		ui.Column().Style(wide, s.Gap(8)).Children(func() {
+		ui.Column().Style(wide, s.Gap(0), s.PaddingRight(mailScrollbarGutter)).Children(func() {
 			ui.ForStore(group.Get, func(r Row) Key { return r.Key }, func(row *ui.Store[Row]) {
 				k := row.Peek().Key
 				body := ui.NewMemo(func() threadBody {
@@ -85,7 +92,7 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 					}
 					return bodies.Get()[k]
 				})
-				v.threadCard(size, folder, row, body, jump, func() {
+				v.threadCard(size, folder, row, body, jump, expansion, func() {
 					next := maps.Clone(bodies.Peek())
 					delete(next, k)
 					bodies.Set(next)
@@ -96,45 +103,79 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 	})
 }
 
-func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], retry func()) {
+func absExpansion(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], expansion *ui.Signal[int], retry func()) {
 	k := row.Peek().Key
-	open := ui.NewSignal(true)
+	open := ui.NewSignal(v.state.Chosen.Peek() == k)
+	ui.Watch(v.state.Chosen.Get, func(current, previous Key) {
+		if current == k && previous != current {
+			open.Set(true)
+		}
+	})
 	var header ui.Element
-	ui.Column().Style(wide, s.MinWidth(0), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
-		ui.ButtonBase().Ref(&header).Style(flat, wide, s.Padding(10), s.Gap(8), s.Pressed(s.Background(s.Palette.SurfacePressed)),
-			s.Hover(s.Background(s.Palette.SurfaceHover))).
-			Label(func() string {
-				if open.Get() {
-					return "收起邮件 " + title(row.Get().Subject)
-				}
-				return "展开邮件 " + title(row.Get().Subject)
-			}).
-			Disabled(v.state.Locked).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
-			ui.Icon(func() *ui.SVG {
-				if open.Get() {
-					return expandedIcon
-				}
-				return collapsedIcon
-			}).Style(v.muted())
-			ui.Column().Style(grow, s.Gap(3)).Children(func() {
-				ui.Text(func() string { return sender(row.Get().From) }).
-					Style(wide, s.MaxLines(1), s.When(func() bool { return !row.Get().Seen }, s.FontWeight(s.Bold)))
-				ui.Text(func() string { return title(row.Get().Subject) }).Style(v.muted(), line)
+	ui.Watch(expansion.Get, func(value, previous int) {
+		if value != previous {
+			open.Set(value > 0)
+		}
+	})
+	ui.Column().Style(wide, s.MinWidth(0)).Children(func() {
+		ui.Divider()
+		ui.Column().Group().Style(wide, s.Gap(0)).Children(func() {
+			ui.Row().Style(wide, s.Align(s.Center), s.Gap(4), s.GroupHover(s.Background(s.Palette.SurfaceHover)), s.GroupPressed(s.Background(s.Palette.SurfacePressed)),
+				s.When(func() bool { return v.state.Chosen.Get() == k }, s.Background(s.Palette.Accent.Alpha(.07))), s.Radius(6)).
+				ContextMenu(func(menu *ui.Menu) {
+					if !v.state.Locked.Peek() {
+						v.messageMenuItems(menu, folder.Peek(), row.Peek().Summary)
+					}
+				}).Children(func() {
+				ui.ButtonBase().Ref(&header).Style(flat, grow, s.Padding(10), s.Gap(9), s.MinHeight(func() float32 { return 20 + 44*TextSizeScale(v.state.TextSize.Get()) }),
+					s.Pressed(), s.Hover()).
+					Label(func() string {
+						if open.Get() {
+							return "收起邮件 " + title(row.Get().Subject)
+						}
+						return "展开邮件 " + title(row.Get().Subject)
+					}).Disabled(v.state.Locked).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
+					ui.Icon(func() *ui.SVG {
+						if open.Get() {
+							return expandedIcon
+						}
+						return collapsedIcon
+					}).Style(v.muted())
+					readerAvatar(func() string { return sender(row.Get().From) })
+					ui.Column().Style(grow, s.Gap(3)).Children(func() {
+						ui.Text(func() string { return sender(row.Get().From) }).Style(wide, s.MaxLines(1), v.font(15), s.FontWeight(s.Bold))
+						ui.Show(func() bool { return !open.Get() }, func() {
+							ui.Text(func() string {
+								r := row.Get()
+								if r.Preview != "" {
+									return r.Preview
+								}
+								return title(r.Subject)
+							}).Style(v.muted(), line)
+						})
+					})
+					ui.Text(func() string { return row.Get().Date.Local().Format("2006-01-02 15:04") }).Style(v.muted())
+				})
+				ui.Dynamic(func() { v.messageMenu(folder.Get(), row.Get().Summary) })
 			})
-			ui.Text(func() string { return row.Get().Date.Local().Format("2006-01-02 15:04") }).Style(v.muted())
 		})
 		ui.Show(open.Get, func() {
-			ui.Column().Style(wide, s.Padding(10), s.Gap(10)).Children(func() {
+			ui.Column().Style(wide, s.Padding(12, 10), s.Gap(10)).Children(func() {
 				ui.Dynamic(func() {
 					r := row.Get().Summary
 					b, content := folder.Get(), body.Get()
-					v.toolbar(size, b, r, content.message)
-					ui.Text(mc.AddressDisplay(r.From, true)).Style(wide, v.muted()).Selectable()
-					v.recipients(r, v.listReply(b, r, content.message))
-					ui.Divider()
+					v.recipients(r)
 					switch {
 					case content.message != nil:
 						v.messageContent(k, content.message)
+						v.responseActions(size, b, r, content.message)
 					case content.err != nil:
 						ui.Text("无法读取正文").Style(v.muted()).Tooltip(content.err.Error())
 						ui.Button("重试读取").Disabled(v.state.Locked).OnClick(retry)

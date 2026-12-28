@@ -21,7 +21,7 @@ func DecodeMessage(s Summary, raw []byte) (Message, error) {
 		return m, errors.New("invalid message size")
 	}
 	var err error
-	m.Body, m.Attachments, err = parseBody(raw)
+	m.Body, m.HTML, m.InlineImages, m.Attachments, err = parseBody(raw)
 	return m, err
 }
 
@@ -54,13 +54,14 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 	return v, nil
 }
 
-func parseBody(raw []byte) (string, []Attachment, error) {
+func parseBody(raw []byte) (string, string, map[string][]byte, []Attachment, error) {
 	r, err := messagemail.CreateReader(bytes.NewReader(raw))
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, nil, err
 	}
 	defer r.Close()
-	var plain, rich []string
+	var plain, rich, markup []string
+	inline := make(map[string][]byte)
 	var attachments []Attachment
 	for {
 		part, e := r.NextPart()
@@ -68,22 +69,33 @@ func parseBody(raw []byte) (string, []Attachment, error) {
 			break
 		}
 		if e != nil {
-			return "", nil, e
+			return "", "", nil, nil, e
 		}
 		switch h := part.Header.(type) {
 		case *messagemail.InlineHeader:
 			typ, _, _ := h.ContentType()
 			if typ != "text/plain" && typ != "text/html" {
+				if strings.HasPrefix(typ, "image/") {
+					cid := strings.Trim(strings.TrimSpace(h.Get("Content-ID")), "<>")
+					if cid != "" {
+						data, err := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
+						if err != nil {
+							return "", "", nil, nil, err
+						}
+						inline[cid] = data
+					}
+				}
 				continue
 			}
 			b, e := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
 			if e != nil {
-				return "", nil, e
+				return "", "", nil, nil, e
 			}
 			if typ == "text/plain" {
 				plain = append(plain, string(b))
 			} else {
 				rich = append(rich, HTMLText(string(b)))
+				markup = append(markup, string(b))
 			}
 		case *messagemail.AttachmentHeader:
 			n, _ := h.Filename()
@@ -92,15 +104,18 @@ func parseBody(raw []byte) (string, []Attachment, error) {
 			}
 			data, e := io.ReadAll(io.LimitReader(part.Body, MaxMessageSize))
 			if e != nil {
-				return "", nil, e
+				return "", "", nil, nil, e
+			}
+			if cid := strings.Trim(strings.TrimSpace(h.Get("Content-ID")), "<>"); cid != "" {
+				inline[cid] = data
 			}
 			attachments = append(attachments, Attachment{n, data})
 		}
 	}
 	if len(plain) > 0 {
-		return strings.Join(plain, "\n\n"), attachments, nil
+		return strings.Join(plain, "\n\n"), strings.Join(markup, "\n\n"), inline, attachments, nil
 	}
-	return strings.Join(rich, "\n\n"), attachments, nil
+	return strings.Join(rich, "\n\n"), strings.Join(markup, "\n\n"), inline, attachments, nil
 }
 
 // HTMLText extracts a safe plain-text preview. It never executes or loads anything.

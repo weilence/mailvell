@@ -129,14 +129,14 @@ func TestRapidFolderSwitchReusesCacheAndSession(t *testing.T) {
 	env.tt.SetSystemMenus(true)
 	uitest.Wait(t, env.tt, "initial inbox sync and preview", func() bool {
 		return env.tt.HasText("Inbox one") && env.tt.HasText("Inbox body") &&
-			env.tt.HasText("已加载 1 封    ·    可离线阅读 1 封")
+			len(env.app.Snapshot().Box.Items) == 1 && env.app.Snapshot().Box.Items[0].Cached
 	})
 	if err := env.tt.Click("归档"); err != nil {
 		t.Fatal(err, env.tt.Texts())
 	}
 	uitest.Wait(t, env.tt, "archive sync and preview", func() bool {
 		return env.tt.HasText("Archive one") && env.tt.HasText("Archive body") &&
-			env.tt.HasText("已加载 1 封    ·    可离线阅读 1 封")
+			len(env.app.Snapshot().Box.Items) == 1 && env.app.Snapshot().Box.Items[0].Cached
 	})
 	uitest.Wait(t, env.tt, "background IDLE on inbox", func() bool { return env.srv.IdleCount() > 0 })
 	if logins := env.srv.CommandCount("LOGIN"); logins != 1 {
@@ -355,7 +355,7 @@ func TestSyncServerFailureBackoffAndReconnect(t *testing.T) {
 		map[string][]imapmock.Message{"INBOX": {imapmock.NewMessage("Before", "Before body")}},
 		policy)
 	uitest.Wait(t, env.tt, "initial sync", func() bool {
-		return env.tt.HasText("Before") && env.tt.HasText("同步完成")
+		return env.tt.HasText("Before") && env.app.Snapshot().Status == "同步完成"
 	})
 	uitest.Wait(t, env.tt, "initial IDLE", func() bool { return env.srv.IdleCount() > 0 })
 	initialLogins := env.srv.CommandCount("LOGIN")
@@ -540,7 +540,7 @@ func TestFolderRefreshCoalescesWhileInFlight(t *testing.T) {
 		map[string][]imapmock.Message{"INBOX": {imapmock.NewMessage("One", "One body")}},
 		mockPolicy())
 	uitest.Wait(t, env.tt, "initial sync", func() bool {
-		return env.tt.HasText("One") && env.tt.HasText("同步完成")
+		return env.tt.HasText("One") && env.app.Snapshot().Status == "同步完成"
 	})
 	uitest.Wait(t, env.tt, "IDLE before manual refreshes", func() bool { return env.srv.IdleCount() > 0 })
 	env.srv.Append("INBOX", imapmock.NewMessage("New", "New body"))
@@ -666,7 +666,7 @@ func TestOtherFolderStatusProbeFlagsValidityAndFailureFallback(t *testing.T) {
 		},
 		policy)
 	uitest.Wait(t, env.tt, "initial inbox", func() bool {
-		return env.tt.HasText("Inbox") && env.tt.HasText("同步完成")
+		return env.tt.HasText("Inbox") && env.app.Snapshot().Status == "同步完成"
 	})
 	if err := env.tt.Click("归档"); err != nil {
 		t.Fatal(err, env.tt.Texts())
@@ -776,7 +776,7 @@ func TestStatusFallbackWithoutReliableModSeq(t *testing.T) {
 					"Archive": {imapmock.NewMessage("Archive", "Archive body")},
 				}, policy)
 			uitest.Wait(t, env.tt, "initial inbox", func() bool {
-				return env.tt.HasText("Inbox") && env.tt.HasText("同步完成")
+				return env.tt.HasText("Inbox") && env.app.Snapshot().Status == "同步完成"
 			})
 			if err := env.tt.Click("归档"); err != nil {
 				t.Fatal(err, env.tt.Texts())

@@ -285,7 +285,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	}()
 	waitUI(t, tt, "initial sync and prefetch", func() bool {
 		b := a.Box.Peek()
-		return b != nil && len(b.Items) == 1 && b.Items[0].Cached && tt.HasText("已加载 1 封    ·    可离线阅读 1 封")
+		return b != nil && len(b.Items) == 1 && b.Items[0].Cached
 	})
 
 	// Turn off automatic offline fetching through the settings page.
@@ -305,7 +305,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 		t.Fatal("prefetch was not cancelled after disabling automatic offline")
 	}
 	settingsWin.Close()
-	if !settingsWin.IsDestroyed() || !tt.HasText("已加载 1 封    ·    可离线阅读 1 封") {
+	if !settingsWin.IsDestroyed() || len(a.Box.Peek().Items) != 1 || !a.Box.Peek().Items[0].Cached {
 		t.Fatal("closing settings must return to the same mail list")
 	}
 
@@ -319,7 +319,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	})
 	waitUI(t, tt, "sync completes", func() bool {
 		b := a.Box.Peek()
-		return b != nil && len(b.Items) == 2 && tt.HasText("同步完成")
+		return b != nil && len(b.Items) == 2 && a.Status.Peek() == "同步完成"
 	})
 	settle := time.Now().Add(400 * time.Millisecond)
 	for time.Now().Before(settle) {
@@ -327,7 +327,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 		tt.Frame()
 	}
 	b := a.Box.Peek()
-	if b.Items[0].Cached || !b.Items[1].Cached || !tt.HasText("已加载 2 封    ·    可离线阅读 1 封") {
+	if b.Items[0].Cached || !b.Items[1].Cached {
 		t.Fatalf("background prefetch ran while disabled: %+v / %v", b.Items, tt.Texts())
 	}
 	page, err := disk.Load(t.Context(), ac, "INBOX", 0, 10)
@@ -341,7 +341,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 		items, err := disk.Load(t.Context(), ac, "INBOX", 0, 10)
 		return err == nil && len(items.Items) == 2 && items.Items[0].Cached && tt.HasText("Second body")
 	})
-	waitUI(t, tt, "offline count updates", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
+	waitUI(t, tt, "offline count updates", func() bool { items := a.Box.Peek().Items; return len(items) == 2 && items[0].Cached && items[1].Cached })
 	checkClean(t, tt, sw)
 }
 

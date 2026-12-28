@@ -160,7 +160,15 @@ main.go
 
 ### 读取和发送
 
-命中正文缓存时先校验、解压，通过 `mailcore.DecodeMessage` 解析正文和附件。未命中时从 IMAP 下载并缓存原始字节。`Client.Read` 只以 EXAMINE 和 BODY.PEEK 读取正文，不修改已读状态；正文成功展示后由离线队列入队标为已读，缓存正文离线打开走同一路径。HTML 通过 tokenizer 转为文字，不加载远程内容。网易预设在已验证的 TLS 连接上先完成 ID 交换，再由 IMAP 库登录。
+命中正文缓存时先校验、解压，通过 `mailcore.DecodeMessage` 解析正文和附件。未命中时从 IMAP 下载并缓存原始字节。`Client.Read` 只以 EXAMINE 和 BODY.PEEK 读取正文，不修改已读状态；正文成功展示后由离线队列入队标为已读，缓存正文离线打开走同一路径。网易预设在已验证的 TLS 连接上先完成 ID 交换，再由 IMAP 库登录。HTML 正文保留文档结构、内嵌样式表和行内样式。预览失败或超过大小限制时回退到纯文本。
+
+### HTML 阅读器
+
+每次挂载正文使用独立的临时 Untrusted WebView。创建时安装 ContentRules，使用空 base URL 调用 LoadHTML。首部 CSP 禁止脚本、框架、表单、远程样式、字体和连接。WebView2 的请求拦截不覆盖 WebSocket，必须同时禁止脚本和 connect-src。仅接受用户主动点击的 HTTP(S) 链接，取消页面导航后交给系统浏览器。
+
+默认只显示本地图片。允许本封邮件或为当前账户保存发件人例外后，新的 WebView 可直接加载 HTTP(S) 图片，包括 CSS 背景图，禁止发送 Cookie 和 Referer。图片服务仍能获知 IP 地址和阅读时间。规则仅约束邮件页面，WebView2 自身可能连接 Edge 配置服务。网络与代理使用系统设置或按 IP 和端口指定的 HTTP 代理，不能沿用旧版直连、SOCKS 或 HTTPS 模式，需在设置中重新选择。
+
+Windows 可运行 `go run -tags reader_smoke ./tests/e2e/reader_webview`。该程序在临时目录中使用合成邮件和回环服务器，检查授权前后及撤销后的请求、并发、重定向和代理。MyGo beta.16 在本机即使加载空白 WebView，UI 线程结束进程时也能复现 0xc0000409。桌面入口和冒烟程序都在事件循环及应用清理完成后才从另一线程退出。
 
 发件身份的 `AccountID` 指定归档邮箱，SMTP 凭证独立。界面先调用 `Deliver`，再写入待办、执行 `ArchiveSent`。手动重试调用 `SaveSent`，只处理归档。发送前会把当前草稿最新内容排入本地保存队列；发送成功或确认放弃后排队删除对应本地草稿，发送失败则保留。存储结构、草稿字段与故障边界见 [本地存储](storage.md)。
 

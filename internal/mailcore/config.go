@@ -265,9 +265,11 @@ type Identity struct {
 }
 
 type Config struct {
-	Accounts   []Account
-	Identities []Identity
-	Sync       *SyncSettings `json:"Sync,omitempty"`
+	Accounts     []Account
+	Identities   []Identity
+	Sync         *SyncSettings       `json:"Sync,omitempty"`
+	ImageSenders []ImageSender       `json:"ImageSenders,omitempty"`
+	ImageProxy   *ImageProxySettings `json:"ImageProxy,omitempty"`
 }
 
 // EffectiveSync returns the safe global synchronization settings, applying
@@ -456,6 +458,8 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 		// Keep concurrently saved global settings even when the caller holds
 		// an older configuration snapshot.
 		c.Sync = latest.Sync
+		c.ImageSenders = latest.ImageSenders
+		c.ImageProxy = latest.ImageProxy
 	}
 	if err := validateEmail(a.Email); err != nil {
 		return c, err
@@ -565,8 +569,7 @@ func (s Store) PutSyncSettings(c Config, settings SyncSettings) (Config, error) 
 	} else if exists {
 		// Accounts/identities may have been saved by another page while the
 		// sync form was open. Only the Sync section belongs to this update.
-		next.Accounts = latest.Accounts
-		next.Identities = latest.Identities
+		next = latest
 	}
 	copy := settings.Overrides()
 	if copy == (SyncSettings{}) {
@@ -605,6 +608,8 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 		return c, err
 	} else if exists {
 		c.Sync = latest.Sync
+		c.ImageSenders = latest.ImageSenders
+		c.ImageProxy = latest.ImageProxy
 	}
 	if i.Grant != (mailauth.Grant{}) {
 		return c, errors.New("独立发件身份需要单独的 SMTP 凭证")

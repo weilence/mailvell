@@ -38,10 +38,12 @@ type Summary struct {
 }
 
 type Message struct {
-	Raw         []byte
-	Summary     Summary
-	Body        string
-	Attachments []Attachment
+	Raw          []byte
+	Summary      Summary
+	Body         string
+	HTML         string
+	InlineImages map[string][]byte
+	Attachments  []Attachment
 }
 
 type Client struct {

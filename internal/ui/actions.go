@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"github.com/egoist/mygo"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mailauth"
@@ -51,6 +52,9 @@ type Actions struct {
 	AbandonQueue     func()
 	RetryArchive     func()
 	SaveAttachment   func(mc.Attachment)
+	NewHTMLView      func(bool, mc.ImageProxySettings) (*mygo.WebView, error)
+	SetImageSender   func(string, string, bool)
+	SaveImageProxy   func(mc.ImageProxySettings, *ui.Signal[string])
 	OpenFolder       func(mc.Account, string)
 	OpenSettings     func()
 	OpenAccounts     func(string)

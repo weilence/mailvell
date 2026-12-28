@@ -286,6 +286,14 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			return threadRows(groups.Get(), expanded.Has)
 		}, func(_, _ []Row) bool { return false })
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
+		ui.Show(searching.Get, func() {
+			ui.Text(func() string { return v.listStats() }).Style(v.muted(), wide, s.MaxLines(2)).Tooltip(func() string {
+				if sv := v.state.Search.Get(); sv != nil && sv.Problem != "" {
+					return "本地搜索失败：" + sv.Problem
+				}
+				return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
+			})
+		})
 		refreshing := ui.NewMemo(func() bool { return !searching.Get() && v.state.RefreshRequest.Get() != 0 })
 		// An ancestor can observe overscroll without replacing the virtual list's
 		// own scroll handler, including when there are no rows to scroll.
@@ -348,20 +356,11 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 							name += " 可离线阅读"
 						}
 						return name
-					}).Label("邮件列表").Style(wide, grow).TrackScroll(scroll)
+					}).Label("邮件列表").Style(wide, grow, s.PaddingRight(mailScrollbarGutter)).TrackScroll(scroll)
 			})
 		})
-		ui.Divider()
-		ui.Row().Style(wide, s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string { return v.listStats() }).Style(v.muted(), grow, s.MaxLines(1)).Tooltip(func() string {
-				if sv := v.state.Search.Get(); sv != nil && sv.Problem != "" {
-					return "本地搜索失败：" + sv.Problem
-				}
-				return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
-			})
-			ui.Show(func() bool { return v.state.Search.Get() == nil && v.state.MoreLoading.Get() }, func() {
-				ui.Text("正在加载更早邮件…").Style(v.muted(), s.MaxLines(1))
-			})
+		ui.Show(func() bool { return !searching.Get() && v.state.MoreLoading.Get() }, func() {
+			ui.Text("正在加载更早邮件…").Style(v.muted(), s.MaxLines(1))
 		})
 		// A collapsed thread can leave the list too short to scroll.
 		ui.Show(func() bool {

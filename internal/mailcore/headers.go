@@ -188,6 +188,20 @@ func AddressDisplay(value string, showAddress bool) string {
 	return strings.Join(out, ", ")
 }
 
+// AddressParts distinguishes a single display name from its mailbox.
+// Multiple or malformed addresses stay as one safe display string.
+func AddressParts(value string) (name, address string) {
+	list, err := addressParser.ParseList(value)
+	if err != nil || len(list) != 1 {
+		return AddressDisplay(value, true), ""
+	}
+	a := list[0]
+	if a.Name == "" || a.Name == a.Address {
+		return a.Address, ""
+	}
+	return a.Name, a.Address
+}
+
 var listURL = regexp.MustCompile(`<([^<>]+)>`)
 
 // ListPostAddress returns only an explicitly specified mailto recipient.

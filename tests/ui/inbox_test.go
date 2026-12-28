@@ -56,9 +56,24 @@ func testInboxAction(t *testing.T, action string) {
 			tt.Frame()
 		}
 	}
+	waitCached := func(count int) {
+		t.Helper()
+		uitest.Wait(t, tt, "cached messages", func() bool {
+			items := a.Snapshot().Box.Items
+			if len(items) != count {
+				return false
+			}
+			for _, item := range items {
+				if !item.Cached {
+					return false
+				}
+			}
+			return true
+		})
+	}
 	wait("Project")
 	if action == "contextMenu" {
-		wait("已加载 2 封    ·    可离线阅读 2 封")
+		waitCached(2)
 		if !slices.Contains(tt.Texts(), "2") {
 			t.Fatal(tt.Texts())
 		}
@@ -93,7 +108,7 @@ func testInboxAction(t *testing.T, action string) {
 		}
 		return
 	}
-	wait("已加载 1 封    ·    可离线阅读 1 封")
+	waitCached(1)
 	if item := a.Snapshot().Box.Items[0]; item.Preview != "Local message" || item.HasAttachments {
 		t.Fatalf("prefetched preview metadata missing: %+v", item)
 	}
@@ -144,7 +159,7 @@ func testInboxAction(t *testing.T, action string) {
 		t.Fatal(err)
 	}
 	wait("Project")
-	wait("已加载 1 封    ·    可离线阅读 1 封")
+	waitCached(1)
 	uitest.Wait(t, tt, "queued operation settles", func() bool {
 		frame := a.Snapshot()
 		return frame.QueuePending == 0 && frame.QueueFailed == 0
@@ -166,7 +181,7 @@ func testInboxAction(t *testing.T, action string) {
 		t.Fatal(err)
 	}
 	wait("Project")
-	wait("已加载 1 封    ·    可离线阅读 1 封")
+	waitCached(1)
 	wait("同步未完成")
 	if err = tt.Click("Project"); err != nil {
 		t.Fatal(err)
@@ -197,7 +212,9 @@ func TestIncrementalRefresh(t *testing.T) {
 	client := loopbackClient(ac, srv.Roots)
 	a, tt := openInbox(t, dir, ac, client, false)
 
-	uitest.Wait(t, tt, "initial sync", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
+	uitest.Wait(t, tt, "initial sync", func() bool {
+		return len(a.Snapshot().Box.Items) == 2 && a.Snapshot().Box.Items[0].Cached && a.Snapshot().Box.Items[1].Cached
+	})
 	uitest.Wait(t, tt, "initial previews", func() bool { return tt.HasText("Local message") && tt.HasText("Other body") })
 
 	// Another client adds a message, reads Project and moves Second away
@@ -236,7 +253,7 @@ func TestIncrementalRefresh(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	uitest.Wait(t, tt, "cached body still opens", func() bool { return tt.HasText("Local message") })
-	if !tt.HasText("已加载 2 封    ·    可离线阅读 2 封") {
+	if len(a.Snapshot().Box.Items) != 2 || !a.Snapshot().Box.Items[0].Cached || !a.Snapshot().Box.Items[1].Cached {
 		t.Fatal(tt.Texts())
 	}
 	uitest.CheckClean(t, tt)
@@ -267,8 +284,7 @@ func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 	check := func(folder string, count int, more bool) {
 		uitest.Wait(t, tt, folder, func() bool {
 			b := a.Snapshot().Box
-			return b.Folder == folder && len(b.Items) == count && b.Items[count-1].UID == 1 && b.More == more &&
-				tt.HasText(fmt.Sprintf("已加载 %d 封    ·    可离线阅读 0 封", count))
+			return b.Folder == folder && len(b.Items) == count && b.Items[count-1].UID == 1 && b.More == more && !tt.HasText("已加载 "+fmt.Sprint(count)+" 封")
 		})
 	}
 	check("INBOX", 150, false)

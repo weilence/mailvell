@@ -126,6 +126,8 @@ func (a *app) openSettings() {
 	a.PrefsOpen.Set(true)
 	a.StorageOpen.Set(false)
 	a.SyncOpen.Set(false)
+	a.PrivacyOpen.Set(false)
+	a.NetworkOpen.Set(false)
 	win := a.newWindow(windowSpec{
 		title: "Mailvell 设置", width: 1000, height: 760,
 		minWidth: 880, minHeight: 620,

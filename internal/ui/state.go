@@ -367,6 +367,8 @@ type State struct {
 	PrefsOpen            *ui.Signal[bool]
 	StorageOpen          *ui.Signal[bool]
 	SyncOpen             *ui.Signal[bool]
+	PrivacyOpen          *ui.Signal[bool]
+	NetworkOpen          *ui.Signal[bool]
 	SyncPanel            *SyncPanel
 	CachePanels          map[string]*CachePanel
 	QueuePending         *ui.Signal[int]
@@ -407,6 +409,8 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		PrefsOpen:            ui.NewSignal(true),
 		StorageOpen:          ui.NewSignal(false),
 		SyncOpen:             ui.NewSignal(false),
+		PrivacyOpen:          ui.NewSignal(false),
+		NetworkOpen:          ui.NewSignal(false),
 		CachePanels:          make(map[string]*CachePanel),
 		QueuePending:         ui.NewSignal(0),
 		QueueFailed:          ui.NewSignal(0),

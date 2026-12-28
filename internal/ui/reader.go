@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -67,18 +70,15 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 		if m != nil && b.Key(m.Summary) != k {
 			m = nil
 		}
-		v.toolbar(size, b, r, m)
+		v.managementToolbar(b, r)
 		ui.Divider()
 		ui.ScrollView().TrackScroll(scroll).Style(wide, grow).Children(func() {
-			ui.Column().Style(wide, s.Gap(14)).Children(func() {
+			ui.Column().Style(wide, s.Gap(14), s.PaddingRight(mailScrollbarGutter)).Children(func() {
 				ui.Text(title(r.Subject)).Style(v.heading(), wide).Selectable()
-				ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.Text(mc.AddressDisplay(r.From, true)).Style(grow, s.FontWeight(s.Bold)).Selectable()
-					ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Style(v.muted())
-				})
-				v.recipients(r, v.listReply(b, r, m))
+				v.singleMessageHeader(r)
 				ui.Divider()
 				v.messageContent(k, m)
+				v.responseActions(size, b, r, m)
 			})
 		})
 	})
@@ -103,16 +103,68 @@ func (v *View) messageContent(k Key, m *mc.Message) {
 		})
 		return
 	}
-	for _, file := range m.Attachments {
-		ui.Button("另存为 · " + file.Name).Style(s.MaxWidth(s.Fill)).Tooltip(file.Name).OnClick(func() {
-			if v.actions.SaveAttachment != nil {
-				v.actions.SaveAttachment(file)
-			}
-		})
+	if m.HTML != "" {
+		v.htmlPreview(k, m)
+	} else {
+		ui.Text(m.Body).Style(wide, v.font(16), s.LineHeight(1.5)).Selectable()
 	}
-	ui.Text(m.Body).Style(wide, v.font(16)).Selectable()
+	if len(m.Attachments) > 0 {
+		ui.Text(fmt.Sprintf("附件 · %d", len(m.Attachments))).Style(v.muted(), s.FontWeight(s.Bold))
+		for _, file := range m.Attachments {
+			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8), s.Padding(9), s.Radius(8),
+				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+				ui.Icon(clipIcon).Style(v.muted(), s.FontSize(20))
+				ui.Column().Style(grow, s.Gap(2)).Children(func() {
+					ui.Text(file.Name).Style(wide, s.MaxLines(1), s.FontWeight(s.Bold)).Tooltip(file.Name)
+					ui.Text(attachmentSize(len(file.Data))).Style(v.muted())
+				})
+				iconAction(offlineIcon, "另存为 · "+file.Name).OnClick(func() {
+					if v.actions.SaveAttachment != nil {
+						v.actions.SaveAttachment(file)
+					}
+				})
+			})
+		}
+	}
 }
 
+func attachmentSize(n int) string {
+	switch {
+	case n >= 1024*1024:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	case n >= 1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+func avatarInitial(name string) string {
+	words := strings.Fields(name)
+	var initials []rune
+	for _, word := range words {
+		for _, ch := range word {
+			if unicode.IsLetter(ch) || unicode.IsDigit(ch) {
+				initials = append(initials, unicode.ToUpper(ch))
+				break
+			}
+		}
+		if len(initials) == 2 {
+			break
+		}
+	}
+	if len(initials) == 0 {
+		return "?"
+	}
+	return string(initials)
+}
+
+func readerAvatar(name func() string) {
+	ui.Row().Style(s.Width(36), s.Height(36), s.Radius(18), s.Background(s.Palette.Accent.Alpha(.13)),
+		s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(func() string { return avatarInitial(name()) }).Style(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold), s.FontSize(13))
+	})
+}
 func (v *View) listReply(b *Mailbox, r mc.Summary, m *mc.Message) func() {
 	if r.Headers.ListPostAddress() == "" || m == nil || v.actions.Respond == nil {
 		return nil
@@ -120,60 +172,102 @@ func (v *View) listReply(b *Mailbox, r mc.Summary, m *mc.Message) func() {
 	return func() { v.actions.Respond(b.Key(r), m, "回复至邮件列表") }
 }
 
-func (v *View) recipients(r mc.Summary, listReply func()) {
-	h := r.Headers
-	replyTo := r.ReplyTo
-	if replyTo == r.From {
-		replyTo = ""
-	}
-	if r.To == "" && r.Cc == "" && h.Sender == "" && replyTo == "" && h.ListID == "" && h.ListPost == "" && h.ListUnsubscribe == "" && h.ResentFrom == "" && h.ResentSender == "" && h.ResentTo == "" {
-		return
-	}
+func (v *View) singleMessageHeader(r mc.Summary) {
 	expanded := ui.NewSignal(false)
-	ui.Row().Style(wide, s.Align(s.Center), s.Gap(4)).Children(func() {
-		ui.Text(func() string {
-			if expanded.Get() {
-				return "邮件详情"
-			}
-			if r.To != "" {
-				return "收件人  " + mc.AddressDisplay(r.To, true)
-			}
-			if r.Cc != "" {
-				return "抄送  " + mc.AddressDisplay(r.Cc, true)
-			}
-			return "邮件头信息"
-		}).Style(v.muted(), grow, s.MaxLines(1))
-		if listReply != nil {
-			ui.Button("回复至邮件列表").Style(flat).Disabled(v.state.Locked).OnClick(listReply)
+	ui.Row().Label("邮件头").Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
+		readerAvatar(func() string { return sender(r.From) })
+		ui.Column().Style(grow, s.Gap(4)).Children(func() {
+			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+				name, address := mc.AddressParts(r.From)
+				if name == "" {
+					name = "未知发件人"
+				}
+				ui.RichText(func() {
+					ui.Text(name).Style(s.FontWeight(s.Bold), v.font(16))
+					if address != "" {
+						ui.Text(" <" + address + ">").Style(v.muted())
+					}
+				}).Label("发件人信息").Style(grow, v.font(16), s.MaxLines(1)).
+					Tooltip(mc.AddressDisplay(r.From, true)).Selectable()
+				ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Label("发送时间").Style(v.muted(), s.NoShrink(true))
+			})
+			v.recipientRow(r, expanded)
+		})
+	})
+	v.messageDetails(r, expanded)
+}
+
+// A stable recipient row; expanding the details never replaces its contents.
+func (v *View) recipientRow(r mc.Summary, expanded *ui.Signal[bool]) {
+	ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+		label, value := "收件人", mc.AddressDisplay(r.To, true)
+		if value == "" && r.Cc != "" {
+			label, value = "抄送", mc.AddressDisplay(r.Cc, true)
 		}
+		if value == "" {
+			value = "—"
+		}
+		ui.Text(label+"  "+value).Style(v.muted(), grow, s.MaxLines(1)).Tooltip(value).Selectable()
 		ui.Button(func() string {
 			if expanded.Get() {
 				return "收起"
 			}
 			return "详情"
-		}).Style(flat, v.muted()).OnClick(func() { expanded.Set(!expanded.Peek()) })
-	})
-	ui.Show(expanded.Get, func() {
-		for _, field := range []struct{ label, value string }{
-			{"收件人", r.To}, {"抄送", r.Cc}, {"代发人", h.Sender}, {"回复地址", replyTo},
-			{"重新投递发件人", h.ResentFrom}, {"重新投递发送者", h.ResentSender}, {"重新投递收件人", h.ResentTo},
-		} {
-			if field.value != "" {
-				ui.Text(field.label+"  "+mc.AddressDisplay(field.value, true)).Style(wide, v.muted()).Selectable()
-			}
-		}
-		if h.ListID != "" {
-			ui.Text("邮件列表  "+h.ListID).Style(wide, v.muted()).Selectable()
-		}
-		if address := h.ListPostAddress(); address != "" {
-			ui.Text("列表发帖地址  "+address).Style(wide, v.muted()).Selectable()
-		}
-		if h.ListUnsubscribe != "" {
-			ui.Text("支持退订（尚未提供退订操作）").Style(wide, v.muted())
-		}
+		}).
+			Style(flat, v.muted(), s.Width(48), s.Height(24), s.PaddingX(0), s.PaddingY(0), s.Justify(s.End), s.Hover(s.Background(s.Transparent), s.TextColor(s.Palette.Accent)), s.Pressed(s.Background(s.Transparent), s.TextColor(s.Palette.AccentPressed))).
+			OnClick(func() { expanded.Set(!expanded.Peek()) })
 	})
 }
 
+func (v *View) recipients(r mc.Summary) {
+	expanded := ui.NewSignal(false)
+	v.recipientRow(r, expanded)
+	v.messageDetails(r, expanded)
+}
+
+type detailField struct{ label, value string }
+
+func (v *View) messageDetails(r mc.Summary, expanded *ui.Signal[bool]) {
+	h := r.Headers
+	replyTo := r.ReplyTo
+	if replyTo == r.From {
+		replyTo = ""
+	}
+	fields := []detailField{}
+	for _, field := range []detailField{
+		{"发件人", r.From}, {"收件人", r.To}, {"抄送", r.Cc}, {"代发人", h.Sender}, {"回复地址", replyTo},
+		{"重新投递发件人", h.ResentFrom}, {"重新投递发送者", h.ResentSender}, {"重新投递收件人", h.ResentTo},
+	} {
+		if field.value != "" {
+			fields = append(fields, detailField{field.label, mc.AddressDisplay(field.value, true)})
+		}
+	}
+	for _, field := range []detailField{
+		{"邮件列表", h.ListID}, {"列表发帖地址", h.ListPostAddress()}, {"列表帮助", h.ListHelp}, {"列表归档", h.ListArchive},
+		{"自动提交", h.AutoSubmitted}, {"Message-ID", r.MessageID}, {"In-Reply-To", r.Parent}, {"References", r.Thread.References},
+	} {
+		if field.value != "" {
+			fields = append(fields, field)
+		}
+	}
+	if h.ListUnsubscribe != "" {
+		fields = append(fields, detailField{"列表退订", "支持退订（尚未提供退订操作）"})
+	}
+	ui.Show(expanded.Get, func() {
+		ui.Column().Label("邮件详情").Style(wide, s.Background(s.Palette.Surface), s.Radius(8), s.Padding(12), s.Gap(6)).Children(func() {
+			ui.Text("邮件详情").Style(v.muted(), s.FontWeight(s.Bold))
+			for _, field := range fields {
+				ui.Row().Style(wide, s.Align(s.Start), s.Gap(10)).Children(func() {
+					ui.Text(field.label).Style(v.muted(), s.Width(112), s.NoShrink(true))
+					ui.Text(field.value).Style(grow, v.font(13)).Selectable()
+				})
+			}
+			if len(fields) == 0 {
+				ui.Text("没有其他邮件头信息").Style(v.muted())
+			}
+		})
+	})
+}
 func markLabel(seen bool) string {
 	if seen {
 		return "标为未读"
@@ -198,14 +292,9 @@ func (v *View) moveMenu(menu *ui.Menu, b *Mailbox, k Key) {
 	}
 }
 
-func (v *View) toolbar(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.Message) {
+func (v *View) managementToolbar(b *Mailbox, r mc.Summary) {
 	k := b.Key(r)
-	act := func(action string) {
-		if v.actions.Respond != nil {
-			v.actions.Respond(k, m, action)
-		}
-	}
-	ui.Row().Disabled(v.state.Locked).Style(wide, s.Align(s.Center), s.Gap(2)).Children(func() {
+	ui.Row().Label("邮件管理工具栏").Disabled(v.state.Locked).Style(wide, s.Align(s.Center), s.Gap(2), s.Wrap(true)).Children(func() {
 		iconAction(folderIcons["归档"], "归档邮件").OnClick(func() {
 			if v.actions.Move != nil {
 				v.actions.Move(k, "", "archive")
@@ -216,16 +305,52 @@ func (v *View) toolbar(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.
 				v.actions.Move(k, "", "trash")
 			}
 		})
-		ui.MenuButton("移动到", func(menu *ui.Menu) {
-			v.moveMenu(menu, b, k)
-		}).Style(flat).Disabled(!canMove(b))
+		ui.MenuButton("移动到", func(menu *ui.Menu) { v.moveMenu(menu, b, k) }).Style(flat).Disabled(!canMove(b))
 		ui.Button(markLabel(r.Seen)).Style(flat).OnClick(func() {
 			if v.actions.SetSeen != nil {
 				v.actions.SetSeen(k, !r.Seen)
 			}
 		})
-		ui.Row().Style(grow)
-		ui.Button("").Label("回复").Style(flat).Disabled(m == nil).OnClick(func() { act("回复") }).Children(func() {
+	})
+}
+
+func (v *View) messageMenu(b *Mailbox, r mc.Summary) {
+	ui.Button("⋯").Label("邮件操作 "+title(r.Subject)).Tooltip("邮件操作").Style(flat, s.Width(32), s.Height(32), s.PaddingX(4), v.font(20), s.Hover(), s.Pressed()).Disabled(v.state.Locked).Menu(func(menu *ui.Menu) {
+		v.messageMenuItems(menu, b, r)
+	})
+}
+
+func (v *View) messageMenuItems(menu *ui.Menu, b *Mailbox, r mc.Summary) {
+	k := b.Key(r)
+	menu.Item("归档邮件").OnClick(func() {
+		if v.actions.Move != nil {
+			v.actions.Move(k, "", "archive")
+		}
+	})
+	menu.Item("移至废纸篓").OnClick(func() {
+		if v.actions.Move != nil {
+			v.actions.Move(k, "", "trash")
+		}
+	})
+	menu.Item(markLabel(r.Seen)).OnClick(func() {
+		if v.actions.SetSeen != nil {
+			v.actions.SetSeen(k, !r.Seen)
+		}
+	})
+	menu.Submenu("移动到", func(sub *ui.Menu) { v.moveMenu(sub, b, k) }).Disabled(!canMove(b))
+}
+
+func (v *View) responseActions(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.Message) {
+	if m == nil {
+		return
+	}
+	act := func(action string) {
+		if v.actions.Respond != nil {
+			v.actions.Respond(b.Key(r), m, action)
+		}
+	}
+	ui.Row().Disabled(v.state.Locked).Style(wide, s.Align(s.Center), s.Gap(6), s.Wrap(true), s.PaddingY(6)).Children(func() {
+		ui.Button("").Label("回复").Style(flat, s.Background(s.Palette.Accent.Alpha(.10))).OnClick(func() { act("回复") }).Children(func() {
 			ui.Icon(replyIcon).Style(s.FontSize(16))
 			ui.Text("回复")
 		})
@@ -236,12 +361,15 @@ func (v *View) toolbar(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.
 					for _, action := range actions {
 						menu.Item(action).OnClick(func() { act(action) })
 					}
-				}).Style(flat).Disabled(m == nil)
+				}).Style(flat)
 				return
 			}
 			for _, action := range actions {
-				ui.Button(action).Style(flat).Disabled(m == nil).OnClick(func() { act(action) })
+				ui.Button(action).Style(flat).OnClick(func() { act(action) })
 			}
 		})
+		if listReply := v.listReply(b, r, m); listReply != nil {
+			ui.Button("回复至邮件列表").Style(flat).OnClick(listReply)
+		}
 	})
 }

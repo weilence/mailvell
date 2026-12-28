@@ -1,0 +1,68 @@
+package mailcore
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestRemoteImageSenderPolicy(t *testing.T) {
+	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	cfg := Config{Accounts: []Account{{ID: "one"}, {ID: "two"}}}
+	if cfg.AllowsRemoteImages("one", "Alice <alice@example.org>") {
+		t.Fatal("remote images should be blocked by default")
+	}
+	next, err := st.PutImageSender(cfg, "one", "Alice <alice@EXAMPLE.org>", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.AllowsRemoteImages("one", "Different Name <alice@example.org>") || next.AllowsRemoteImages("two", "alice@example.org") || next.AllowsRemoteImages("one", "Alice <other@example.org>") || next.AllowsRemoteImages("one", "alice@example.org, other@example.org") {
+		t.Fatal("sender rule did not match exact account/mailbox")
+	}
+	saved, err := st.Load()
+	if err != nil || !saved.AllowsRemoteImages("one", "alice@example.org") {
+		t.Fatal("rule did not persist", err)
+	}
+	saved, err = st.PutSyncSettings(saved, SyncSettings{})
+	if err != nil || !saved.AllowsRemoteImages("one", "alice@example.org") {
+		t.Fatal("saving sync settings lost rule", err)
+	}
+	next, err = st.PutImageSender(saved, "one", "alice@example.org", false)
+	if err != nil || next.AllowsRemoteImages("one", "alice@example.org") {
+		t.Fatal("rule was not revoked", err)
+	}
+}
+
+func TestImageProxyPersistence(t *testing.T) {
+	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	cfg := Config{Accounts: []Account{{ID: "one"}}}
+	if cfg.EffectiveImageProxy().Mode != ImageProxySystem {
+		t.Fatal("default should be system")
+	}
+	settings := ImageProxySettings{Mode: ImageProxyManual, URL: "http://127.0.0.1:7897"}
+	next, err := st.PutImageProxy(cfg, settings)
+	if err != nil || next.EffectiveImageProxy() != settings {
+		t.Fatal(err, next)
+	}
+	next, err = st.PutImageSender(next, "one", "sender@example.org", true)
+	if err != nil || next.EffectiveImageProxy() != settings {
+		t.Fatal("image trust changed proxy", err)
+	}
+	next, err = st.PutSyncSettings(next, SyncSettings{})
+	if err != nil || next.EffectiveImageProxy() != settings {
+		t.Fatal("sync settings changed proxy", err)
+	}
+	next, err = st.Load()
+	if err != nil || next.EffectiveImageProxy() != settings {
+		t.Fatal("proxy not persisted", err)
+	}
+	if _, err = st.PutImageProxy(next, ImageProxySettings{Mode: ImageProxyManual, URL: "file:///secret"}); err == nil {
+		t.Fatal("invalid proxy accepted")
+	}
+}
+func TestNativeProxyRestrictions(t *testing.T) {
+	for _, raw := range []string{"socks5://127.0.0.1:1080", "https://127.0.0.1:443", "http://example.org:80", "http://127.0.0.1:0", "http://user@127.0.0.1:80"} {
+		if (ImageProxySettings{Mode: ImageProxyManual, URL: raw}).Validate() == nil {
+			t.Fatal(raw)
+		}
+	}
+}

@@ -585,7 +585,7 @@ func TestListReplyFromReaderOpensDraft(t *testing.T) {
 	if err := tt.Click("详情"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	if !tt.HasText("代发人  owner@example.org") || !tt.HasText("列表发帖地址  dev@example.org") {
+	if !tt.HasText("代发人") || !tt.HasText("owner@example.org") || !tt.HasText("列表发帖地址") || !tt.HasText("dev@example.org") {
 		t.Fatal(tt.Texts())
 	}
 	c, w, ct := openReplyForTest(t, a, tt, h, "回复至邮件列表")

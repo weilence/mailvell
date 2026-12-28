@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"testing"
 
@@ -75,13 +76,21 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 			if tint == plain || background(child) != tint || background(other) != plain {
 				t.Fatal("expanded header and children should share one tint")
 			}
-			for _, label := range []string{child, other} {
+			divider := func(label string) color.RGBA {
+				t.Helper()
 				r := rect(label)
 				img := tt.Image()
-				x, y := int(r.X+r.W/2), int(r.Y)
-				if img.RGBAAt(x, y) == img.RGBAAt(x, y+2) {
-					t.Fatal("missing divider before", label)
+				// MyGo snaps the row edge to the nearest pixel, even when the
+				// toolbar above the list leaves a fractional layout coordinate.
+				x, y := int(r.X+r.W/2), int(math.Round(float64(r.Y)))
+				above, line, below := img.RGBAAt(x, y-1), img.RGBAAt(x, y), img.RGBAAt(x, y+1)
+				if line == above || line == below {
+					t.Fatalf("missing one-pixel divider before %q at y=%d: above=%v line=%v below=%v", label, y, above, line, below)
 				}
+				return line
+			}
+			if a, b := divider(child), divider(other); a != b {
+				t.Fatalf("inconsistent thread and standalone dividers: %v and %v", a, b)
 			}
 			click(head)
 			selected := background(head)
@@ -89,10 +98,12 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 				t.Fatal("selected thread should show a light count over the selection")
 			}
 			click(child)
+			divider(child)
 			if background(child) != selected || background(head) != tint {
 				t.Fatal("selecting a child should preserve its thread tint and use the same selection color")
 			}
 			click(other)
+			divider(other)
 			if background(other) != selected || background(child) != tint {
 				t.Fatal("selecting a standalone mail should use the same selection color")
 			}

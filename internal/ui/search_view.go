@@ -9,14 +9,7 @@ import (
 func (v *View) listStats() string {
 	sv := v.state.Search.Get()
 	if sv == nil {
-		b := v.state.Box.Get()
-		n := 0
-		for _, item := range b.Items {
-			if item.Cached {
-				n++
-			}
-		}
-		return fmt.Sprintf("已加载 %d 封    ·    可离线阅读 %d 封", len(b.Items), n)
+		return ""
 	}
 	if sv.Loading {
 		return "正在搜索当前文件夹的已缓存邮件…"

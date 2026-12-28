@@ -58,9 +58,18 @@ func TestThreadThroughInbox(t *testing.T) {
 	}
 	firstKey := env.app.Snapshot().Box.Key(items[2])
 	click(header)
-	uitest.Wait(t, tt, "read both bodies by opening the thread once", func() bool {
-		return readerShows("The planning reply") && readerShows("Original planning message")
+	uitest.Wait(t, tt, "selected body opens and older body is cached", func() bool {
+		return readerShows("The planning reply") && readerShows("展开邮件 Planning") &&
+			env.app.Snapshot().Box.Items[2].Cached
 	})
+	if readerShows("收起邮件 Planning") {
+		t.Fatal("older message should start collapsed")
+	}
+	click("展开邮件 Planning")
+	uitest.Wait(t, tt, "older body expands", func() bool {
+		return readerShows("收起邮件 Planning") && readerShows("Original planning message")
+	})
+	click("收起邮件 Planning")
 	if listShows(original) || env.app.Snapshot().Box.Items[2].Seen {
 		t.Fatal("loading the thread should leave the other mail unread", tt.Texts())
 	}
@@ -80,7 +89,7 @@ func TestThreadThroughInbox(t *testing.T) {
 	}
 	click("Separate planning")
 	uitest.Wait(t, tt, "separate message opens normally", func() bool { return tt.HasText("Unrelated planning message") })
-	if listShows("展开邮件 Planning") || tt.HasText("线程 · 2 封邮件") {
+	if listShows("展开邮件 Planning") || tt.HasText("全部展开") {
 		t.Fatal("leaving the thread should remove its cards", tt.Texts())
 	}
 }
@@ -103,7 +112,7 @@ func TestThreadChildRevealsAnOlderBody(t *testing.T) {
 	}
 	uitest.Wait(t, tt, "thread loaded", func() bool {
 		items := env.app.Snapshot().Box.Items
-		return len(items) == 4 && items[3].Cached && tt.HasExactText("线程 · 4 封邮件")
+		return len(items) == 4 && items[3].Cached && tt.HasExactText("全部展开")
 	})
 	visible := func() bool {
 		header, ok := tt.AccessNamed(oldest)
@@ -155,8 +164,13 @@ func TestCachedThreadGroupsOffline(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	uitest.Wait(t, tt, "read both bodies offline", func() bool {
-		return tt.HasExactText("线程 · 2 封邮件") && tt.HasText("Latest reply") && tt.HasText("Earlier reply")
+		_, collapsed := tt.AccessNamed("展开邮件 " + subject)
+		return tt.HasExactText("全部展开") && tt.HasText("Latest reply") && collapsed
 	})
+	if err := tt.Click("全部展开"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	uitest.Wait(t, tt, "read earlier body offline", func() bool { return tt.HasText("Earlier reply") })
 	reader, ok := tt.Find("线程邮件")
 	if !ok {
 		t.Fatal(tt.Texts())

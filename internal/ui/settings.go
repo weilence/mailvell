@@ -11,6 +11,14 @@ func (v *View) settings() {
 			v.settingsCategories()
 			ui.Column().Style(grow, s.Height(s.Fill), s.Padding(24), s.Gap(14), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 				ui.Dynamic(func() {
+					if v.state.NetworkOpen.Get() {
+						v.networkSettings()
+						return
+					}
+					if v.state.PrivacyOpen.Get() {
+						v.privacySettings()
+						return
+					}
 					if v.state.PrefsOpen.Get() {
 						v.preferenceSettings()
 						return
@@ -38,6 +46,8 @@ func (v *View) settingsCategories() {
 				v.state.PrefsOpen.Set(true)
 				v.state.StorageOpen.Set(false)
 				v.state.SyncOpen.Set(false)
+				v.state.PrivacyOpen.Set(false)
+				v.state.NetworkOpen.Set(false)
 			})
 			if v.state.PrefsOpen.Get() {
 				el.Style(active)
@@ -54,6 +64,8 @@ func (v *View) settingsCategories() {
 				v.state.PrefsOpen.Set(false)
 				v.state.StorageOpen.Set(true)
 				v.state.SyncOpen.Set(false)
+				v.state.PrivacyOpen.Set(false)
+				v.state.NetworkOpen.Set(false)
 				if v.actions.RefreshCacheUsage != nil {
 					v.actions.RefreshCacheUsage()
 				}
@@ -73,6 +85,8 @@ func (v *View) settingsCategories() {
 				v.state.PrefsOpen.Set(false)
 				v.state.StorageOpen.Set(false)
 				v.state.SyncOpen.Set(true)
+				v.state.PrivacyOpen.Set(false)
+				v.state.NetworkOpen.Set(false)
 				v.state.SyncPanelFor()
 			})
 			if v.state.SyncOpen.Get() {
@@ -82,6 +96,42 @@ func (v *View) settingsCategories() {
 				ui.Column().Style(grow, s.Gap(0)).Children(func() {
 					ui.Text("同步与自动保存").Style(wide, s.MaxLines(1))
 					ui.Text("同步节奏与草稿防抖").Style(v.muted(), wide, s.MaxLines(1))
+				})
+			})
+		})
+		ui.Dynamic(func() {
+			el := ui.Button("").Label("邮件隐私").Tooltip("远程图片与可信发件人例外").Style(item).Disabled(v.state.Locked).OnClick(func() {
+				v.state.PrefsOpen.Set(false)
+				v.state.StorageOpen.Set(false)
+				v.state.SyncOpen.Set(false)
+				v.state.PrivacyOpen.Set(true)
+				v.state.NetworkOpen.Set(false)
+			})
+			if v.state.PrivacyOpen.Get() {
+				el.Style(active)
+			}
+			el.Children(func() {
+				ui.Column().Style(grow, s.Gap(0)).Children(func() {
+					ui.Text("邮件隐私").Style(wide, s.MaxLines(1))
+					ui.Text("远程图片与可信发件人").Style(v.muted(), wide, s.MaxLines(1))
+				})
+			})
+		})
+		ui.Dynamic(func() {
+			el := ui.Button("").Label("网络与代理").Tooltip("远程图片连接设置").Style(item).Disabled(v.state.Locked).OnClick(func() {
+				v.state.PrefsOpen.Set(false)
+				v.state.StorageOpen.Set(false)
+				v.state.SyncOpen.Set(false)
+				v.state.PrivacyOpen.Set(false)
+				v.state.NetworkOpen.Set(true)
+			})
+			if v.state.NetworkOpen.Get() {
+				el.Style(active)
+			}
+			el.Children(func() {
+				ui.Column().Style(grow, s.Gap(0)).Children(func() {
+					ui.Text("网络与代理").Style(wide, s.MaxLines(1))
+					ui.Text("远程图片连接设置").Style(v.muted(), wide, s.MaxLines(1))
 				})
 			})
 		})
