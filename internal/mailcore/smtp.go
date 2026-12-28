@@ -123,7 +123,7 @@ func (c Client) submit(ctx context.Context, i Identity, data []byte, to []string
 	if err := ep.Validate(); err != nil {
 		return err
 	}
-	secret, err := c.Secrets.Get(i.secretKey())
+	secret, err := c.credentials(ctx, i.Grant, ep, false, i.secretKey())
 	if err != nil {
 		return err
 	}
@@ -255,7 +255,7 @@ func (c Client) appendSent(ctx context.Context, a Account, i Identity, raw []byt
 	return err
 }
 
-func (c Client) loginSMTP(ctx context.Context, ep Endpoint, secret string) (*smtp.Client, error) {
+func (c Client) loginSMTP(ctx context.Context, ep Endpoint, credential login) (*smtp.Client, error) {
 	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
 	if err != nil {
 		return nil, err
@@ -286,6 +286,14 @@ func (c Client) loginSMTP(ctx context.Context, ep Endpoint, secret string) (*smt
 			return nil, fmt.Errorf("STARTTLS: %w", err)
 		}
 	}
+	if credential.oauth {
+		if err = sc.Auth(smtpOAuth{xoauth2{ep.Username, credential.secret}}); err != nil {
+			return nil, fmt.Errorf("%w: SMTP 授权失败，请检查权限或重新授权", ErrAuthFailed)
+		}
+		ok = true
+		return sc, nil
+	}
+	secret := credential.secret
 	var auth smtp.Auth = smtp.PlainAuth("", ep.Username, secret, ep.Host)
 	_, methods := sc.Extension("AUTH")
 	methods = " " + strings.ToUpper(methods) + " "

@@ -154,7 +154,7 @@ func (c *Coordinator) UpdateConfig(next mc.Config) {
 	for id, w := range c.workers {
 		old, had := oldByID[id]
 		nextAccount, has := newByID[id]
-		if !has || !had || mailcache.Scope(old) != mailcache.Scope(nextAccount) {
+		if !has || !had || old.Grant != nextAccount.Grant || mailcache.Scope(old) != mailcache.Scope(nextAccount) {
 			w.cancel()
 			delete(c.workers, id)
 		}
@@ -162,7 +162,7 @@ func (c *Coordinator) UpdateConfig(next mc.Config) {
 	c.mu.Unlock()
 	for _, ac := range next.Accounts {
 		old, existed := oldByID[ac.ID]
-		if !existed || mailcache.Scope(old) != mailcache.Scope(ac) {
+		if !existed || old.Grant != ac.Grant || mailcache.Scope(old) != mailcache.Scope(ac) {
 			c.mu.Lock()
 			w := c.workers[ac.ID]
 			c.mu.Unlock()

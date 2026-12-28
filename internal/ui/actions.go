@@ -2,12 +2,14 @@ package ui
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 // AccountSubmission carries the values of an inline account editor to the
 // application layer. Editor reports failures back into the same form.
 type AccountSubmission struct {
+	Provider     mailauth.Provider
 	Editor       *AccountEditor
 	ID           string
 	Name         string
@@ -64,8 +66,9 @@ type Actions struct {
 	Folders          func(accountID string) []mc.Folder
 
 	// Inline account and sender-identity editors.
-	SaveAccount  func(AccountSubmission, func())
-	SaveIdentity func(IdentitySubmission, func())
+	CancelAuthorization func()
+	SaveAccount         func(AccountSubmission, func())
+	SaveIdentity        func(IdentitySubmission, func())
 
 	// Cache settings.
 	CacheAvailable    func() bool

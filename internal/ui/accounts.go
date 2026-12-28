@@ -5,13 +5,14 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func setupHint(address string) string {
 	email := strings.TrimSpace(address)
 	if email == "" {
-		return "支持网易 163、126、yeah.net、QQ 邮箱、Gmail、iCloud 和 Yahoo Mail。"
+		return "填写邮件地址后，可使用浏览器登录或填写服务商授权码。"
 	}
 	if p, ok := mc.LookupPreset(email); ok {
 		return p.Hint
@@ -20,11 +21,7 @@ func setupHint(address string) string {
 	if !ok || !strings.Contains(domain, ".") {
 		return "请输入完整的邮箱地址，例如 name@163.com。"
 	}
-	switch domain {
-	case "outlook.com", "hotmail.com", "live.com", "msn.com":
-		return "此邮箱需要 Microsoft OAuth 登录，Mailvell 暂不支持。请勿输入 Microsoft 账户密码。"
-	}
-	return "没有匹配到服务商。请检查邮箱地址，或选择手动设置。"
+	return "企业邮箱可选择 Google 或 Microsoft 365 登录，其他邮箱可手动设置。"
 }
 
 func (v *View) accounts() {
@@ -162,45 +159,86 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 			})
 			if isNew {
 				ui.Button("取消").Disabled(v.state.Locked).OnClick(v.cancelNewAccount)
+				ui.Watch(ed.Email.Get, func(next, prev string) {
+					if next != prev && prev != "" {
+						ed.Secret.Set("")
+						ed.Error.Set("")
+					}
+				})
+				browser := ui.NewMemo(func() mailauth.Provider {
+					if ed.Manual.Get() {
+						return ""
+					}
+					p, _ := mc.LookupPreset(ed.Email.Get())
+					if p.BrowserOnly || strings.TrimSpace(ed.Secret.Get()) == "" {
+						return p.Browser
+					}
+					return ""
+				})
 				ui.PrimaryButton(func() string {
 					if ed.Manual.Get() {
 						return "保存并添加"
 					}
+					switch browser.Get() {
+					case mailauth.Google:
+						return "使用 Google 登录"
+					case mailauth.Outlook:
+						return "使用 Outlook.com 登录"
+					}
 					return "验证并添加"
 				}).Disabled(func() bool {
-					if v.state.Locked.Peek() {
+					if v.state.Locked.Get() {
 						return true
 					}
-					if ed.Manual.Get() {
+					if ed.Manual.Get() || browser.Get() != "" {
 						return false
 					}
 					_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
 					return !ok || strings.TrimSpace(ed.Secret.Get()) == ""
 				}).OnClick(func() {
-					v.submitAccount(ed, isNew, !ed.Manual.Peek())
+					v.submitAccount(ed, isNew, !ed.Manual.Peek(), browser.Peek())
 				})
 			} else {
 				ui.Button("重置").Disabled(v.state.Locked).OnClick(func() { ed.reset(saved) })
 				ui.PrimaryButton("保存更改").Disabled(v.state.Locked).OnClick(func() {
-					v.submitAccount(ed, false, false)
+					v.submitAccount(ed, false, false, "")
 				})
 			}
+		})
+		ui.Show(v.state.Authorizing.Get, func() {
+			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text("请在系统浏览器中授权，完成后将验证收信和发信。").Style(grow, v.muted())
+				ui.Button("取消授权").OnClick(func() {
+					if v.actions.CancelAuthorization != nil {
+						v.actions.CancelAuthorization()
+					}
+				})
+			})
 		})
 		ui.Show(func() bool { return ed.Error.Get() != "" }, func() {
 			ui.Text(ed.Error).Style(wide, s.TextColor(s.Palette.Danger), v.font(13), s.MaxLines(3)).
 				Tooltip(func() string { return ed.Error.Get() }).Selectable()
 		})
-		ui.ScrollView().Style(wide, grow).Children(func() {
+		ui.ScrollView().Disabled(v.state.Authorizing).Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(16)).Children(func() {
 				ui.Column().Style(wide, s.Gap(10)).Children(func() {
 					v.editorField("显示名称", ed.Name, "可选", false)
-					v.editorField("邮件地址", ed.Email, "name@example.com", false)
+					if saved.Grant.ID != "" {
+						ui.Text(saved.Email).Selectable()
+						ui.Button("重新授权").Disabled(v.state.Locked).OnClick(func() { v.submitAccount(ed, false, false, saved.Grant.Provider) })
+					} else {
+						v.editorField("邮件地址", ed.Email, "name@example.com", false)
+						if provider := saved.UpgradeProvider(); provider != "" {
+							preset, _ := mc.OAuthPreset(provider, saved.Email)
+							ui.Button("改用 " + preset.Provider + " 登录").Tooltip("授权成功后替换已保存的收发密码，保留独立发件身份").Disabled(v.state.Locked).OnClick(func() { v.submitAccount(ed, false, false, provider) })
+						}
+					}
 					if isNew {
 						ui.Dynamic(func() {
 							if ed.Manual.Get() {
 								return
 							}
-							v.editorField("密码 / 授权码", ed.Secret, "服务商授权码或应用专用密码", true)
+							v.browserLoginOptions(ed)
 							v.quickPresetHint(ed)
 							ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 								ui.Button("手动设置").OnClick(func() {
@@ -227,14 +265,9 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 						ui.Column().Style(wide, s.Gap(10)).Children(func() {
 							ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 								ui.Text("收发服务器设置").Style(v.font(14), s.FontWeight(s.Bold), grow)
-								ui.Show(func() bool {
-									_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
-									return ok
-								}, func() {
-									ui.Button("使用服务商预设").OnClick(func() {
-										ed.Error.Set("")
-										ed.Manual.Set(false)
-									})
+								ui.Button("返回快速配置").OnClick(func() {
+									ed.Error.Set("")
+									ed.Manual.Set(false)
 								})
 							})
 							v.serverEditor(ed, false)
@@ -243,7 +276,9 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 					})
 				} else {
 					ui.Column().Style(wide, s.Gap(16)).Children(func() {
-						ui.Collapsible("收发服务器设置", ed.ServersOpen, func() { v.serverEditor(ed, true) })
+						if saved.Grant.ID == "" {
+							ui.Collapsible("收发服务器设置", ed.ServersOpen, func() { v.serverEditor(ed, true) })
+						}
 						ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
 					})
 					ui.Divider()
@@ -282,6 +317,30 @@ func (v *View) stackedField(caption, label string, sig *ui.Signal[string], place
 	})
 }
 
+func (v *View) browserLoginOptions(ed *AccountEditor) {
+	ui.Show(func() bool { _, known := mc.LookupPreset(ed.Email.Get()); return !known }, func() {
+		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text("浏览器登录").Style(v.muted(), s.Width(96))
+			for _, option := range []struct {
+				name     string
+				provider mailauth.Provider
+			}{
+				{"Google", mailauth.Google}, {"Outlook.com", mailauth.Outlook}, {"Microsoft 365", mailauth.Microsoft365},
+			} {
+				ui.Button(option.name).Disabled(func() bool {
+					return v.state.Locked.Get() || strings.TrimSpace(ed.Email.Get()) == ""
+				}).OnClick(func() { v.submitAccount(ed, true, false, option.provider) })
+			}
+		})
+	})
+	ui.Show(func() bool { p, known := mc.LookupPreset(ed.Email.Get()); return !known || p.Browser != "" }, func() {
+		ui.Text("通过系统浏览器授权收发邮件，无需提供登录密码。").Style(v.muted(), wide, v.font(12))
+	})
+	ui.Show(func() bool { p, known := mc.LookupPreset(ed.Email.Get()); return known && !p.BrowserOnly }, func() {
+		v.editorField("密码 / 授权码", ed.Secret, "服务商授权码或应用专用密码", true)
+	})
+}
+
 func (v *View) quickPresetHint(ed *AccountEditor) {
 	ui.Column().Style(wide, s.Padding(12), s.Gap(4), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
 		ui.Text(func() string {
@@ -297,6 +356,9 @@ func (v *View) quickPresetHint(ed *AccountEditor) {
 		}, func() {
 			ui.Text(func() string {
 				p, _ := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+				if p.Browser != "" && strings.TrimSpace(ed.Secret.Get()) == "" {
+					p, _ = mc.OAuthPreset(p.Browser, strings.TrimSpace(ed.Email.Get()))
+				}
 				return "收信 " + p.Incoming.Address() + "（" + p.Incoming.Security + "） · 发信 " + p.Outgoing.Address() + "（" + p.Outgoing.Security + "）"
 			}).Style(v.muted(), wide, v.font(12))
 		})
@@ -392,13 +454,14 @@ func (v *View) identitiesSection(ac mc.Account) {
 	})
 }
 
-func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool) {
+func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool, provider mailauth.Provider) {
 	if v.actions.SaveAccount == nil {
 		return
 	}
 	email := strings.TrimSpace(ed.Email.Peek())
 	sub := AccountSubmission{
-		Editor: ed, ID: ed.ID, Name: strings.TrimSpace(ed.Name.Peek()), Email: email,
+		Provider: provider,
+		Editor:   ed, ID: ed.ID, Name: strings.TrimSpace(ed.Name.Peek()), Email: email,
 		SentFolder: strings.TrimSpace(ed.SentFolder.Peek()), ServerSaves: ed.ServerSaves.Peek(),
 		Incoming: ed.Incoming.endpoint(email), Outgoing: ed.Outgoing.endpoint(email),
 		IMAPPassword: ed.Incoming.Password.Peek(), SMTPPassword: ed.Outgoing.Password.Peek(),

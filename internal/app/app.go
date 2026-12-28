@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
@@ -61,7 +62,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 		State:          view.NewState(&c, b),
 		directories:    make(map[string][]mc.Folder),
 		store:          st,
-		client:         mc.Client{Secrets: st.Secrets},
+		client:         mc.Client{Secrets: st.Secrets, OAuth: mailauth.New(st.Secrets)},
 		cache:          map[[2]string]*mailbox{},
 		folderRevision: map[[2]string]uint64{},
 	}
@@ -143,8 +144,9 @@ func (a *app) actions() view.Actions {
 		Folders: func(accountID string) []mc.Folder {
 			return a.directories[accountID]
 		},
-		SaveAccount:  a.saveAccount,
-		SaveIdentity: a.saveIdentity,
+		CancelAuthorization: a.cancelAuthorization,
+		SaveAccount:         a.saveAccount,
+		SaveIdentity:        a.saveIdentity,
 		CacheAvailable: func() bool {
 			return a.disk != nil
 		},
@@ -252,6 +254,7 @@ func (a *app) runProgressWithError(kind statusKind, label string, lock bool, fai
 				return
 			}
 			a.cancel = nil
+			a.Authorizing.Set(false)
 			a.Locked.Set(false)
 			if err != nil {
 				a.setStatus(statusPlain, label+"失败 · "+err.Error())

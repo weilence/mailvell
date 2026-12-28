@@ -29,7 +29,7 @@ The following command builds `build/windows-amd64/Mailvell.exe`.
 go tool mygo build -skip-installer .
 ```
 
-On first launch, select **添加邮箱** (Add mailbox). Your provider must allow IMAP and SMTP access. Use an app password or authorization code if required. OAuth sign-in is unavailable.
+On first launch, select **添加邮箱** (Add mailbox). Your provider must allow IMAP and SMTP access. Use an app password or authorization code if required. Gmail, Outlook.com and Microsoft 365 support browser sign-in after [OAuth client configuration](docs/oauth.md). Enter your email address and select the provider. Existing password accounts and independent SMTP identities continue to work.
 
 **Local privacy.** Mailvell stores credentials in the system keyring. It does not encrypt cached mail or local drafts. Drafts are saved only on this device, so back them up before clearing local data.
 

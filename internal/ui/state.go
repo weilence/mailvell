@@ -353,6 +353,7 @@ type State struct {
 	Search               *ui.Signal[*SearchView]
 	SearchScroll         *ui.ScrollState
 	Picked               *ui.Signal[*mc.Summary]
+	Authorizing          *ui.Signal[bool]
 	Locked               *ui.Signal[bool]
 	MoreLoading          *ui.Signal[bool]
 	MoreError            *ui.Signal[string]
@@ -391,6 +392,7 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		Query:                ui.NewSignal(""),
 		Search:               ui.NewSignal[*SearchView](nil),
 		Picked:               ui.NewSignal[*mc.Summary](nil),
+		Authorizing:          ui.NewSignal(false),
 		Locked:               ui.NewSignal(false),
 		MoreLoading:          ui.NewSignal(false),
 		MoreError:            ui.NewSignal(""),

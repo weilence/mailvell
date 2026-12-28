@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/egoist/mygo"
+
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -31,6 +33,44 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 	}
 	cfg := *a.Config.Peek()
 	ed.Error.Set("")
+	if sub.Provider != "" {
+		item := mc.Account{Name: sub.Name, Email: sub.Email}
+		if sub.ID != "" {
+			old, ok := accountByID(cfg.Accounts, sub.ID)
+			if !ok || (old.Grant.Provider != sub.Provider && old.UpgradeProvider() != sub.Provider) {
+				ed.Error.Set("请选择已授权的邮箱")
+				return
+			}
+			item = old
+		}
+		client, store, provider := a.client, a.store, sub.Provider
+		a.Authorizing.Set(true)
+		a.runForm("浏览器授权", ed.Error, func(ctx context.Context) (func(), error) {
+			next, err := client.AuthorizeMailbox(ctx, store, cfg, item, provider, mygo.Shell.OpenExternal)
+			var warning *mc.CleanupError
+			if errors.As(err, &warning) {
+				err = nil
+			}
+			return func() {
+				if onSaved != nil {
+					onSaved()
+				}
+				a.updateConfig(next)
+				if item.ID == "" {
+					a.addedAccount(next, warning)
+					return
+				}
+				saved, _ := accountByID(next.Accounts, item.ID)
+				delete(a.AccountEditors, item.ID)
+				a.applyAccountEdit(cfg, saved, warning)
+				if box := a.Box.Peek(); box.Account.ID == saved.ID && a.syncs != nil {
+					a.syncs.SetSelected(saved.ID, box.Folder)
+					a.requestFolderSync(saved, box.Folder, true)
+				}
+			}, err
+		})
+		return
+	}
 	if sub.ID == "" && sub.QuickPreset {
 		email, name, secret := sub.Email, sub.Name, sub.PresetSecret
 		a.runForm("验证邮箱", ed.Error, func(ctx context.Context) (func(), error) {
@@ -166,4 +206,10 @@ func (a *app) saveIdentity(sub view.IdentitySubmission, onSaved func()) {
 			}
 		}, err
 	})
+}
+
+func (a *app) cancelAuthorization() {
+	if a.Authorizing.Peek() && a.cancel != nil {
+		a.cancel()
+	}
 }

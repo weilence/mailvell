@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
 	"strings"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mailauth"
 )
 
 type Preset struct {
+	Browser            mailauth.Provider
+	BrowserOnly        bool
 	Provider, Hint     string
 	Incoming, Outgoing Endpoint
 	ServerSaves        bool
@@ -36,11 +38,16 @@ func LookupPreset(address string) (Preset, bool) {
 	case "qq.com":
 		p.Provider = "QQ 邮箱"
 		p.Hint = "在 QQ 邮箱网页版的账户与安全设置中开启 IMAP/SMTP 服务，使用生成的授权码。"
+	case "outlook.com", "hotmail.com", "live.com", "msn.com":
+		oauth, err := OAuthPreset(mailauth.Outlook, email)
+		oauth.Hint = "请使用 Outlook.com 登录，并在网页版设置中开启 IMAP。"
+		return oauth, err == nil
 	case "gmail.com", "googlemail.com":
+		p.Browser = mailauth.Google
 		p.Provider = "Gmail"
 		host = "gmail.com"
 		p.ServerSaves = true
-		p.Hint = "请使用 Google 账号的应用专用密码。若账号不允许生成应用密码，当前无法快速添加。"
+		p.Hint = "推荐使用 Google 登录，也可填写应用专用密码。"
 	case "icloud.com", "me.com", "mac.com":
 		p.Provider = "iCloud 邮箱"
 		host = "mail.me.com"
@@ -63,6 +70,10 @@ func LookupPreset(address string) (Preset, bool) {
 // LOGIN can succeed even when the provider denies mailbox access.
 // EXAMINE opens the inbox read-only without fetching any messages.
 func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string) error {
+	return c.verifyMailbox(ctx, p, login{secret: secret})
+}
+
+func (c Client) verifyMailbox(ctx context.Context, p Preset, auth login) error {
 	if err := p.Incoming.Validate(); err != nil {
 		return err
 	}
@@ -71,8 +82,11 @@ func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string) error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	im, err := c.loginIMAP(ctx, p.Incoming, secret)
+	im, err := c.loginIMAP(ctx, p.Incoming, auth, nil, false)
 	if err != nil {
+		if auth.oauth {
+			return fmt.Errorf("请确认登录账号与邮箱一致且已启用 IMAP · %w", err)
+		}
 		return fmt.Errorf("收信登录失败，请检查服务是否开启和授权码是否正确 · %w", err)
 	}
 	_, err = im.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait()
@@ -80,8 +94,11 @@ func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string) error
 	if err != nil {
 		return fmt.Errorf("已登录，但无法打开收件箱 · %w", err)
 	}
-	sc, err := c.loginSMTP(ctx, p.Outgoing, secret)
+	sc, err := c.loginSMTP(ctx, p.Outgoing, auth)
 	if err != nil {
+		if auth.oauth {
+			return fmt.Errorf("请确认已允许 SMTP AUTH · %w", err)
+		}
 		return fmt.Errorf("发信登录失败，请检查 SMTP 服务或手动设置发信凭证 · %w", err)
 	}
 	sc.Close()
@@ -96,6 +113,9 @@ func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret 
 		return cfg, errors.New("未识别邮箱，请手动设置")
 	}
 	email := p.Outgoing.Username
+	if p.BrowserOnly {
+		return cfg, errors.New("请使用浏览器授权登录")
+	}
 	if strings.TrimSpace(secret) == "" {
 		return cfg, errors.New("请填写授权码或应用专用密码")
 	}

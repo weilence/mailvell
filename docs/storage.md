@@ -59,10 +59,12 @@
 | --- | --- |
 | `%APPDATA%\mailvell\mailboxes.json` | 邮箱的收发设置、额外发件身份、凭证引用、每账户的自动离线范围和正文缓存上限，以及全局 `Sync` 同步节奏和草稿防抖设置 |
 | `%APPDATA%\mailvell\layout.json` | 正常退出时保存的侧栏和邮件列表宽度、列表密度、字号和主题偏好，缺失时采用默认值，无需重新配置邮箱 |
-| Windows 凭据管理器 | IMAP 和 SMTP 的独立密码或授权码 |
+| Windows 凭据管理器 | IMAP 和 SMTP 的独立密码、授权码或 OAuth 刷新令牌 |
 | `%LOCALAPPDATA%\Mailvell\mail.db` | SQLite 索引、离线操作队列、待归档副本和本地草稿（含附件） |
 | 同目录下的 `mail.db-wal`、`mail.db-shm` | SQLite 工作文件，由 SQLite 管理 |
 | `%LOCALAPPDATA%\Mailvell\messages\ab\cd\<摘要>.eml.zst` | Zstandard 压缩的完整原始 MIME 邮件，含附件 |
+
+[OAuth 邮箱](oauth.md)只在配置中记录服务商和随机授权引用。收信和默认发信共享系统钥匙串中的刷新令牌，访问令牌仅在内存中短暂保留。额外发件身份保持单独的 SMTP 凭证。现有邮箱无需重新配置，数据库结构不变。
 
 其他平台使用 Go 的 `os.UserConfigDir` 和 `os.UserCacheDir`。数据库与原信文件未额外加密。Zstd 用于压缩，SHA-256 用于去重和完整性检查。能访问本地文件的程序也可能读到邮件，包括密送信息。
 

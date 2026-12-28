@@ -11,7 +11,7 @@ import (
 )
 
 func TestPresets(t *testing.T) {
-	for _, domain := range []string{"163.com", "126.com", "yeah.net", "qq.com", "gmail.com", "yahoo.com", "icloud.com", "me.com", "mac.com"} {
+	for _, domain := range []string{"163.com", "126.com", "yeah.net", "qq.com", "gmail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "icloud.com", "me.com", "mac.com"} {
 		p, ok := LookupPreset(" Test@" + strings.ToUpper(domain) + " ")
 		if !ok || p.Outgoing.Username != "Test@"+domain || p.Incoming.Validate() != nil || p.Outgoing.Validate() != nil {
 			t.Fatal(domain, p)
@@ -20,6 +20,10 @@ func TestPresets(t *testing.T) {
 			t.Fatal(p)
 		}
 		switch domain {
+		case "outlook.com", "hotmail.com", "live.com", "msn.com":
+			if !p.BrowserOnly || p.Incoming.Host != "outlook.office365.com" || p.Outgoing.Address() != "smtp-mail.outlook.com:587" || p.Outgoing.Security != "STARTTLS" {
+				t.Fatal(p)
+			}
 		case "icloud.com", "me.com", "mac.com":
 			if p.Incoming.Username != "Test" || p.Outgoing.Address() != "smtp.mail.me.com:587" || p.Outgoing.Security != "STARTTLS" {
 				t.Fatal(p)
@@ -30,7 +34,7 @@ func TestPresets(t *testing.T) {
 			}
 		}
 	}
-	for _, s := range []string{"", "163.com", "a@163.com.example.org", "x@example.com", "x@outlook.com", "x@y@163.com", "a <x@163.com>"} {
+	for _, s := range []string{"", "163.com", "a@163.com.example.org", "x@example.com", "x@outlook.com.example.org", "x@y@163.com", "a <x@163.com>"} {
 		if _, ok := LookupPreset(s); ok {
 			t.Fatal(s)
 		}

@@ -270,6 +270,14 @@ func (c *composer) send(win *myui.Context) {
 		return
 	}
 	account, identity, ok := c.senderSelection()
+	// A compose window may outlive a browser sign-in. Keep the selected
+	// identity, but use the new grant if the same mailbox was reauthorized.
+	if current, found := accountByID(c.app.Config.Peek().Accounts, account.ID); ok && found && current.Grant.ID != "" && current.Grant != account.Grant && current.Incoming == account.Incoming && current.Email == account.Email {
+		account = current
+		if identity.ID == account.ID {
+			identity = current.DefaultSender()
+		}
+	}
 	if !ok {
 		c.Failure.Set("请选择有效的发件身份")
 		return

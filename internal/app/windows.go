@@ -194,6 +194,7 @@ func (a *app) openAccounts(id string) {
 	win.OnClosed(func() {
 		a.LeaveIdentityEdit()
 		if a.accounts == aw {
+			a.cancelAuthorization()
 			a.accounts = nil
 		}
 		if a.mainWin != nil && !a.mainWin.IsDestroyed() {

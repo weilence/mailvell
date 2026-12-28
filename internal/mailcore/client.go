@@ -12,6 +12,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/weilence/mailvell/internal/mailauth"
 )
 
 type Folder struct {
@@ -42,6 +43,7 @@ type Message struct {
 }
 
 type Client struct {
+	OAuth   *mailauth.Manager
 	Secrets SecretStore
 	Roots   *x509.CertPool
 }
@@ -99,18 +101,14 @@ func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, err
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}
-	secret, err := c.Secrets.Get(a.secretKey())
+	secret, err := c.credentials(ctx, a.Grant, a.Incoming, true, a.secretKey())
 	if err != nil {
 		return nil, err
 	}
-	return c.loginIMAP(ctx, a.Incoming, secret)
+	return c.loginIMAP(ctx, a.Incoming, secret, nil, false)
 }
 
-func (c Client) loginIMAP(ctx context.Context, ep Endpoint, secret string) (*imapclient.Client, error) {
-	return c.loginIMAPWith(ctx, ep, secret, nil, false)
-}
-
-func (c Client) loginIMAPWith(ctx context.Context, ep Endpoint, secret string, handler *imapclient.UnilateralDataHandler, persistent bool) (*imapclient.Client, error) {
+func (c Client) loginIMAP(ctx context.Context, ep Endpoint, auth login, handler *imapclient.UnilateralDataHandler, persistent bool) (*imapclient.Client, error) {
 	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
 	if err != nil {
 		return nil, err
@@ -145,7 +143,13 @@ func (c Client) loginIMAPWith(ctx context.Context, ep Endpoint, secret string, h
 		conn.Close()
 		return nil, err
 	}
-	if err = cl.Login(ep.Username, secret).Wait(); err != nil {
+	if auth.oauth {
+		err = cl.Authenticate(xoauth2{ep.Username, auth.secret})
+		if err != nil {
+			cl.Close()
+			return nil, fmt.Errorf("%w: IMAP 授权失败，请检查权限或重新授权", ErrAuthFailed)
+		}
+	} else if err = cl.Login(ep.Username, auth.secret).Wait(); err != nil {
 		cl.Close()
 		var e *imap.Error
 		if errors.As(err, &e) && (e.Code == imap.ResponseCodeAuthenticationFailed || e.Code == imap.ResponseCodeAuthorizationFailed) {
@@ -172,7 +176,7 @@ func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}
-	secret, err := c.Secrets.Get(a.secretKey())
+	secret, err := c.credentials(ctx, a.Grant, a.Incoming, true, a.secretKey())
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +196,7 @@ func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
 			}
 		},
 	}
-	cl, err := c.loginIMAPWith(ctx, a.Incoming, secret, handler, true)
+	cl, err := c.loginIMAP(ctx, a.Incoming, secret, handler, true)
 	if err != nil {
 		return nil, err
 	}

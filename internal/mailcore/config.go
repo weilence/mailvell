@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/zalando/go-keyring"
 )
 
@@ -46,6 +47,7 @@ func (e Endpoint) Validate() error {
 }
 
 type Account struct {
+	Grant                          mailauth.Grant `json:",omitzero"`
 	ID, Name, Email                string
 	Incoming, Outgoing             Endpoint
 	IMAPCredential, SMTPCredential string
@@ -254,6 +256,7 @@ func (a Account) CacheLimitBytes() int64 {
 }
 
 type Identity struct {
+	Grant                      mailauth.Grant `json:",omitzero"`
 	Credential                 string
 	SentFolder                 string
 	ServerSaves                bool
@@ -382,7 +385,7 @@ func (i Identity) secretKey() string {
 // DefaultSender adapts the account to the same SMTP and archiving code
 // as additional identities. It is never a second record in the config.
 func (a Account) DefaultSender() Identity {
-	return Identity{ID: a.ID, AccountID: a.ID, Name: a.Name, Email: a.Email, Outgoing: a.Outgoing, Credential: a.SMTPCredential, SentFolder: a.SentFolder, ServerSaves: a.ServerSaves}
+	return Identity{Grant: a.Grant, ID: a.ID, AccountID: a.ID, Name: a.Name, Email: a.Email, Outgoing: a.Outgoing, Credential: a.SMTPCredential, SentFolder: a.SentFolder, ServerSaves: a.ServerSaves}
 }
 func (c Config) Senders(a Account) []Identity {
 	out := []Identity{a.DefaultSender()}
@@ -394,6 +397,7 @@ func (c Config) Senders(a Account) []Identity {
 	return out
 }
 
+// An old key without a replacement is retired only after the config is durable.
 type credentialWrite struct{ key, old, secret string }
 
 // Publish the entire account in one file replacement. A failed second
@@ -420,7 +424,7 @@ func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, e
 	}
 	var cleanup error
 	for _, w := range writes {
-		if w.old == "" || w.secret == "" {
+		if w.old == "" || w.key == w.old {
 			continue
 		}
 		if err := s.Secrets.Delete(w.old); err != nil && !errors.Is(err, keyring.ErrNotFound) {
@@ -440,6 +444,10 @@ func (e *CleanupError) Error() string {
 }
 
 func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Config, error) {
+	return s.putAccount(c, a, inSecret, outSecret, "")
+}
+
+func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh string) (Config, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 	if latest, exists, err := s.loadExisting(); err != nil {
@@ -471,6 +479,39 @@ func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Conf
 	}
 	next := c
 	next.Accounts = slices.Clone(c.Accounts)
+	if a.Grant != (mailauth.Grant{}) {
+		p, err := OAuthPreset(a.Grant.Provider, a.Email)
+		if err != nil || a.Grant.ID == "" || a.Incoming != p.Incoming || a.Outgoing != p.Outgoing || inSecret != "" || outSecret != "" {
+			return c, errors.New("OAuth 账号不能修改登录地址或使用密码")
+		}
+		var oldKey, oldSMTP string
+		if a.ID == "" {
+			if refresh == "" {
+				return c, mailauth.ErrReauthorize
+			}
+			a.ID = NewID()
+			next.Accounts = append(next.Accounts, a)
+		} else {
+			j := slices.IndexFunc(c.Accounts, func(v Account) bool { return v.ID == a.ID })
+			if j < 0 {
+				return c, errors.New("找不到授权邮箱")
+			}
+			old := c.Accounts[j]
+			if old.Email != a.Email || (refresh == "" && a.Grant != old.Grant) {
+				return c, errors.New("授权账号不匹配")
+			}
+			if old.Grant.ID == "" && old.UpgradeProvider() == a.Grant.Provider {
+				oldKey, oldSMTP = old.secretKey(), old.DefaultSender().secretKey()
+				a.IMAPCredential, a.SMTPCredential = "", ""
+			} else if old.Grant.Provider != a.Grant.Provider {
+				return c, errors.New("授权账号不匹配")
+			} else {
+				oldKey = old.Grant.Key()
+			}
+			next.Accounts[j] = a
+		}
+		return s.commit(c, next, credentialWrite{a.Grant.Key(), oldKey, refresh}, credentialWrite{old: oldSMTP})
+	}
 	var oldIn, oldOut string
 	if a.ID == "" {
 		if inSecret == "" || outSecret == "" {
@@ -486,6 +527,9 @@ func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Conf
 			return c, errors.New("unknown mailbox")
 		}
 		old := c.Accounts[j]
+		if old.Grant.ID != "" {
+			return c, errors.New("请使用浏览器重新授权")
+		}
 		if inSecret == "" && (old.Incoming != a.Incoming || old.Email != a.Email) {
 			return c, errors.New("收信设置已更改，请重新输入收信密码")
 		}
@@ -561,6 +605,9 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 		return c, err
 	} else if exists {
 		c.Sync = latest.Sync
+	}
+	if i.Grant != (mailauth.Grant{}) {
+		return c, errors.New("独立发件身份需要单独的 SMTP 凭证")
 	}
 	if err := validateEmail(i.Email); err != nil {
 		return c, err
