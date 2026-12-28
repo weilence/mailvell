@@ -193,7 +193,6 @@ func (a *app) applyFolders(ac mc.Account, folders []mc.Folder) {
 		next.Account = ac
 		next.Folders = folders
 		a.cache[k] = &next
-		a.folderRevision[k]++
 	}
 	box := a.Box.Peek()
 	if box.Account.ID != ac.ID {
@@ -202,7 +201,9 @@ func (a *app) applyFolders(ac mc.Account, folders []mc.Folder) {
 	next := *box
 	next.Account = ac
 	next.Folders = folders
-	a.publish(&next)
+	// Directory metadata must not cache an empty placeholder or invalidate
+	// the message page still loading from SQLite.
+	a.Box.Set(&next)
 }
 
 func (a *app) storeCachedSnapshot(b *mailbox) {
@@ -251,7 +252,7 @@ func (a *app) loadLocalFolder(ac mc.Account, folder string) {
 		// Read-only SQLite access is intentionally not serialized behind a
 		// network refresh's replay lock: an in-memory-miss navigation still
 		// shows the cached page promptly while another folder is syncing.
-		page, err := application.disk.Load(ctx, ac, folder, 0, 100)
+		page, err := application.disk.LoadFolder(ctx, ac, folder)
 		if err != nil {
 			return
 		}

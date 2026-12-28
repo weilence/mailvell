@@ -5,7 +5,6 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -46,15 +45,7 @@ func Run() {
 		}
 		a.syncArchivePending()
 	}
-	mygo.App.WhenReady(func() {
-		w := mygo.NewWindow(mygo.WindowOptions{
-			Title: "Mailvell", Frameless: true, StateKey: "mail",
-			Width: 1280, Height: 820, MinWidth: 1080, MinHeight: 700,
-			Content: ui.View(a.view),
-		})
-		a.attachMainWindow(w)
-		view.HideWindowBorder(w.NativeHandle())
-	})
+	mygo.App.WhenReady(a.openMainWindow)
 	if err = mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}

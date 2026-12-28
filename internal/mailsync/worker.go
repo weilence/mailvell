@@ -338,12 +338,9 @@ func (w *accountSyncWorker) takeRequest() (string, folderSyncRequest, bool) {
 	if found {
 		delete(w.requests, chosen)
 		w.inflight = chosen
-		if req.Keep < w.loaded[chosen] {
-			req.Keep = w.loaded[chosen]
-		}
 		return chosen, folderSyncRequest{
 			force: req.Force, foldersForce: req.FoldersForce, more: req.More,
-			offset: req.Offset, keep: req.Keep, seq: req.seq, priority: req.Priority,
+			offset: req.Offset, seq: req.seq, priority: req.Priority,
 		}, true
 	}
 	return "", folderSyncRequest{}, false
@@ -366,7 +363,7 @@ func (w *accountSyncWorker) takeDueFolder(now time.Time) (string, time.Time, fol
 		if !found || due.Before(dueAt) || (due.Equal(dueAt) && folderPriority(folder, w.selected) < folderPriority(chosen, w.selected)) ||
 			(due.Equal(dueAt) && folderPriority(folder, w.selected) == folderPriority(chosen, w.selected) && folder < chosen) {
 			chosen, dueAt, found = folder, due, true
-			req = folderSyncRequest{keep: w.loaded[folder]}
+			req = folderSyncRequest{}
 			if st != nil && st.lastError != nil {
 				// Retry after backoff bypasses the freshness gate.
 				req.force = true
@@ -499,7 +496,6 @@ type folderSyncRequest struct {
 	foldersForce bool
 	more         bool
 	offset       int
-	keep         int
 	seq          uint64
 	priority     int
 }

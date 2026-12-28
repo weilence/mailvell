@@ -54,6 +54,13 @@ func (c *Cache) SaveFolders(ctx context.Context, a mc.Account, folders []mc.Fold
 	return err
 }
 
+// LoadFolder restores every locally stored summary. More then refers only
+// to older messages still on the server.
+func (c *Cache) LoadFolder(ctx context.Context, a mc.Account, folder string) (Page, error) {
+	return c.Load(ctx, a, folder, 0, -1)
+}
+
+// Load reads a local page. A negative limit reads all remaining summaries.
 func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, limit int) (Page, error) {
 	var p Page
 	var data []byte
@@ -66,7 +73,11 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	if err != nil {
 		return p, err
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?", key, folder, limit+1, offset)
+	rowLimit := -1 // SQLite LIMIT -1 has no upper bound.
+	if limit >= 0 {
+		rowLimit = limit + 1
+	}
+	rows, err := c.db.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?", key, folder, rowLimit, offset)
 	if err != nil {
 		return p, err
 	}

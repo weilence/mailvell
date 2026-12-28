@@ -665,6 +665,23 @@ func TestLoadMorePagesThroughBackgroundWorker(t *testing.T) {
 		t.Fatalf("older page not cached: %d more=%v err=%v", len(page.Items), page.More, err)
 	}
 	checkClean(t, env.tt)
+
+	// A fresh worker has no in-memory page count when its first sync finishes.
+	env.app.stopSync()
+	env.app.stopQueue()
+	restarted := newApp(env.app.store, *env.app.Config.Peek())
+	restarted.client.Roots = env.app.client.Roots
+	restarted.disk = env.disk
+	restarted.restoreFolders()
+	tt := ui.NewTester(restarted.start, 1200, 750)
+	defer tt.Close()
+	defer restarted.stopQueue()
+	defer restarted.stopSync()
+	waitUI(t, tt, "initial sync preserves older pages after restart", func() bool {
+		b := restarted.Box.Peek()
+		return restarted.Status.Peek() == "同步完成" && len(b.Items) == 150 && !b.More && b.Items[149].UID == 1
+	})
+	checkClean(t, tt)
 }
 
 func TestOtherFolderStatusProbeFlagsValidityAndFailureFallback(t *testing.T) {

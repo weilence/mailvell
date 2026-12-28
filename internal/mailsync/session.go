@@ -307,8 +307,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 			if err = cache.ReapplyQueue(ctx, ac); err != nil {
 				return cacheError(err)
 			}
-			limit := max(100, offset+len(page.Items))
-			loaded, err := cache.Load(ctx, ac, folder, 0, limit)
+			loaded, err := cache.LoadFolder(ctx, ac, folder)
 			if err != nil {
 				return cacheError(err)
 			}
@@ -361,8 +360,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 		if err = cache.ReapplyQueue(ctx, ac); err != nil {
 			return cacheError(err)
 		}
-		limit := max(100, w.loadedCount(folder), req.keep)
-		loaded, err := cache.Load(ctx, ac, folder, 0, limit)
+		loaded, err := cache.LoadFolder(ctx, ac, folder)
 		if err != nil {
 			return cacheError(err)
 		}

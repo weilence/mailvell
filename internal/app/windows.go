@@ -64,10 +64,14 @@ func (a *app) createNativeWindow(spec windowSpec) nativeWindow {
 	return &mygoWindow{window: window}
 }
 
-func (a *app) attachMainWindow(w *mygo.Window) {
-	native := &mygoWindow{window: w}
-	a.mainWin = native
-	w.OnClosed(func() { a.mainClosed(native) })
+func (a *app) openMainWindow() {
+	w := a.newWindow(windowSpec{
+		title: "Mailvell", frameless: true, stateKey: "mail",
+		width: 1280, height: 820, minWidth: 1080, minHeight: 700,
+		content: a.start,
+	})
+	a.mainWin = w
+	w.OnClosed(func() { a.mainClosed(w) })
 }
 
 func (a *app) mainClosed(win nativeWindow) {

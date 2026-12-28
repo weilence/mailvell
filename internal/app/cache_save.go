@@ -71,9 +71,8 @@ func (a *app) runNextCacheSave() {
 	prevDays := ac.OfflineWindow()
 	var boxAccount mc.Account
 	var boxFolder string
-	boxItems := 0
 	if cur := a.Box.Peek(); cur != nil && cur.Account.ID != "" {
-		boxAccount, boxFolder, boxItems = cur.Account, cur.Folder, len(cur.Items)
+		boxAccount, boxFolder = cur.Account, cur.Folder
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -87,7 +86,7 @@ func (a *app) runNextCacheSave() {
 			if trimErr = disk.Trim(ctx); trimErr == nil {
 				used, usageErr = disk.Usage(ctx, item)
 				if boxFolder != "" {
-					page, pageErr = disk.Load(ctx, boxAccount, boxFolder, 0, max(100, boxItems))
+					page, pageErr = disk.LoadFolder(ctx, boxAccount, boxFolder)
 				}
 			}
 		}

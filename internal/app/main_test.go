@@ -1746,3 +1746,85 @@ func TestPreferencesSettings(t *testing.T) {
 	}
 	checkClean(t, tt, stt, accountsTester)
 }
+
+func TestStartupFolderRefreshKeepsPendingInboxPage(t *testing.T) {
+	ac := mc.Account{ID: "local", Email: "user@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	disk, err := mailcache.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.disk = disk
+	a.stopSync()
+	a.syncs = nil
+	defer closeOfflineApp(a)
+	page := mailcache.Page{Items: []mc.Summary{{UID: 7, Validity: 3, Subject: "启动缓存邮件"}}}
+	if err := disk.StorePage(t.Context(), ac, "INBOX", page, true); err != nil {
+		t.Fatal(err)
+	}
+	a.restoreFolders()
+	var tt *ui.Tester
+	a.newWindow = func(spec windowSpec) nativeWindow {
+		tt = ui.NewTester(func() {
+			spec.content()
+			// Queue the directory refresh before the SQLite worker can post its page.
+			ui.Current().Post(func() {
+				a.applyFolders(ac, searchFolders())
+			})
+		}, float32(spec.width), float32(spec.height))
+		return &testNativeWindow{}
+	}
+	a.openMainWindow()
+	waitUI(t, tt, "cached inbox on startup", func() bool {
+		return tt.HasText("启动缓存邮件") && len(a.Box.Peek().Folders) == len(searchFolders())
+	})
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
+	dir := t.TempDir()
+	ac := mc.Account{ID: "local", Email: "user@example.org"}
+	disk, err := mailcache.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for folder, count := range map[string]int{"INBOX": 150, "Archive": 211} {
+		for end := count; end > 0; end -= 100 {
+			page := mailcache.Page{Folders: searchFolders(), More: end > 100 || folder == "Archive"}
+			for i := end; i > max(0, end-100); i-- {
+				page.Items = append(page.Items, mc.Summary{UID: imap.UID(i), Validity: 3, Subject: fmt.Sprintf("%s %d", folder, i)})
+			}
+			if err := disk.StorePage(t.Context(), ac, folder, page, end == count); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := disk.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	a.stopSync()
+	a.syncs = nil
+	a.disk, err = mailcache.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeOfflineApp(a)
+	a.restoreFolders()
+	tt := ui.NewTester(a.start, 1200, 750)
+	check := func(folder string, count int, more bool) {
+		waitUI(t, tt, folder, func() bool {
+			b := a.Box.Peek()
+			return b.Folder == folder && len(b.Items) == count && b.Items[count-1].UID == 1 && b.More == more &&
+				tt.HasText(fmt.Sprintf("已加载 %d 封    ·    可离线阅读 0 封", count))
+		})
+	}
+	check("INBOX", 150, false)
+	if err := tt.Click("归档"); err != nil {
+		t.Fatal(err)
+	}
+	check("Archive", 211, true)
+	checkClean(t, tt)
+}
