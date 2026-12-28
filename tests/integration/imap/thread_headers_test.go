@@ -8,18 +8,22 @@ import (
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
-func TestSyncFillsMissingConversationReferences(t *testing.T) {
-	srv, client, ac := mockIMAP(t, imapmock.Options{Caps: []string{"IMAP4rev1", "CONDSTORE"}})
+func TestSyncFillsMissingThreadReferences(t *testing.T) {
+	srv, client, ac := mockIMAP(t, imapmock.Options{Caps: []string{"IMAP4rev1", "CONDSTORE"}, OmitEnvelopeInReplyTo: true})
 	srv.CreateFolder("INBOX")
 	msg := imapmock.NewMessage("A reply", "Cached body")
+	msg.MessageID = "<reply@example.org>"
+	msg.InReplyTo = "<parent@example.org>"
 	msg.References = "<first@example.org> <parent@example.org>"
 	srv.Append("INBOX", msg)
 	ctx := t.Context()
 	page, err := client.ListPage(ctx, ac, "INBOX", 0, 100)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Thread.References != "first@example.org parent@example.org" {
+	if err != nil || len(page.Items) != 1 || page.Items[0].Thread.References != "first@example.org parent@example.org" || page.Items[0].Parent != "parent@example.org" || !page.Items[0].Thread.Complete {
 		t.Fatal(page, err)
 	}
 	page.Items[0].Thread = mc.ThreadHeaders{}
+	page.Items[0].Parent = ""
+	page.Items[0].MessageID = ""
 	cache, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -50,11 +54,34 @@ func TestSyncFillsMissingConversationReferences(t *testing.T) {
 	}
 	cached, err := cache.LoadFolder(ctx, ac, "INBOX")
 	if err != nil || len(cached.Items) != 1 || !cached.Items[0].Cached || cached.Items[0].Seen ||
-		cached.Items[0].Thread.References != "first@example.org parent@example.org" {
+		cached.Items[0].Thread.References != "first@example.org parent@example.org" || cached.Items[0].Parent != "parent@example.org" || cached.Items[0].MessageID != "reply@example.org" {
 		t.Fatal(cached, err)
 	}
 	state, ok, err = cache.State(ctx, ac, "INBOX")
 	if !ok || err != nil || len(state.ThreadUIDs) != 0 {
 		t.Fatal(state, ok, err)
+	}
+}
+
+func TestThreadListPageUsesInReplyToWithoutReferences(t *testing.T) {
+	srv, client, ac := mockIMAP(t, imapmock.Options{Caps: []string{"IMAP4rev1"}, OmitEnvelopeInReplyTo: true})
+	srv.CreateFolder("INBOX")
+	for _, id := range []string{"first@example.org", "second@example.org"} {
+		msg := imapmock.NewMessage("The same subject", "A notification")
+		msg.MessageID = "<" + id + ">"
+		msg.InReplyTo = "<missing-root@example.org>"
+		srv.Append("INBOX", msg)
+	}
+	page, err := client.ListPage(t.Context(), ac, "INBOX", 0, 100)
+	if err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+	for _, item := range page.Items {
+		if item.Parent != "missing-root@example.org" || item.Thread.References != "" || !item.Thread.Complete || item.MessageID == "" {
+			t.Fatal(item)
+		}
+		if item.Seen {
+			t.Fatal("header fetch marked a message read")
+		}
 	}
 }

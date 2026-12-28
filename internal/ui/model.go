@@ -12,7 +12,7 @@ type Key struct {
 	Validity, UID uint32
 }
 
-// Row is a rendered mail, optionally representing a conversation.
+// Row is a rendered mail, optionally representing a thread.
 type Row struct {
 	mc.Summary
 	Key          Key

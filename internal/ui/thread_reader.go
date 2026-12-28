@@ -11,17 +11,17 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-type conversationBody struct {
+type threadBody struct {
 	message *mc.Message
 	err     error
 }
 
-func (v *View) conversationReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump *ui.Signal[*Key]) {
+func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump *ui.Signal[*Key]) {
 	scroll := ui.NewScrollState()
 	folder := ui.NewMemoFunc(v.state.Box.Get, func(a, b *Mailbox) bool {
 		return a.Account.ID == b.Account.ID && a.Folder == b.Folder && slices.Equal(a.Folders, b.Folders)
 	})
-	bodies := ui.NewSignalFunc(map[Key]conversationBody{}, nil)
+	bodies := ui.NewSignalFunc(map[Key]threadBody{}, nil)
 	var cancel context.CancelFunc
 	ui.OnCleanup(func() {
 		if cancel != nil {
@@ -29,13 +29,13 @@ func (v *View) conversationReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row]
 		}
 	})
 	load := func(ctx context.Context, keys []Key) {
-		if len(keys) == 0 || v.actions.LoadConversation == nil {
+		if len(keys) == 0 || v.actions.LoadThread == nil {
 			return
 		}
-		v.actions.LoadConversation(ctx, keys, func(k Key, m *mc.Message, err error) {
+		v.actions.LoadThread(ctx, keys, func(k Key, m *mc.Message, err error) {
 			if ctx.Err() == nil {
 				next := maps.Clone(bodies.Peek())
-				next[k] = conversationBody{message: m, err: err}
+				next[k] = threadBody{message: m, err: err}
 				bodies.Set(next)
 			}
 		})
@@ -54,7 +54,7 @@ func (v *View) conversationReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row]
 		if len(previous) > 0 && !slices.Contains(current, previous[0]) {
 			scroll.ScrollTo(0, 0)
 		}
-		kept := make(map[Key]conversationBody)
+		kept := make(map[Key]threadBody)
 		var missing []Key
 		for _, k := range current {
 			if body, ok := bodies.Peek()[k]; ok {
@@ -72,20 +72,20 @@ func (v *View) conversationReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row]
 		}
 		return ""
 	}).Style(v.heading(), wide).Selectable()
-	ui.Text(func() string { return fmt.Sprintf("会话 · %d 封邮件", len(group.Get())) }).Style(v.muted())
-	ui.ScrollView().Label("会话邮件").TrackScroll(scroll).Style(wide, grow).Children(func() {
+	ui.Text(func() string { return fmt.Sprintf("线程 · %d 封邮件", len(group.Get())) }).Style(v.muted())
+	ui.ScrollView().Label("线程邮件").TrackScroll(scroll).Style(wide, grow).Children(func() {
 		ui.Column().Style(wide, s.Gap(8)).Children(func() {
 			ui.ForStore(group.Get, func(r Row) Key { return r.Key }, func(row *ui.Store[Row]) {
 				k := row.Peek().Key
-				body := ui.NewMemo(func() conversationBody {
+				body := ui.NewMemo(func() threadBody {
 					if v.state.Chosen.Get() == k {
 						if m := v.state.Message.Get(); m != nil && folder.Get().Key(m.Summary) == k {
-							return conversationBody{message: m}
+							return threadBody{message: m}
 						}
 					}
 					return bodies.Get()[k]
 				})
-				v.conversationCard(size, folder, row, body, jump, func() {
+				v.threadCard(size, folder, row, body, jump, func() {
 					next := maps.Clone(bodies.Peek())
 					delete(next, k)
 					bodies.Set(next)
@@ -96,7 +96,7 @@ func (v *View) conversationReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row]
 	})
 }
 
-func (v *View) conversationCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[conversationBody], jump *ui.Signal[*Key], retry func()) {
+func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], retry func()) {
 	k := row.Peek().Key
 	open := ui.NewSignal(true)
 	var header ui.Element

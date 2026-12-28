@@ -31,7 +31,7 @@ type SyncChanges struct {
 	UIDNext       imap.UID
 	HighestModSeq uint64
 	FullPage      *FolderPage
-	Thread        map[imap.UID]ThreadHeaders
+	Thread        map[imap.UID]ThreadHeaderUpdate
 }
 
 // Sync compares the cached UIDs with the mailbox without downloading
@@ -90,7 +90,7 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			return nil
 		}
 		if len(state.ThreadUIDs) != 0 {
-			changes.Thread = make(map[imap.UID]ThreadHeaders, len(state.ThreadUIDs))
+			changes.Thread = make(map[imap.UID]ThreadHeaderUpdate, len(state.ThreadUIDs))
 			for batch := range slices.Chunk(state.ThreadUIDs, 100) {
 				set := imap.UIDSetNum(batch...)
 				messages, err := cl.Fetch(set, &imap.FetchOptions{

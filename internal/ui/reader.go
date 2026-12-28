@@ -15,13 +15,13 @@ func (v *View) reader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		if v.state.Search.Get() != nil {
 			return nil
 		}
-		return conversationFor(groups.Get(), v.state.Chosen.Get())
+		return threadFor(groups.Get(), v.state.Chosen.Get())
 	}, nil)
 	pane := ui.Column().Style(full, s.PaddingX(18), s.PaddingY(12), s.Gap(12))
 	size := pane.Size()
 	pane.Children(func() {
 		ui.Show(func() bool { return len(group.Get()) > 1 }, func() {
-			v.conversationReader(size, group, jump)
+			v.threadReader(size, group, jump)
 		}, func() {
 			v.singleMessageReader(size, scroll)
 		})

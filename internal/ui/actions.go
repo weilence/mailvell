@@ -60,7 +60,7 @@ type Actions struct {
 	SearchChanged    func(string)
 	SelectionChanged func(Key, Key)
 	Read             func(Key)
-	LoadConversation func(context.Context, []Key, func(Key, *mc.Message, error))
+	LoadThread       func(context.Context, []Key, func(Key, *mc.Message, error))
 	SetSeen          func(Key, bool)
 	Move             func(k Key, dest, role string)
 	Respond          func(Key, *mc.Message, string)

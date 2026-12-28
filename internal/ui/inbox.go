@@ -23,8 +23,8 @@ var (
 	selectedNav = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold))
 	active      = s.Of(selectedNav, s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
 
-	conversationTint       = s.Background(s.Palette.Accent.Alpha(.11))
-	conversationDisclosure = s.TextColor(s.LightDark(s.Hex("#176ccd"), s.Hex("#79b8ff")))
+	threadTint       = s.Background(s.Palette.Accent.Alpha(.11))
+	threadDisclosure = s.TextColor(s.LightDark(s.Hex("#176ccd"), s.Hex("#79b8ff")))
 )
 
 func glyph(path string) *ui.SVG {
@@ -231,14 +231,14 @@ type messageListKey struct {
 }
 
 func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
-	// The latest mail can appear both as the conversation head and as an
+	// The latest mail can appear both as the thread head and as an
 	// expanded child, so the virtual list distinguishes their row keys.
 	listChoice := ui.NewSignal(messageListKey{})
 	expanded := ui.NewSet[Key]()
 	visibleChoice := func() messageListKey {
 		key := v.state.Chosen.Get()
 		if v.state.Search.Get() == nil {
-			if group := conversationFor(groups.Get(), key); len(group) > 0 {
+			if group := threadFor(groups.Get(), key); len(group) > 0 {
 				head := group[0]
 				if !slices.ContainsFunc(head.Members, expanded.Has) {
 					return messageListKey{Key: head.Key}
@@ -283,7 +283,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			if sv := v.state.Search.Get(); sv != nil {
 				return SearchRows(v.state.Box.Get(), sv)
 			}
-			return conversationRows(groups.Get(), expanded.Has)
+			return threadRows(groups.Get(), expanded.Has)
 		}, func(_, _ []Row) bool { return false })
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
 		refreshing := ui.NewMemo(func() bool { return !searching.Get() && v.state.RefreshRequest.Get() != 0 })
@@ -339,7 +339,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 					RowLabel(func(r Row) string {
 						name := r.From + " " + r.Subject
 						if len(r.Members) > 0 {
-							name += fmt.Sprintf("，会话 %d 封，%d 封未读", len(r.Members), r.Unread)
+							name += fmt.Sprintf("，线程 %d 封，%d 封未读", len(r.Members), r.Unread)
 						}
 						if r.HasAttachments {
 							name += " 含附件"
@@ -363,7 +363,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 				ui.Text("正在加载更早邮件…").Style(v.muted(), s.MaxLines(1))
 			})
 		})
-		// A collapsed conversation can leave the list too short to scroll.
+		// A collapsed thread can leave the list too short to scroll.
 		ui.Show(func() bool {
 			return !searching.Get() && v.state.Box.Get().More && v.state.ListScroll.MaxY() <= 0 &&
 				!v.state.MoreLoading.Get() && v.state.MoreError.Get() == ""
@@ -428,7 +428,7 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 	secondary := s.When(unselected, s.TextColor(s.Palette.TextMuted))
 	row := item.Element()
 	if r.Expanded || r.Child {
-		row.Style(s.When(unselected, conversationTint))
+		row.Style(s.When(unselected, threadTint))
 		switch {
 		case r.Expanded:
 			row.Style(s.Radius(6, 6, 0, 0))
@@ -517,14 +517,14 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 					subject.Style(s.FontWeight(s.Bold))
 				}
 				if len(r.Members) > 0 {
-					label, icon := "展开会话", collapsedIcon
+					label, icon := "展开线程", collapsedIcon
 					if r.Expanded {
-						label, icon = "收起会话", expandedIcon
+						label, icon = "收起线程", expandedIcon
 					}
 					ui.ButtonBase().Label(label).
 						Description(fmt.Sprintf("%s，%d 封邮件", title(r.Subject), len(r.Members))).Tooltip(label).
 						Style(flat, s.PaddingX(4), s.Height(22), s.Gap(3),
-							s.When(unselected, conversationDisclosure),
+							s.When(unselected, threadDisclosure),
 							s.Hover(s.Background(s.Palette.Text.Alpha(.07))),
 							s.When(item.Selected, s.Hover(s.Background(s.Palette.AccentText.Alpha(.14))))).
 						OnClick(func() {

@@ -17,10 +17,11 @@ import (
 )
 
 type Options struct {
-	TLSConfig  *tls.Config
-	Caps       []string
-	NoModSeq   bool
-	OmitModSeq bool
+	TLSConfig             *tls.Config
+	Caps                  []string
+	NoModSeq              bool
+	OmitModSeq            bool
+	OmitEnvelopeInReplyTo bool
 }
 
 type Message struct {
@@ -814,7 +815,7 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 	wantDate := containsWords(upper, "INTERNALDATE")
 	wantSize := strings.Contains(upper, "RFC822.SIZE")
 	wantEnvelope := containsWords(upper, "ENVELOPE")
-	wantReferences := strings.Contains(upper, "HEADER.FIELDS (REFERENCES)") || strings.Contains(upper, `HEADER.FIELDS ("REFERENCES")`)
+	wantThreadHeaders := strings.Contains(upper, "HEADER.FIELDS") && strings.Contains(upper, "REFERENCES")
 	wantBody := strings.Contains(upper, "BODY.PEEK[]") || strings.Contains(upper, "BODY[]")
 	partialSize := int64(-1)
 	if wantBody {
@@ -853,7 +854,11 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 			fields = append(fields, fmt.Sprintf("RFC822.SIZE %d", len(item.msg.Raw)))
 		}
 		if wantEnvelope {
-			fields = append(fields, "ENVELOPE "+envelope(item.msg))
+			msg := item.msg
+			if s.opts.OmitEnvelopeInReplyTo {
+				msg.InReplyTo = ""
+			}
+			fields = append(fields, "ENVELOPE "+envelope(msg))
 		}
 		prefix := fmt.Sprintf("* %d FETCH (", item.seq)
 		var b strings.Builder
@@ -875,16 +880,24 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 			b.WriteString(fmt.Sprintf(" {%d}\r\n", len(raw)))
 			b.Write(raw)
 			b.WriteString(")\r\n")
-		} else if wantReferences {
+		} else if wantThreadHeaders {
 			if len(fields) > 0 {
 				b.WriteString(strings.Join(fields, " "))
 				b.WriteByte(' ')
 			}
-			raw := "\r\n"
-			if item.msg.References != "" {
-				raw = "References: " + item.msg.References + "\r\n\r\n"
+			var hdr strings.Builder
+			for _, field := range []struct{ name, value string }{
+				{"Message-ID", item.msg.MessageID},
+				{"In-Reply-To", item.msg.InReplyTo},
+				{"References", item.msg.References},
+			} {
+				if field.value != "" {
+					fmt.Fprintf(&hdr, "%s: %s\r\n", field.name, field.value)
+				}
 			}
-			fmt.Fprintf(&b, "BODY[HEADER.FIELDS (REFERENCES)] {%d}\r\n%s)\r\n", len(raw), raw)
+			hdr.WriteString("\r\n")
+			raw := hdr.String()
+			fmt.Fprintf(&b, "BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES)] {%d}\r\n%s)\r\n", len(raw), raw)
 		} else {
 			b.WriteString(strings.Join(fields, " "))
 			b.WriteString(")\r\n")

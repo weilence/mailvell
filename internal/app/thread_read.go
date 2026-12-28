@@ -10,9 +10,9 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-// loadConversation reads the other bodies for a conversation without marking
+// loadThread reads the other bodies for a thread without marking
 // them read or superseding the currently selected message's normal read.
-func (a *app) loadConversation(parent context.Context, keys []key, deliver func(key, *mc.Message, error)) {
+func (a *app) loadThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error)) {
 	b := a.Box.Peek()
 	items := make([]mc.Summary, 0, len(keys))
 	for _, k := range keys {
@@ -45,7 +45,6 @@ func (a *app) loadConversation(parent context.Context, keys []key, deliver func(
 					summary.Cached = summary.Cached || m.Summary.Cached
 					summary.Preview = m.Summary.Preview
 					summary.HasAttachments = m.Summary.HasAttachments
-					summary.Discussion = m.Summary.Discussion
 					if summary != current.Items[i] {
 						next := *current
 						next.Items = slices.Clone(current.Items)

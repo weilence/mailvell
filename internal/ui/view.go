@@ -167,7 +167,7 @@ func (v *View) Root() {
 }
 
 func (v *View) inbox() {
-	groups := v.conversationGroups()
+	groups := v.threadGroups()
 	jump := ui.NewSignal[*Key](nil)
 	ui.Split(v.state.SideWidth, v.sidebar, func() {
 		ui.Split(v.state.ListWidth, func() { v.messageList(groups, jump) }, func() { v.reader(groups, jump) }).Limits(ui.SplitLimits{FirstMin: 280, FirstMax: 580, SecondMin: 440}).Reset(DefaultList).Label("邮件列表宽度").Style(full)

@@ -128,7 +128,6 @@ func (a *app) applyPrefetch(e mailsync.PrefetchEvent) {
 			if m, found := meta[k]; found {
 				next.Items[j].Preview = m.Preview
 				next.Items[j].HasAttachments = m.HasAttachments
-				next.Items[j].Discussion = m.Discussion
 			}
 		}
 		return true

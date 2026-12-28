@@ -11,7 +11,7 @@ import (
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
-func TestConversationThroughInbox(t *testing.T) {
+func TestThreadThroughInbox(t *testing.T) {
 	first := imapmock.NewMessage("Planning", "Original planning message")
 	first.MessageID = "<first@example.org>"
 	first.InReplyTo = "<missing-a@example.org>"
@@ -30,7 +30,7 @@ func TestConversationThroughInbox(t *testing.T) {
 		return ok
 	}
 	readerShows := func(label string) bool {
-		reader, ok := tt.Find("会话邮件")
+		reader, ok := tt.Find("线程邮件")
 		if !ok {
 			return false
 		}
@@ -47,48 +47,48 @@ func TestConversationThroughInbox(t *testing.T) {
 			t.Fatal(err, tt.Texts())
 		}
 	}
-	uitest.Wait(t, tt, "conversation indexed", func() bool {
+	uitest.Wait(t, tt, "thread indexed", func() bool {
 		return len(env.app.Snapshot().Box.Items) == 3 && tt.HasExactText("2")
 	})
 	items := env.app.Snapshot().Box.Items
-	header := items[0].From + " Re: Planning，会话 2 封，2 封未读"
+	header := items[0].From + " Re: Planning，线程 2 封，2 封未读"
 	original := items[2].From + " Planning"
 	if !listShows(header) || listShows(original) || !tt.HasExactText("Separate planning") {
 		t.Fatal("only related messages should share a middle-list row", tt.Texts())
 	}
 	firstKey := env.app.Snapshot().Box.Key(items[2])
 	click(header)
-	uitest.Wait(t, tt, "read both bodies by opening the conversation once", func() bool {
+	uitest.Wait(t, tt, "read both bodies by opening the thread once", func() bool {
 		return readerShows("The planning reply") && readerShows("Original planning message")
 	})
 	if listShows(original) || env.app.Snapshot().Box.Items[2].Seen {
-		t.Fatal("loading the conversation should leave the other mail unread", tt.Texts())
+		t.Fatal("loading the thread should leave the other mail unread", tt.Texts())
 	}
-	click("展开会话")
+	click("展开线程")
 	oldChild := original + " 可离线阅读"
 	latestChild := items[0].From + " Re: Planning 可离线阅读"
-	if !listShows(oldChild) || !listShows(latestChild) || !listShows("收起会话") {
-		t.Fatal("all messages should be listed under the conversation", tt.Texts())
+	if !listShows(oldChild) || !listShows(latestChild) || !listShows("收起线程") {
+		t.Fatal("all messages should be listed under the thread", tt.Texts())
 	}
 	click(oldChild)
 	uitest.Wait(t, tt, "select an individual message from the middle column", func() bool {
 		return env.app.Snapshot().Chosen == firstKey && readerShows("Original planning message")
 	})
-	click("收起会话")
+	click("收起线程")
 	if listShows(oldChild) || !readerShows("Original planning message") || env.app.Snapshot().Chosen != firstKey {
 		t.Fatal("folding the middle list should preserve the right-hand reader", tt.Texts())
 	}
 	click("Separate planning")
 	uitest.Wait(t, tt, "separate message opens normally", func() bool { return tt.HasText("Unrelated planning message") })
-	if listShows("展开邮件 Planning") || tt.HasText("会话 · 2 封邮件") {
-		t.Fatal("leaving the conversation should remove its cards", tt.Texts())
+	if listShows("展开邮件 Planning") || tt.HasText("线程 · 2 封邮件") {
+		t.Fatal("leaving the thread should remove its cards", tt.Texts())
 	}
 }
 
-func TestConversationChildRevealsAnOlderBody(t *testing.T) {
+func TestThreadChildRevealsAnOlderBody(t *testing.T) {
 	messages := make([]imapmock.Message, 4)
 	for i := range messages {
-		subject := fmt.Sprintf("Conversation message %d", i+1)
+		subject := fmt.Sprintf("Thread message %d", i+1)
 		messages[i] = imapmock.NewMessage(subject, strings.Repeat(subject+" body\n", 28))
 		messages[i].MessageID = fmt.Sprintf("<message-%d@example.org>", i+1)
 		messages[i].References = "<discussion@example.org>"
@@ -96,14 +96,14 @@ func TestConversationChildRevealsAnOlderBody(t *testing.T) {
 	env := newSyncEnv(t, []string{"IMAP4rev1"}, false, false,
 		map[string][]imapmock.Message{"INBOX": messages}, mockPolicy())
 	tt := env.tt
-	const oldest = "收起邮件 Conversation message 1"
-	uitest.Wait(t, tt, "conversation indexed", func() bool { return tt.HasExactText("4") })
-	if err := tt.Click("Conversation message 4"); err != nil {
+	const oldest = "收起邮件 Thread message 1"
+	uitest.Wait(t, tt, "thread indexed", func() bool { return tt.HasExactText("4") })
+	if err := tt.Click("Thread message 4"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	uitest.Wait(t, tt, "conversation loaded", func() bool {
+	uitest.Wait(t, tt, "thread loaded", func() bool {
 		items := env.app.Snapshot().Box.Items
-		return len(items) == 4 && items[3].Cached && tt.HasExactText("会话 · 4 封邮件")
+		return len(items) == 4 && items[3].Cached && tt.HasExactText("线程 · 4 封邮件")
 	})
 	visible := func() bool {
 		header, ok := tt.AccessNamed(oldest)
@@ -112,7 +112,7 @@ func TestConversationChildRevealsAnOlderBody(t *testing.T) {
 	if visible() {
 		t.Fatal("the oldest mail is expected to start below the viewport")
 	}
-	if err := tt.Click("展开会话"); err != nil {
+	if err := tt.Click("展开线程"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	old := env.app.Snapshot().Box.Items[3]
@@ -122,7 +122,7 @@ func TestConversationChildRevealsAnOlderBody(t *testing.T) {
 	uitest.Wait(t, tt, "oldest mail revealed in the reader", visible)
 }
 
-func TestCachedGitHubDiscussionGroupsOffline(t *testing.T) {
+func TestCachedThreadGroupsOffline(t *testing.T) {
 	dir := t.TempDir()
 	cache, err := mailcache.Open(dir)
 	if err != nil {
@@ -131,15 +131,14 @@ func TestCachedGitHubDiscussionGroupsOffline(t *testing.T) {
 	ac := mc.Account{ID: "test", Email: "local@example.org"}
 	const subject = "Re: Release planning"
 	items := []mc.Summary{
-		{UID: 3, Validity: 1, Subject: subject, From: `"A (via GitHub)" <list@example.org>`, MessageID: "latest@example.org", Seen: true},
-		{UID: 2, Validity: 1, Subject: subject, From: `"B (via GitHub)" <list@example.org>`, MessageID: "unrelated@example.org", Seen: true},
-		{UID: 1, Validity: 1, Subject: subject, From: `"C (via GitHub)" <list@example.org>`, MessageID: "earlier@example.org", Seen: true},
+		{UID: 3, Validity: 1, Subject: subject, From: "A <list@example.org>", MessageID: "latest@example.org", Parent: "missing-root@example.org", Seen: true},
+		{UID: 2, Validity: 1, Subject: subject, From: "B <list@example.org>", MessageID: "unrelated@example.org", Parent: "different-root@example.org", Seen: true},
+		{UID: 1, Validity: 1, Subject: subject, From: "C <list@example.org>", MessageID: "earlier@example.org", Parent: "missing-root@example.org", Seen: true},
 	}
 	if err := cache.StorePage(t.Context(), ac, "INBOX", mailcache.Page{Items: items, Validity: 1}, true); err != nil {
 		t.Fatal(err)
 	}
-	for i, path := range []string{"27#discussioncomment-300", "270#discussioncomment-200", "27#discussioncomment-100"} {
-		body := fmt.Sprintf("Update %d from the discussion.\n\nGitHub link: https://github.com/example/project/discussions/%s", i+1, path)
+	for i, body := range []string{"Latest reply", "Unrelated reply", "Earlier reply"} {
 		if err := cache.PutBody(t.Context(), ac, "INBOX", items[i], imapmock.RawMessage(subject, body)); err != nil {
 			t.Fatal(err)
 		}
@@ -148,24 +147,23 @@ func TestCachedGitHubDiscussionGroupsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, tt := openInbox(t, dir, ac, mc.Client{}, true)
-	uitest.Wait(t, tt, "cache-only conversation", func() bool {
+	uitest.Wait(t, tt, "cache-only thread", func() bool {
 		return len(a.Snapshot().Box.Items) == 3 && tt.HasExactText("2")
 	})
-	head := items[0].From + " " + subject + "，会话 2 封，0 封未读 可离线阅读"
+	head := items[0].From + " " + subject + "，线程 2 封，0 封未读 可离线阅读"
 	if err := tt.Click(head); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	uitest.Wait(t, tt, "read original and newest bodies offline", func() bool {
-		return tt.HasExactText("会话 · 2 封邮件") &&
-			tt.HasText("discussioncomment-300") && tt.HasText("discussioncomment-100")
+	uitest.Wait(t, tt, "read both bodies offline", func() bool {
+		return tt.HasExactText("线程 · 2 封邮件") && tt.HasText("Latest reply") && tt.HasText("Earlier reply")
 	})
-	reader, ok := tt.Find("会话邮件")
+	reader, ok := tt.Find("线程邮件")
 	if !ok {
 		t.Fatal(tt.Texts())
 	}
 	for _, item := range tt.AccessAll() {
-		if item.Bounds.X >= reader.X && strings.Contains(item.Name, "discussioncomment-200") {
-			t.Fatal("different discussion was merged into the reader", tt.Texts())
+		if item.Bounds.X >= reader.X && strings.Contains(item.Name, "Unrelated reply") {
+			t.Fatal("different thread was merged into the reader", tt.Texts())
 		}
 	}
 }

@@ -27,7 +27,6 @@ type Summary struct {
 	Cached                                            bool   `json:"-"`
 	Preview                                           string `json:"-"`
 	HasAttachments                                    bool   `json:"-"`
-	Discussion                                        string `json:"-"`
 	UID                                               imap.UID
 	Validity                                          uint32
 	Parent, To, Cc, Subject, From, ReplyTo, MessageID string

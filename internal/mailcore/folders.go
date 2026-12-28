@@ -264,7 +264,7 @@ func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary
 		v.To = addresses(m.Envelope.To)
 		v.Cc = addresses(m.Envelope.Cc)
 		if ids := m.Envelope.InReplyTo; len(ids) > 0 {
-			v.Parent = ids[len(ids)-1]
+			v.Parent = ids[0]
 		}
 		v.Subject = m.Envelope.Subject
 		v.From = firstAddress(m.Envelope.From)
@@ -277,7 +277,7 @@ func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary
 			v.Date = m.Envelope.Date
 		}
 	}
-	v.Thread = threadHeadersFromFetch(m)
+	v.ApplyThreadHeaders(threadHeadersFromFetch(m))
 	v.Seen = flagsSeen(m.Flags)
 	return v
 }

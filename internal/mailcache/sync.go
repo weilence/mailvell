@@ -34,7 +34,7 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 	} else if err != nil {
 		return state, false, err
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT validity,uid,COALESCE(json_extract(summary,'$.Thread.Fetched'),0) FROM messages WHERE scope=? AND folder=? ORDER BY uid", key, folder)
+	rows, err := c.db.QueryContext(ctx, "SELECT validity,uid,COALESCE(json_extract(summary,'$.Thread.Complete'),0) FROM messages WHERE scope=? AND folder=? ORDER BY uid", key, folder)
 	if err != nil {
 		return state, false, err
 	}
@@ -125,12 +125,26 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		}
 	}
 	for uid, thread := range changes.Thread {
-		data, err := json.Marshal(thread)
+		if !thread.Thread.Complete {
+			continue
+		}
+		var data []byte
+		err := tx.QueryRowContext(ctx, "SELECT summary FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", key, folder, changes.Validity, uint32(uid)).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE messages SET summary=json_set(summary,'$.Thread',json(?)) WHERE scope=? AND folder=? AND validity=? AND uid=?",
-			string(data), key, folder, changes.Validity, uint32(uid)); err != nil {
+		var s mc.Summary
+		if err = json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		s.ApplyThreadHeaders(thread)
+		if data, err = json.Marshal(s); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, key, folder, changes.Validity, uint32(uid)); err != nil {
 			return err
 		}
 	}

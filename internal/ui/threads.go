@@ -12,10 +12,10 @@ type messageReference struct {
 	validity uint32
 }
 
-// conversations groups loaded messages by reply headers and discussion ID. Replies
+// threads groups loaded messages by standard reply headers. Replies
 // to the same missing parent still belong together. Ambiguous duplicate IDs
 // are not used as parents. Both groups and their members keep mailbox order.
-func (b Mailbox) conversations() [][]Row {
+func (b Mailbox) threads() [][]Row {
 	ids := make(map[messageReference]int)
 	roots := make([]int, len(b.Items))
 	for i, item := range b.Items {
@@ -42,18 +42,10 @@ func (b Mailbox) conversations() [][]Row {
 		roots[max(left, right)] = min(left, right)
 	}
 	missing := make(map[messageReference]int)
-	discussions := make(map[messageReference]int)
 	for i, item := range b.Items {
-		if item.Discussion != "" {
-			ref := messageReference{item.Discussion, item.Validity}
-			if first, ok := discussions[ref]; ok {
-				join(i, first)
-			} else {
-				discussions[ref] = i
-			}
-		}
 		refs := strings.Fields(item.Thread.References)
-		if item.Parent != "" {
+		// RFC 5256 uses the first In-Reply-To ID only if References is absent.
+		if len(refs) == 0 && item.Parent != "" {
 			refs = append(refs, item.Parent)
 		}
 		for _, id := range refs {
@@ -110,13 +102,13 @@ func (b Mailbox) conversations() [][]Row {
 	return groups
 }
 
-func (v *View) conversationGroups() *ui.Memo[[][]Row] {
+func (v *View) threadGroups() *ui.Memo[[][]Row] {
 	return ui.NewMemoFunc(func() [][]Row {
-		return v.state.Box.Get().conversations()
+		return v.state.Box.Get().threads()
 	}, nil)
 }
 
-func conversationFor(groups [][]Row, key Key) []Row {
+func threadFor(groups [][]Row, key Key) []Row {
 	for _, group := range groups {
 		if slices.Contains(group[0].Members, key) {
 			return group
@@ -125,7 +117,7 @@ func conversationFor(groups [][]Row, key Key) []Row {
 	return nil
 }
 
-func conversationRows(groups [][]Row, isExpanded func(Key) bool) []Row {
+func threadRows(groups [][]Row, isExpanded func(Key) bool) []Row {
 	rows := make([]Row, 0, len(groups))
 	for _, group := range groups {
 		head := group[0]

@@ -22,7 +22,6 @@ func DecodeMessage(s Summary, raw []byte) (Message, error) {
 	}
 	var err error
 	m.Body, m.Attachments, err = parseBody(raw)
-	m.Summary.Discussion = GitHubDiscussion(s.From, m.Body)
 	return m, err
 }
 

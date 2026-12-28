@@ -9,7 +9,7 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func TestConversationListUsesContinuousTintAndConsistentSelection(t *testing.T) {
+func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 	box := &Mailbox{
 		Account: mc.Account{ID: "test"}, Folder: "INBOX",
 		Items: []mc.Summary{
@@ -25,7 +25,7 @@ func TestConversationListUsesContinuousTintAndConsistentSelection(t *testing.T) 
 		t.Run(theme.name, func(t *testing.T) {
 			state := NewState(&mc.Config{}, box)
 			v := NewView(state, Actions{})
-			tt := ui.NewTesterWith(func() { v.messageList(v.conversationGroups(), nil) }, 360, 500, ui.TesterOptions{Dark: theme.dark})
+			tt := ui.NewTesterWith(func() { v.messageList(v.threadGroups(), nil) }, 360, 500, ui.TesterOptions{Dark: theme.dark})
 			defer tt.Close()
 			rect := func(label string) ui.Rect {
 				t.Helper()
@@ -58,8 +58,8 @@ func TestConversationListUsesContinuousTintAndConsistentSelection(t *testing.T) 
 				return false
 			}
 
-			const head, child, other = "Ada Re: Planning，会话 2 封，2 封未读", "Ada Planning", "Grace Unrelated"
-			sender, subject, button := rect("Ada"), rect("Re: Planning"), rect("展开会话")
+			const head, child, other = "Ada Re: Planning，线程 2 封，2 封未读", "Ada Planning", "Grace Unrelated"
+			sender, subject, button := rect("Ada"), rect("Re: Planning"), rect("展开线程")
 			subjectMid := subject.Y + subject.H/2
 			if button.Y < sender.Y+sender.H || subjectMid < button.Y || subjectMid > button.Y+button.H ||
 				button.X < subject.X+subject.W {
@@ -68,9 +68,9 @@ func TestConversationListUsesContinuousTintAndConsistentSelection(t *testing.T) 
 			plain := background(other)
 
 			if background(head) != plain || !countHasColor(func(c color.RGBA) bool { return int(c.B)-int(c.R) > 65 }) {
-				t.Fatal("collapsed conversation should show the blue count on the regular list background")
+				t.Fatal("collapsed thread should show the blue count on the regular list background")
 			}
-			click("展开会话")
+			click("展开线程")
 			tint := background(head)
 			if tint == plain || background(child) != tint || background(other) != plain {
 				t.Fatal("expanded header and children should share one tint")
@@ -86,19 +86,19 @@ func TestConversationListUsesContinuousTintAndConsistentSelection(t *testing.T) 
 			click(head)
 			selected := background(head)
 			if selected == tint || !countHasColor(func(c color.RGBA) bool { return c.R >= 225 && c.G >= 225 && c.B >= 225 }) {
-				t.Fatal("selected conversation should show a light count over the selection")
+				t.Fatal("selected thread should show a light count over the selection")
 			}
 			click(child)
 			if background(child) != selected || background(head) != tint {
-				t.Fatal("selecting a child should preserve its conversation tint and use the same selection color")
+				t.Fatal("selecting a child should preserve its thread tint and use the same selection color")
 			}
 			click(other)
 			if background(other) != selected || background(child) != tint {
 				t.Fatal("selecting a standalone mail should use the same selection color")
 			}
-			click("收起会话")
+			click("收起线程")
 			if _, visible := tt.Find(child); visible || background(head) != plain {
-				t.Fatal("closing an unselected conversation should remove the tint and its child rows")
+				t.Fatal("closing an unselected thread should remove the tint and its child rows")
 			}
 			if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 				t.Fatal(tt.Untracked(), tt.StaticEffects())
@@ -107,7 +107,7 @@ func TestConversationListUsesContinuousTintAndConsistentSelection(t *testing.T) 
 	}
 }
 
-func TestConversationsGroupRepliesWithoutUsingSubject(t *testing.T) {
+func TestThreadsGroupRepliesWithoutUsingSubject(t *testing.T) {
 	box := Mailbox{Items: []mc.Summary{
 		{UID: 12, Validity: 1, MessageID: "latest", Parent: "middle", Subject: "Updated subject"},
 		{UID: 11, Validity: 1, MessageID: "unrelated", Subject: "Same subject"},
@@ -122,10 +122,10 @@ func TestConversationsGroupRepliesWithoutUsingSubject(t *testing.T) {
 		{UID: 2, Validity: 1, MessageID: "cycle-b", Parent: "cycle-a"},
 		{UID: 1, Validity: 2, Parent: "first"},
 	}}
-	groups := box.conversations()
+	groups := box.threads()
 	want := [][]uint32{{12, 10, 9}, {11}, {8, 7}, {6}, {5}, {4}, {3, 2}, {1}}
 	if len(groups) != len(want) {
-		t.Fatalf("expected %d conversations, got %d", len(want), len(groups))
+		t.Fatalf("expected %d threads, got %d", len(want), len(groups))
 	}
 	for i, group := range groups {
 		var ids []uint32
@@ -133,7 +133,7 @@ func TestConversationsGroupRepliesWithoutUsingSubject(t *testing.T) {
 			ids = append(ids, row.Key.UID)
 		}
 		if !slices.Equal(ids, want[i]) {
-			t.Errorf("conversation %d: %v, want %v", i, ids, want[i])
+			t.Errorf("thread %d: %v, want %v", i, ids, want[i])
 		}
 	}
 	if header := groups[0][0]; header.Unread != 2 || len(header.Members) != 3 {
@@ -141,13 +141,13 @@ func TestConversationsGroupRepliesWithoutUsingSubject(t *testing.T) {
 	}
 	originalKey := box.Key(box.Items[0])
 	box.Items = append([]mc.Summary{{UID: 13, Validity: 1, Parent: "latest"}}, box.Items...)
-	group := conversationFor(box.conversations(), originalKey)
+	group := threadFor(box.threads(), originalKey)
 	if len(group) != 4 || group[0].Key.UID != 13 || group[1].Key != originalKey {
 		t.Fatal("a new reply should remain grouped with previous messages", group)
 	}
 }
 
-func TestCollapsedConversationCanLoadOlderMail(t *testing.T) {
+func TestCollapsedThreadCanLoadOlderMail(t *testing.T) {
 	box := &Mailbox{
 		Account: mc.Account{ID: "test"}, Folder: "INBOX", More: true,
 		Items: []mc.Summary{
@@ -163,15 +163,27 @@ func TestCollapsedConversationCanLoadOlderMail(t *testing.T) {
 		}
 		pages++
 	}})
-	tt := ui.NewTester(func() { v.messageList(v.conversationGroups(), nil) }, 360, 600)
+	tt := ui.NewTester(func() { v.messageList(v.threadGroups(), nil) }, 360, 600)
 	defer tt.Close()
 	if err := tt.Click("加载更早邮件"); err != nil || pages != 1 {
 		t.Fatal(err, pages, tt.Texts())
 	}
 	if tt.HasExactText("Original") || !tt.HasExactText("2") {
-		t.Fatal("the middle list should show only the conversation head", tt.Texts())
+		t.Fatal("the middle list should show only the thread head", tt.Texts())
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestThreadReferencesTakePrecedenceOverParent(t *testing.T) {
+	box := Mailbox{Items: []mc.Summary{
+		{UID: 3, Validity: 1, MessageID: "reply@example.org", Parent: "unrelated@example.org", Thread: mc.ThreadHeaders{References: "root@example.org"}},
+		{UID: 2, Validity: 1, MessageID: "unrelated@example.org"},
+		{UID: 1, Validity: 1, MessageID: "root@example.org"},
+	}}
+	groups := box.threads()
+	if len(groups) != 2 || len(groups[0]) != 2 || groups[0][1].Key.UID != 1 || groups[1][0].Key.UID != 2 {
+		t.Fatal(groups)
 	}
 }

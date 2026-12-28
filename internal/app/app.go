@@ -135,7 +135,7 @@ func (a *app) actions() view.Actions {
 		SearchChanged:    a.searchChanged,
 		SelectionChanged: a.selectionChanged,
 		Read:             a.read,
-		LoadConversation: a.loadConversation,
+		LoadThread:       a.loadThread,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
