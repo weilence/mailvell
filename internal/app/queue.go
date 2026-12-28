@@ -15,6 +15,13 @@ func (a *app) updateConfig(next mc.Config) {
 	if prev := a.Config.Peek(); prev != nil {
 		old = *prev
 	}
+	if a.RefreshRequest.Peek() != 0 {
+		current := a.Box.Peek().Account
+		if updated, ok := accountByID(next.Accounts, current.ID); !ok ||
+			current.Grant != updated.Grant || mailcache.Scope(current) != mailcache.Scope(updated) {
+			a.RefreshRequest.Set(0)
+		}
+	}
 	a.Config.Set(&next)
 	if a.outbox != nil {
 		a.outbox.UpdateConfig(next)

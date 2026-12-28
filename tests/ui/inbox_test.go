@@ -220,9 +220,11 @@ func TestIncrementalRefresh(t *testing.T) {
 	if _, err = u.Append("INBOX", strings.NewReader("From: fresh@example.org\r\nSubject: Fresh\r\nContent-Type: text/plain\r\n\r\nFresh body"), &imap.AppendOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err = tt.Click("刷新"); err != nil {
-		t.Fatal(err, tt.Texts())
+	list, ok := tt.Find("邮件列表")
+	if !ok || tt.HasExactText("刷新") {
+		t.Fatal(tt.Texts())
 	}
+	tt.Scroll(list.Center(), 0, -40)
 	uitest.Wait(t, tt, "incremental refresh", func() bool {
 		b := a.Snapshot().Box
 		if len(b.Items) != 2 || b.Items[0].Subject != "Fresh" || b.Items[1].Subject != "Project" {

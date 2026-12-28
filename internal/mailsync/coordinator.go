@@ -308,6 +308,7 @@ type Request struct {
 	Offset       int
 	Keep         int
 	Priority     int
+	RefreshID    uint64 // Returned with the completion event for a manual refresh.
 	seq          uint64
 }
 

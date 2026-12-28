@@ -259,9 +259,7 @@ func TestSyncNavigationDoesNotCancelAndReappliesQueue(t *testing.T) {
 		}
 	})
 	env.srv.ResetCommands()
-	if err := env.tt.Click("刷新"); err != nil {
-		t.Fatal(err, env.tt.Texts())
-	}
+	env.tt.KeyPress(ui.Ctrl, ui.KeyR)
 	uitest.Wait(t, env.tt, "refresh blocked in CONDSTORE fetch", func() bool {
 		select {
 		case <-entered:
@@ -411,9 +409,7 @@ func TestCondStoreUIDValidityThroughUI(t *testing.T) {
 	env.srv.Expunge("INBOX", 2)
 	env.srv.Append("INBOX", imapmock.NewMessage("Fresh", "Fresh body"))
 	env.srv.ResetCommands()
-	if err := env.tt.Click("刷新"); err != nil {
-		t.Fatal(err, env.tt.Texts())
-	}
+	env.tt.KeyPress(ui.Ctrl, ui.KeyR)
 	uitest.Wait(t, env.tt, "CONDSTORE delta in UI", func() bool {
 		b := env.app.Snapshot().Box
 		if len(b.Items) != 2 || b.Items[0].Subject != "Fresh" || b.Items[1].Subject != "One" || !b.Items[1].Seen {
@@ -444,9 +440,7 @@ func TestCondStoreUIDValidityThroughUI(t *testing.T) {
 	env.srv.SetValidity("INBOX", 7777)
 	env.srv.Update("INBOX", 1, func(m *imapmock.Message) { m.Subject = "After validity" })
 	env.srv.ResetCommands()
-	if err := env.tt.Click("刷新"); err != nil {
-		t.Fatal(err, env.tt.Texts())
-	}
+	env.tt.KeyPress(ui.Ctrl, ui.KeyR)
 	uitest.Wait(t, env.tt, "UIDVALIDITY full replacement in UI", func() bool {
 		b := env.app.Snapshot().Box
 		return len(b.Items) == 2 && b.Items[0].Subject == "Fresh" &&
@@ -485,9 +479,7 @@ func TestNOModSeqFallbackThroughUI(t *testing.T) {
 	env.srv.Expunge("INBOX", 2)
 	env.srv.Append("INBOX", imapmock.NewMessage("Fresh", "Fresh body"))
 	env.srv.ResetCommands()
-	if err := env.tt.Click("刷新"); err != nil {
-		t.Fatal(err, env.tt.Texts())
-	}
+	env.tt.KeyPress(ui.Ctrl, ui.KeyR)
 	uitest.Wait(t, env.tt, "NOMODSEQ full flag reconciliation", func() bool {
 		b := env.app.Snapshot().Box
 		return len(b.Items) == 2 && b.Items[0].Subject == "Fresh" && b.Items[1].Subject == "One" && b.Items[1].Seen
@@ -572,27 +564,34 @@ func TestFolderRefreshCoalescesWhileInFlight(t *testing.T) {
 		}
 	})
 	env.srv.ResetCommands()
-	for i := 0; i < 4; i++ {
-		if err := env.tt.Click("刷新"); err != nil {
-			t.Fatal(err, env.tt.Texts())
+	list, ok := env.tt.Find("邮件列表")
+	if !ok || env.tt.HasText("正在刷新邮件…") {
+		t.Fatal(env.tt.Texts())
+	}
+	env.tt.Scroll(list.Center(), 0, -40)
+	uitest.Wait(t, env.tt, "first refresh blocked", func() bool {
+		select {
+		case <-entered:
+			return true
+		default:
+			return false
 		}
-		if i == 0 {
-			uitest.Wait(t, env.tt, "first refresh blocked", func() bool {
-				select {
-				case <-entered:
-					return true
-				default:
-					return false
-				}
-			})
-		}
+	})
+	env.tt.Advance(200 * time.Millisecond)
+	spinner, ok := env.tt.AccessByRole(ui.RoleProgress, "正在刷新邮件…")
+	newList, _ := env.tt.Find("邮件列表")
+	if !ok || spinner.Bounds.Y+spinner.Bounds.H > newList.Y || !env.tt.HasText("One") {
+		t.Fatal("refresh progress should appear above the existing rows", env.tt.Texts(), spinner)
+	}
+	for range 3 {
+		env.tt.KeyPress(ui.Ctrl, ui.KeyR)
 	}
 	env.srv.SetHook(nil)
 	close(release)
 	uitest.Wait(t, env.tt, "new message and coalesced follow-up", func() bool {
 		b := env.app.Snapshot().Box
 		return len(b.Items) == 2 && b.Items[0].Subject == "New" &&
-			env.app.Snapshot().Status == "同步完成" && env.srv.IdleCount() > 0
+			env.app.Snapshot().Status == "同步完成" && env.srv.IdleCount() > 0 && !env.tt.HasText("正在刷新邮件…")
 	})
 	// The in-flight pass plus at most one trailing forced pass. Four rapid
 	// refresh clicks must not queue four separate network passes.
@@ -1143,9 +1142,7 @@ func TestPrefetchYieldsToManualRefreshWithoutReconnect(t *testing.T) {
 	})
 	env.srv.Append("INBOX", imapmock.NewMessage("Manual priority", "Manual body"))
 	before := len(env.srv.Commands())
-	if err := env.tt.Click("刷新"); err != nil {
-		t.Fatal(err, env.tt.Texts())
-	}
+	env.tt.KeyPress(ui.Ctrl, ui.KeyR)
 	env.srv.SetHook(nil)
 	close(release)
 	uitest.WaitLimit(t, env.tt, "manual refresh runs before remaining prefetch", 2*time.Second, func() bool {

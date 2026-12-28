@@ -203,6 +203,9 @@ func (w *accountSyncWorker) addRequest(folder string, req Request) {
 	if old, ok := w.requests[folder]; ok {
 		old.Force = old.Force || req.Force
 		old.FoldersForce = old.FoldersForce || req.FoldersForce
+		if req.RefreshID != 0 {
+			old.RefreshID = req.RefreshID
+		}
 		if req.More {
 			old.More = true
 			old.Offset = req.Offset
@@ -340,7 +343,7 @@ func (w *accountSyncWorker) takeRequest() (string, folderSyncRequest, bool) {
 		w.inflight = chosen
 		return chosen, folderSyncRequest{
 			force: req.Force, foldersForce: req.FoldersForce, more: req.More,
-			offset: req.Offset, seq: req.seq, priority: req.Priority,
+			offset: req.Offset, seq: req.seq, priority: req.Priority, refreshID: req.RefreshID,
 		}, true
 	}
 	return "", folderSyncRequest{}, false
@@ -498,6 +501,7 @@ type folderSyncRequest struct {
 	offset       int
 	seq          uint64
 	priority     int
+	refreshID    uint64
 }
 
 func (w *accountSyncWorker) cache() *mailcache.Cache {

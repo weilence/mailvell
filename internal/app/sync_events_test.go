@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -61,6 +62,36 @@ func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
 	}
 	if _, ok := tt.Find("重试加载"); ok {
 		t.Fatal("retry should give way to the loading prompt", tt.Texts())
+	}
+	checkClean(t, tt)
+}
+
+func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
+	ac := mc.Account{ID: "test"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	defer a.stopSync()
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{
+		{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true},
+	}})
+	tt := ui.NewTester(a.view, 1200, 750)
+	const loading = "正在刷新邮件…"
+	a.RefreshRequest.Set(2)
+	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1})
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	if !tt.HasExactText(loading) {
+		t.Fatal("an earlier pass cleared the current refresh", tt.Texts())
+	}
+	a.handleSyncEvent(mailsync.FolderErrorEvent{Account: ac, Folder: "INBOX", RefreshID: 2, Err: errors.New("IMAP 断开")})
+	tt.Frame()
+	tt.Advance(160 * time.Millisecond)
+	if tt.HasExactText(loading) || !tt.HasText("同步失败 · IMAP 断开") {
+		t.Fatal("failed refresh should clear progress and report the error", tt.Texts())
+	}
+	a.RefreshRequest.Set(3)
+	tt.Frame()
+	if err := tt.Click("归档"); err != nil || tt.HasExactText(loading) || a.Box.Peek().Folder != "Archive" {
+		t.Fatal("folder switch should clear progress", err, tt.Texts())
 	}
 	checkClean(t, tt)
 }

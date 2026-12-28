@@ -14,12 +14,13 @@ var (
 	settingsIcon = glyph("M10 2 H14 L14.6 4.6 L16.7 5.8 L19.3 5 L21.3 8.5 L19.3 10.4 V13.6 L21.3 15.5 L19.3 19 L16.7 18.2 L14.6 19.4 L14 22 H10 L9.4 19.4 L7.3 18.2 L4.7 19 L2.7 15.5 L4.7 13.6 V10.4 L2.7 8.5 L4.7 5 L7.3 5.8 L9.4 4.6 Z M15.5 12 A3.5 3.5 0 1 1 8.5 12 A3.5 3.5 0 1 1 15.5 12 Z")
 	accountIcon  = glyph("M13 7 A4 4 0 1 1 5 7 A4 4 0 1 1 13 7 Z M2 21 V19 Q2 14 10 14 M21 17 A4 4 0 1 1 13 17 A4 4 0 1 1 21 17 Z M17 11 V13 M17 21 V23 M11 17 H13 M21 17 H23 M12.8 12.8 L14.2 14.2 M19.8 19.8 L21.2 21.2 M12.8 21.2 L14.2 19.8 M19.8 14.2 L21.2 12.8 M17 17 h.01")
 	addIcon      = glyph("M5 12 H19 M12 5 V19")
-	refreshIcon  = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
 	replyIcon    = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
 	flat         = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
 	nav          = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
-	active       = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
-		s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
+	sidebarNav   = s.Of(flat, wide, s.Justify(s.Start), s.MinHeight(30), s.PaddingY(5), s.Gap(8),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	selectedNav = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold))
+	active      = s.Of(selectedNav, s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
 )
 
 func glyph(path string) *ui.SVG {
@@ -108,81 +109,73 @@ func (v *View) sidebar() {
 			ui.Column().Style(wide, s.Gap(2)).Children(func() {
 				ui.Dynamic(func() {
 					b := v.state.Box.Get()
-					for _, ac := range v.state.Config.Get().Accounts {
+					for i, ac := range v.state.Config.Get().Accounts {
 						current := ac.ID == b.Account.ID
 						open := v.state.Expanded[ac.ID]
 						if open == nil {
 							open = ui.NewSignal(current)
 							v.state.Expanded[ac.ID] = open
 						}
-						shown := open.Get()
-						accountLabel := accountAddress(ac)
-						ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
-							icon, label := collapsedIcon, "展开"
-							if shown {
-								icon, label = expandedIcon, "折叠"
+						accountLabel := accountName(ac)
+						account := ui.ButtonBase().Label(accountLabel).Tooltip(ac.Email).
+							Description(func() string {
+								if open.Get() {
+									return "收起文件夹"
+								}
+								return "展开文件夹"
+							}).
+							Style(sidebarNav, s.PaddingLeft(4)).
+							OnClick(func() { open.Set(!open.Peek()) })
+						if i > 0 {
+							account.Style(s.MarginTop(6))
+						}
+						account.Children(func() {
+							name := ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold))
+							if current {
+								name.Style(s.TextColor(s.Palette.Accent))
 							}
-							ui.Button("").Label(label+accountLabel).Tooltip(label+"文件夹").Style(flat, s.Width(26), s.PaddingX(4)).OnClick(func() { open.Set(!shown) }).Children(func() { ui.Icon(icon) })
-							btn := ui.Button("").Label(accountLabel).Style(flat, grow, s.Justify(s.Start), s.PaddingX(4), s.Height(36)).Tooltip(ac.Email).Disabled(v.state.Locked).OnClick(func() {
-								if v.actions.OpenFolder != nil {
-									v.actions.OpenFolder(ac, "INBOX")
+							ui.Icon(func() *ui.SVG {
+								if open.Get() {
+									return expandedIcon
 								}
-							})
-							btn.Children(func() {
-								name := ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold))
-								if current {
-									name.Style(s.TextColor(s.Palette.Accent))
-								}
-							})
-							btn.ContextMenu(func(menu *ui.Menu) {
-								menu.Item("刷新邮箱").OnClick(func() {
-									if v.actions.RefreshAccount != nil {
-										v.actions.RefreshAccount(ac)
-									}
-								})
-								menu.Item("管理此账号").OnClick(func() {
-									if v.actions.OpenAccounts != nil {
-										v.actions.OpenAccounts(ac.ID)
-									}
-								})
-							})
+								return collapsedIcon
+							}).Style(v.muted(), s.NoShrink(true))
 						})
-						if !shown {
-							continue
-						}
-						var fs []mc.Folder
-						if v.actions.Folders != nil {
-							fs = v.actions.Folders(ac.ID)
-						}
-						if current {
-							fs = b.Folders
-						}
-						if len(fs) == 0 {
-							fs = []mc.Folder{{Name: "INBOX", Selectable: true}}
-						}
-						labels := FolderLabels(fs)
-						for _, f := range fs {
-							name := labels[f.Name]
-							icon := folderIcons[name]
-							if icon == nil {
-								icon = folderIcon
+						ui.Show(open.Get, func() {
+							var fs []mc.Folder
+							if v.actions.Folders != nil {
+								fs = v.actions.Folders(ac.ID)
 							}
-							el := ui.Button("").Label(name).Tooltip(f.Name).Style(nav, s.PaddingLeft(18)).Disabled(v.state.Locked).OnClick(func() {
-								if v.actions.OpenFolder != nil {
-									v.actions.OpenFolder(ac, f.Name)
-								}
-							})
-							if current && f.Name == b.Folder {
-								el.Style(active)
+							if current {
+								fs = b.Folders
 							}
-							el.Children(func() {
-								ui.Icon(icon).Style(s.FontSize(17))
-								ui.Text(name).Style(grow, s.MaxLines(1))
-								if f.CountKnown && f.Unseen > 0 {
-									ui.Text(fmt.Sprint(f.Unseen)).Style(s.FontSize(12), s.FontWeight(s.Bold)).Tooltip("上次同步时的未读数量")
+							if len(fs) == 0 {
+								fs = []mc.Folder{{Name: "INBOX", Selectable: true}}
+							}
+							labels := FolderLabels(fs)
+							for _, f := range fs {
+								name := labels[f.Name]
+								icon := folderIcons[name]
+								if icon == nil {
+									icon = folderIcon
 								}
-							})
-						}
+								el := ui.ButtonBase().Label(name).Tooltip(f.Name).Style(sidebarNav, s.PaddingLeft(18)).Disabled(v.state.Locked).OnClick(func() {
+									if v.actions.OpenFolder != nil {
+										v.actions.OpenFolder(ac, f.Name)
+									}
+								})
+								if current && f.Name == b.Folder {
+									el.Style(selectedNav)
+								}
+								el.Children(func() {
+									ui.Icon(icon).Style(s.FontSize(16))
+									ui.Text(name).Style(grow, s.MaxLines(1))
+									if f.CountKnown && f.Unseen > 0 {
+										ui.Text(fmt.Sprint(f.Unseen)).Style(s.FontSize(12), s.FontWeight(s.Bold)).Tooltip("上次同步时的未读数量")
+									}
+								})
+							}
+						})
 					}
 				})
 			})
@@ -218,22 +211,25 @@ func ListDate(date, now time.Time) string {
 	}
 }
 
+var refreshRowStyle = s.Of(
+	wide, s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
+	ui.Animate(&ui.Transition{
+		Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseInOut},
+		ExitDuration: 140 * time.Millisecond,
+	}),
+	s.Enter(s.Collapse(true), s.Opacity(0)),
+	s.Exit(s.Collapse(true), s.Opacity(0)),
+)
+
 func (v *View) messageList() {
 	ui.Column().Disabled(v.state.Locked).Style(full, s.Padding(12), s.Gap(10)).Children(func() {
-		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(func() string {
-				b := v.state.Box.Get()
-				if name := FolderLabels(b.Folders)[b.Folder]; name != "" {
-					return name
-				}
-				return FolderName(mc.Folder{Name: b.Folder})
-			}).Style(v.heading(), grow, s.MaxLines(1)).TooltipTruncated()
-			iconAction(refreshIcon, "刷新").Tooltip("刷新 (Ctrl + R)").OnClick(func() {
-				if v.actions.Sync != nil {
-					v.actions.Sync(false)
-				}
-			})
-		})
+		ui.Text(func() string {
+			b := v.state.Box.Get()
+			if name := FolderLabels(b.Folders)[b.Folder]; name != "" {
+				return name
+			}
+			return FolderName(mc.Folder{Name: b.Folder})
+		}).Style(v.heading(), line).TooltipTruncated()
 		ui.SearchField(v.state.Query).Placeholder("搜索已缓存邮件的主题、地址和正文").Label("搜索已缓存邮件").
 			Tooltip("匹配当前文件夹全部已缓存邮件的主题、发件人、收件人、抄送和已缓存正文。不访问网络，最多显示最新 200 封。").
 			Style(wide).OnChange(func() {
@@ -249,48 +245,59 @@ func (v *View) messageList() {
 			return b.Rows()
 		}, func(_, _ []Row) bool { return false })
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
-		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
-			ui.Text(func() string { return v.listEmptyText() }).Style(v.muted(), s.Padding(10))
-			ui.Show(func() bool { return v.listEmptyHint() != "" }, func() {
-				ui.Text(func() string { return v.listEmptyHint() }).Style(v.muted(), s.PaddingLeft(10), s.PaddingRight(10), s.PaddingBottom(10))
+		refreshing := ui.NewMemo(func() bool { return !searching.Get() && v.state.RefreshRequest.Get() != 0 })
+		// An ancestor can observe overscroll without replacing the virtual list's
+		// own scroll handler, including when there are no rows to scroll.
+		ui.Column().Style(wide, grow).OnScroll(v.refreshOnScroll()).Children(func() {
+			ui.Show(refreshing.Get, func() {
+				ui.Row().Style(refreshRowStyle).Children(func() {
+					ui.Spinner().Label("正在刷新邮件…").Style(v.font(12), s.TextColor(s.Palette.Accent))
+					ui.Text("正在刷新邮件…").AccessHidden(true).Style(v.muted())
+				})
 			})
-		})
-		ui.Dynamic(func() {
-			comfortable := v.state.Density.Get() == DensityComfortable
-			rowHeight := float32(68)
-			if comfortable {
-				rowHeight = 86
-			}
-			rowHeight *= TextSizeScale(v.state.TextSize.Get())
-			scroll := v.state.ListScroll
-			if searching.Get() {
-				scroll = v.state.SearchScroll
-			}
-			ui.List(rows.Get, func(r Row) Key { return r.Key }, func(r Row, item ui.ListRow) { v.messageRow(r, item, comfortable) }).
-				Select(v.state.Chosen).MenuKeepsSelection().RowHeight(rowHeight).
-				NearEnd(8).
-				EndReached(func(int) {
-					if searching.Get() || v.state.Locked.Peek() {
-						return
-					}
-					b := v.state.Box.Peek()
-					if !b.More || v.state.MoreLoading.Peek() || v.state.MoreError.Get() != "" {
-						return
-					}
-					if v.actions.Sync != nil {
-						v.actions.Sync(true)
-					}
-				}).
-				RowLabel(func(r Row) string {
-					name := r.From + " " + r.Subject
-					if r.HasAttachments {
-						name += " 含附件"
-					}
-					if r.Cached {
-						name += " 可离线阅读"
-					}
-					return name
-				}).Label("邮件列表").Style(wide, grow).TrackScroll(scroll)
+			ui.Show(func() bool { return !refreshing.Get() && len(rows.Get()) == 0 }, func() {
+				ui.Text(func() string { return v.listEmptyText() }).Style(v.muted(), s.Padding(10))
+				ui.Show(func() bool { return v.listEmptyHint() != "" }, func() {
+					ui.Text(func() string { return v.listEmptyHint() }).Style(v.muted(), s.PaddingLeft(10), s.PaddingRight(10), s.PaddingBottom(10))
+				})
+			})
+			ui.Dynamic(func() {
+				comfortable := v.state.Density.Get() == DensityComfortable
+				rowHeight := float32(68)
+				if comfortable {
+					rowHeight = 86
+				}
+				rowHeight *= TextSizeScale(v.state.TextSize.Get())
+				scroll := v.state.ListScroll
+				if searching.Get() {
+					scroll = v.state.SearchScroll
+				}
+				ui.List(rows.Get, func(r Row) Key { return r.Key }, func(r Row, item ui.ListRow) { v.messageRow(r, item, comfortable) }).
+					Select(v.state.Chosen).MenuKeepsSelection().RowHeight(rowHeight).
+					NearEnd(8).
+					EndReached(func(int) {
+						if searching.Get() || v.state.Locked.Peek() {
+							return
+						}
+						b := v.state.Box.Peek()
+						if !b.More || v.state.MoreLoading.Peek() || v.state.MoreError.Peek() != "" {
+							return
+						}
+						if v.actions.Sync != nil {
+							v.actions.Sync(true)
+						}
+					}).
+					RowLabel(func(r Row) string {
+						name := r.From + " " + r.Subject
+						if r.HasAttachments {
+							name += " 含附件"
+						}
+						if r.Cached {
+							name += " 可离线阅读"
+						}
+						return name
+					}).Label("邮件列表").Style(wide, grow).TrackScroll(scroll)
+			})
 		})
 		ui.Divider()
 		ui.Row().Style(wide, s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -319,6 +326,38 @@ func (v *View) messageList() {
 			})
 		})
 	})
+}
+
+func (v *View) refreshOnScroll() func(ui.ScrollEvent) bool {
+	clock := ui.Current()
+	var refreshed bool
+	var lastWheel time.Time
+	return func(ev ui.ScrollEvent) bool {
+		if ev.Phase == ui.ScrollBegan {
+			refreshed = false
+		}
+		if ev.DY >= min(ev.DX, -ev.DX) || ev.Momentum || ev.Mods != 0 ||
+			v.state.Search.Peek() != nil || v.state.Locked.Peek() || v.state.ListScroll.Y() > 0 ||
+			v.actions.Sync == nil {
+			return false
+		}
+		if ev.Phase == ui.ScrollNoPhase {
+			// A wheel or a touchpad without phases may emit a burst of events.
+			now := clock.Now()
+			continuing := now.Sub(lastWheel) < 300*time.Millisecond
+			lastWheel = now
+			if continuing {
+				return false
+			}
+		} else {
+			if refreshed {
+				return false
+			}
+			refreshed = true
+		}
+		v.actions.Sync(false)
+		return false
+	}
 }
 
 func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool) {

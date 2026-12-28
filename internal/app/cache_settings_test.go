@@ -312,7 +312,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	// A new message in the current folder must not be fetched in the
 	// background any more.
 	imapmock.Append(t, u, "INBOX", "Second", "Second body")
-	cacheClick(t, tt, "刷新")
+	tt.KeyPress(ui.Ctrl, ui.KeyR)
 	waitUI(t, tt, "new mail listed", func() bool {
 		b := a.Box.Peek()
 		return b != nil && len(b.Items) == 2 && b.Items[0].Subject == "Second" && !b.Items[0].Cached

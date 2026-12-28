@@ -50,7 +50,6 @@ type Actions struct {
 	RetryArchive     func()
 	SaveAttachment   func(mc.Attachment)
 	OpenFolder       func(mc.Account, string)
-	RefreshAccount   func(mc.Account)
 	OpenSettings     func()
 	OpenAccounts     func(string)
 	AddAccount       func()

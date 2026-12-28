@@ -283,8 +283,10 @@ func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
 		t.Fatal("new mail must start from the inbox's account", opened)
 	}
 	// Browsing another mailbox in the main window must not touch the draft.
-	if err := tt.Click("b@example.org"); err != nil {
-		t.Fatal(err, tt.Texts())
+	for _, label := range []string{"甲邮箱", "乙邮箱", "收件箱"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
 	}
 	waitUI(t, tt, "main inbox should switch to the other account", func() bool { return a.Box.Peek().Account.ID == acB.ID })
 	waitUI(t, tt, "failed sync should settle", func() bool { return !a.Locked.Peek() })

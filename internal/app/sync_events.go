@@ -46,6 +46,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 				return
 			}
 			if a.showFolder(current, folder, a.directories[current.ID], items, more) {
+				a.finishRefresh(e.RefreshID)
 				if loadMore {
 					a.MoreLoading.Set(false)
 				}
@@ -75,6 +76,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			if box.Account.ID != ac.ID || box.Folder != folder {
 				return
 			}
+			a.finishRefresh(e.RefreshID)
 			detail := err.Error()
 			if folderListErr != nil && !strings.Contains(detail, folderListErr.Error()) {
 				detail += "；" + folderListFailureText(folderListErr)
@@ -90,6 +92,12 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		})
 	case mailsync.PrefetchEvent:
 		a.postSyncUI(func() { a.applyPrefetch(e) })
+	}
+}
+
+func (a *app) finishRefresh(id uint64) {
+	if id != 0 && a.RefreshRequest.Peek() == id {
+		a.RefreshRequest.Set(0)
 	}
 }
 

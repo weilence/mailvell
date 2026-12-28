@@ -47,7 +47,7 @@ func TestQuickSetupDuplicate(t *testing.T) {
 		t.Fatal(st.Texts(), a.Status.Peek())
 	}
 	click(st, "取消")
-	if a.NewAccountEditor != nil || h.count() != 1 || st.HasText("新邮箱") || !tt.HasText("test@163.com") {
+	if a.NewAccountEditor != nil || h.count() != 1 || st.HasText("新邮箱") || !tt.HasExactText("Test") {
 		t.Fatal("cancel should discard only the draft and keep the mail view intact")
 	}
 	checkClean(t, tt, st)
@@ -216,17 +216,8 @@ func TestSettingsAccountContext(t *testing.T) {
 			t.Fatal(err, target.Texts())
 		}
 	}
-	// The account menu opens account management for the account it belongs
-	// to, even when that is not the account open in the inbox.
-	openAccountMenu(t, tt, "side@example.org")
-	if got := strings.Join(tt.Menu(), ","); got != "刷新邮箱,管理此账号" {
-		t.Fatal(got)
-	}
-	if err := tt.ChooseMenuItem("管理此账号"); err != nil {
-		t.Fatal(err)
-	}
-	stt := h.lastTester()
-	accountsWin := h.last()
+	accountsWin, stt := openAccountsWindow(t, tt, h)
+	click(stt, "副邮箱")
 	if a.SettingsID.Peek() != side.ID || accountsWin.spec.title != "Mailvell 账号管理" ||
 		accountsWin.spec.parent != h.main || accountsWin.spec.modal || accountsWin.spec.frameless != customTitleBar {
 		t.Fatal(a.SettingsID.Peek(), accountsWin.spec.title, accountsWin.spec.parent, accountsWin.spec.modal)
@@ -367,7 +358,7 @@ func TestSettingsAccountContext(t *testing.T) {
 		next.Identities[1].Email != "side-alias@example.net" || next.Identities[1].AccountID != side.ID {
 		t.Fatal("edited identity not stored", err, next.Identities)
 	}
-	if !tt.HasText("main@example.org") || tt.HasText("主邮箱") || a.Box.Peek().Account.ID != main.ID {
+	if !tt.HasExactText("主邮箱") || tt.HasExactText("main@example.org") || a.Box.Peek().Account.ID != main.ID {
 		t.Fatal("settings and identity editing must leave the main account unchanged")
 	}
 	accountsWin.Close()
@@ -375,30 +366,6 @@ func TestSettingsAccountContext(t *testing.T) {
 		t.Fatal("完成 should close the account management window")
 	}
 	checkClean(t, tt, stt)
-}
-
-func TestAccountMenuRefresh(t *testing.T) {
-	first := mc.Account{ID: "a", Name: "甲邮箱", Email: "a@example.org"}
-	second := mc.Account{ID: "b", Name: "乙邮箱", Email: "b@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{first, second}})
-	defer a.stopSync()
-	a.Box.Set(&mailbox{Account: first, Folder: "INBOX"})
-	tt := ui.NewTester(a.view, 1080, 700)
-	openAccountMenu(t, tt, "b@example.org")
-	if err := tt.ChooseMenuItem("刷新邮箱"); err != nil {
-		t.Fatal(err)
-	}
-	if a.Box.Peek().Account.ID != second.ID {
-		t.Fatal("refresh should open the selected account", a.Box.Peek().Account.ID)
-	}
-	// The synthetic account has no server settings, so sync fails at
-	// validation; the UI must not stay locked behind a stopped request.
-	waitUI(t, tt, "refresh failure", func() bool {
-		return !a.Locked.Peek() && strings.Contains(a.Status.Peek(), "同步失败")
-	})
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
-	}
 }
 
 func TestOAuthAccountEditor(t *testing.T) {

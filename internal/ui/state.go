@@ -355,6 +355,7 @@ type State struct {
 	Picked               *ui.Signal[*mc.Summary]
 	Authorizing          *ui.Signal[bool]
 	Locked               *ui.Signal[bool]
+	RefreshRequest       *ui.Signal[uint64]
 	MoreLoading          *ui.Signal[bool]
 	MoreError            *ui.Signal[string]
 	Pending              *ui.Signal[bool]
@@ -394,6 +395,7 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		Picked:               ui.NewSignal[*mc.Summary](nil),
 		Authorizing:          ui.NewSignal(false),
 		Locked:               ui.NewSignal(false),
+		RefreshRequest:       ui.NewSignal(uint64(0)),
 		MoreLoading:          ui.NewSignal(false),
 		MoreError:            ui.NewSignal(""),
 		Pending:              ui.NewSignal(false),

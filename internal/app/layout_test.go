@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -10,18 +11,46 @@ import (
 
 func TestLayoutRestart(t *testing.T) {
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
-	cfg := mc.Config{Accounts: []mc.Account{{ID: "work", Name: "工作"}, {ID: "home", Name: "个人"}}}
+	cfg := mc.Config{Accounts: []mc.Account{{ID: "work", Name: "工作", Email: "work@example.org"}, {ID: "home", Email: "home@example.org"}}}
 	a := newApp(st, cfg)
 	a.directories["home"] = []mc.Folder{{Name: "Personal", Selectable: true}}
 	tt := ui.NewTester(a.view, 1280, 820)
-	if err := tt.Click("展开个人"); err != nil {
-		t.Fatal(err)
+	work, hasWork := tt.AccessByRole(ui.RoleButton, "工作")
+	home, hasHome := tt.AccessByRole(ui.RoleButton, "home@example.org")
+	if !hasWork || !hasHome || tt.HasExactText("work@example.org") || !strings.HasSuffix(home.Description, "展开文件夹") {
+		t.Fatal(tt.Texts(), work, home)
 	}
-	if !tt.HasText("Personal") || !tt.HasText("折叠工作") || a.Box.Peek().Account.ID != "work" || a.cancel != nil {
+	tt.SetSystemMenus(true)
+	tt.RightClickAt(work.Bounds.Center())
+	if len(tt.Menu()) != 0 {
+		t.Fatal(tt.Menu())
+	}
+	name, arrow := home.Bounds.Center(), home.Bounds.Center()
+	name.X = home.Bounds.X + 12
+	arrow.X = home.Bounds.X + home.Bounds.W - 12
+	tt.ClickAt(name)
+	expanded, _ := tt.AccessByRole(ui.RoleButton, home.Name)
+	if !tt.HasText("Personal") || expanded.ID != home.ID || !strings.HasSuffix(expanded.Description, "收起文件夹") {
+		t.Fatal(tt.Texts(), expanded)
+	}
+	tt.ClickAt(arrow)
+	if tt.HasText("Personal") {
 		t.Fatal(tt.Texts())
 	}
-	if err := tt.Click("折叠工作"); err != nil || !tt.HasText("Personal") || !tt.HasText("展开工作") {
+	if err := tt.Focus(home.Name); err != nil {
+		t.Fatal(err)
+	}
+	tt.KeyPress(0, ui.KeySpace)
+	tt.KeyUp(0, ui.KeySpace)
+	if err := tt.Click("工作"); err != nil || !tt.HasText("Personal") {
 		t.Fatal(err, tt.Texts())
+	}
+	collapsed, _ := tt.AccessByRole(ui.RoleButton, work.Name)
+	if !strings.HasSuffix(collapsed.Description, "展开文件夹") {
+		t.Fatal(collapsed)
+	}
+	if a.Box.Peek().Account.ID != "work" || a.cancel != nil {
+		t.Fatal("toggling folders changed the open mailbox")
 	}
 	for _, label := range []string{"邮箱导航宽度", "邮件列表宽度"} {
 		rect, ok := tt.Find(label)

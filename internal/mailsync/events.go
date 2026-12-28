@@ -31,6 +31,7 @@ type FolderUpdateEvent struct {
 	Items         []mc.Summary
 	More          bool
 	LoadMore      bool
+	RefreshID     uint64
 	FolderListErr error
 }
 
@@ -40,6 +41,7 @@ type FolderErrorEvent struct {
 	Folder        string
 	Err           error
 	LoadMore      bool
+	RefreshID     uint64
 	FolderListErr error
 }
 

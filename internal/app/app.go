@@ -33,6 +33,7 @@ type app struct {
 	cache            map[[2]string]*mailbox
 	folderRevision   map[[2]string]uint64
 	syncs            *mailsync.Coordinator
+	refreshSerial    uint64
 	cacheQueue       []string
 	cacheSaving      bool
 	cacheUsageSerial int
@@ -126,7 +127,6 @@ func (a *app) actions() view.Actions {
 		RetryArchive:     a.retryArchive,
 		SaveAttachment:   a.saveFile,
 		OpenFolder:       a.open,
-		RefreshAccount:   a.refreshAccount,
 		OpenSettings:     a.openSettings,
 		OpenAccounts:     a.openAccounts,
 		AddAccount:       a.newAccount,
@@ -307,7 +307,7 @@ func (a *app) start() {
 			}
 			b := *a.Box.Peek()
 			if b.Account.ID != "" {
-				a.openNow(b.Account, b.Folder, false)
+				a.openNow(b.Account, b.Folder)
 			}
 		}
 		a.kickQueue()

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -515,9 +516,7 @@ func TestQueuePermanentFailureThroughView(t *testing.T) {
 		t.Fatal("unsupported move crossed to the wrong folder", archive)
 	}
 	// A refresh skips failed operations instead of retrying them silently.
-	if err := tt.Click("刷新"); err != nil {
-		t.Fatal(err, tt.Texts())
-	}
+	tt.KeyPress(ui.Ctrl, ui.KeyR)
 	uitest.Wait(t, tt, "refresh keeps the permanent failure", func() bool {
 		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())

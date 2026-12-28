@@ -7,18 +7,14 @@ import (
 	"github.com/weilence/mailvell/internal/mailsync"
 )
 
-func (a *app) open(ac mc.Account, folder string) { a.openFolder(ac, folder, false) }
-
-func (a *app) openForced(ac mc.Account, folder string) { a.openFolder(ac, folder, true) }
-
-func (a *app) openFolder(ac mc.Account, folder string, force bool) {
+func (a *app) open(ac mc.Account, folder string) {
 	if a.Locked.Peek() {
 		return
 	}
-	a.openNow(ac, folder, force)
+	a.openNow(ac, folder)
 }
 
-func (a *app) openNow(ac mc.Account, folder string, force bool) {
+func (a *app) openNow(ac mc.Account, folder string) {
 	a.stop()
 	if expanded := a.Expanded[ac.ID]; expanded != nil {
 		expanded.Set(true)
@@ -43,6 +39,7 @@ func (a *app) openNow(ac mc.Account, folder string, force bool) {
 	a.Picked.Set(nil)
 	a.clearSearch()
 	a.Query.Set("")
+	a.RefreshRequest.Set(0)
 	a.MoreLoading.Set(false)
 	a.MoreError.Set("")
 	a.Box.Set(b)
@@ -63,7 +60,7 @@ func (a *app) openNow(ac mc.Account, folder string, force bool) {
 		}
 		a.syncs.SetSelected(ac.ID, folder)
 	}
-	a.requestFolderSync(ac, folder, force)
+	a.requestFolderSync(ac, folder, false)
 }
 
 func (a *app) publish(b *mailbox) {
@@ -79,7 +76,7 @@ func (a *app) publish(b *mailbox) {
 
 func (a *app) sync(more bool) {
 	b := *a.Box.Peek()
-	if b.Account.ID == "" || a.Locked.Peek() || a.syncs == nil {
+	if b.Account.ID == "" || b.Folder == "" || a.Locked.Peek() || a.syncs == nil {
 		return
 	}
 	if more && (!b.More || a.MoreLoading.Peek()) {
@@ -95,8 +92,15 @@ func (a *app) sync(more bool) {
 		})
 		return
 	}
+	if a.syncs.Stopped() {
+		return
+	}
+	a.refreshSerial++
+	a.RefreshRequest.Set(a.refreshSerial)
 	a.setStatus(statusSyncing, "同步…")
-	a.requestFolderSync(b.Account, b.Folder, true)
+	a.syncs.Request(b.Account.ID, b.Folder, mailsync.Request{
+		Force: true, FoldersForce: true, Keep: len(b.Items), Priority: 3, RefreshID: a.refreshSerial,
+	})
 }
 
 // Read just the sidebar before creating the window. Message pages still
