@@ -116,3 +116,24 @@ func TestNavigationRequiresDocumentLinkAndGesture(t *testing.T) {
 		}
 	}
 }
+
+func TestDarkThemeMailCanvas(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		light bool
+	}{
+		{`<body style="background:#fff">Hello`, true},
+		{`<table bgcolor="#FFFFFF"><tr><td>Hello</td></tr></table>`, true},
+		{`<style>.mail { background-color: #f7f8fa !important }</style><div class="mail">Hello</div>`, true},
+		{`<div style="padding:2px; BACKGROUND: rgb(255, 255, 255)">Hello</div>`, true},
+		{`<div style="background:white"><p style="color:navy">Hello</p></div>`, true},
+		{`<div style="background:#000">Hello</div>`, false},
+		{`<div style="background:#ffffff00">Hello</div>`, false},
+		{`<a style="background:white;color:black">Hello</a>`, false},
+	} {
+		doc, err := Render(tc.raw, nil, false, true)
+		if err != nil || strings.Contains(doc.HTML, "color-scheme:light") != tc.light || !strings.Contains(doc.HTML, "Hello") {
+			t.Errorf("unexpected defaults for %s: %v", tc.raw, err)
+		}
+	}
+}

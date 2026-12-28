@@ -9,6 +9,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	_ "github.com/emersion/go-message/charset" // Register MIME charset decoders for all message parts.
 	messagemail "github.com/emersion/go-message/mail"
 	"golang.org/x/net/html"
 )
@@ -26,32 +27,33 @@ func DecodeMessage(s Summary, raw []byte) (Message, error) {
 }
 
 func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (Message, error) {
-	v := Message{Summary: s}
+	raw, err := c.PeekRaw(ctx, a, folder, s)
+	if err != nil {
+		return Message{Summary: s}, err
+	}
+	v, err := DecodeMessage(s, raw)
+	v.Raw = raw
+	return v, err
+}
+
+// PeekRaw retrieves the original MIME without decoding or marking it read.
+func (c Client) PeekRaw(ctx context.Context, a Account, folder string, s Summary) ([]byte, error) {
 	if s.Size > MaxMessageSize {
-		return v, errors.New("message exceeds the 25 MiB preview limit")
+		return nil, errors.New("message exceeds the 25 MiB preview limit")
 	}
 	cl, err := c.connect(ctx, a)
 	if err != nil {
-		return v, err
+		return nil, err
 	}
 	defer cl.Close()
 	sel, err := cl.Select(folder, &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
-		return v, err
+		return nil, err
 	}
 	if s.UID == 0 || s.Validity == 0 || sel.UIDValidity != s.Validity {
-		return v, errors.New("mailbox changed; refresh the message list")
+		return nil, errors.New("mailbox changed; refresh the message list")
 	}
-	raw, err := fetchRaw(cl, s, MaxMessageSize)
-	if err != nil {
-		return v, err
-	}
-	v, err = DecodeMessage(s, raw)
-	v.Raw = raw
-	if err != nil {
-		return v, err
-	}
-	return v, nil
+	return fetchRaw(cl, s, MaxMessageSize)
 }
 
 func parseBody(raw []byte) (string, string, map[string][]byte, []Attachment, error) {

@@ -51,6 +51,7 @@ func (h *Headless) Close() {
 	a.stopSync()
 	a.stopQueue()
 	a.stopDrafts()
+	a.imageWrites.Wait()
 }
 
 // UpdateConfig applies a committed configuration on the UI thread.

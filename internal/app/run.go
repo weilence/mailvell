@@ -34,6 +34,7 @@ func Run() {
 		log.Printf("mail cache unavailable: %v", cacheErr)
 	} else {
 		defer a.disk.Close()
+		defer a.imageWrites.Wait()
 		a.applyCacheLimits()
 		if trimErr := a.disk.Trim(context.Background()); trimErr != nil {
 			log.Printf("trim mail cache: %v", trimErr)

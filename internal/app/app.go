@@ -23,6 +23,8 @@ type app struct {
 	directories      map[string][]mc.Folder
 	disk             *mailcache.Cache
 	diskFailure      bool
+	imageWrites      sync.WaitGroup
+	copySerial       int
 	store            mc.Store
 	client           mc.Client
 	searchSerial     int
@@ -126,8 +128,10 @@ func (a *app) actions() view.Actions {
 		AbandonQueue:     a.abandonQueue,
 		RetryArchive:     a.retryArchive,
 		SaveAttachment:   a.saveFile,
+		CopyMIME:         a.copyMIME,
 		NewHTMLView:      a.newHTMLView,
 		SetImageSender:   a.setImageSender,
+		GrantImages:      a.grantImages,
 		SaveImageProxy:   a.saveImageProxy,
 		OpenFolder:       a.open,
 		OpenSettings:     a.openSettings,

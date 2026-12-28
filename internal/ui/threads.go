@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -117,6 +118,43 @@ func threadFor(groups [][]Row, key Key) []Row {
 	return nil
 }
 
+// The mailbox and the thread summary keep their inbox order. Only the
+// individual messages are presented in chronological order.
+func chronological(group []Row) []Row {
+	rows := slices.Clone(group)
+	slices.SortFunc(rows, func(a, b Row) int {
+		if n := a.Date.Compare(b.Date); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.Key.UID, b.Key.UID)
+	})
+	return rows
+}
+
+// The smallest UID stays stable when new replies arrive.
+func threadKey(group []Row) Key {
+	key := group[0].Key
+	for _, r := range group[1:] {
+		if r.Key.UID < key.UID {
+			key = r.Key
+		}
+	}
+	return key
+}
+
+func (v *View) threadTarget(group []Row) Key {
+	rows := chronological(group)
+	for _, r := range rows {
+		if !r.Seen {
+			return r.Key
+		}
+	}
+	if last, ok := v.threadResume[threadKey(group)]; ok && slices.Contains(group[0].Members, last) {
+		return last
+	}
+	return rows[len(rows)-1].Key
+}
+
 func threadRows(groups [][]Row, isExpanded func(Key) bool) []Row {
 	rows := make([]Row, 0, len(groups))
 	for _, group := range groups {
@@ -124,7 +162,7 @@ func threadRows(groups [][]Row, isExpanded func(Key) bool) []Row {
 		head.Expanded = slices.ContainsFunc(head.Members, isExpanded)
 		rows = append(rows, head)
 		if head.Expanded {
-			for i, member := range group {
+			for i, member := range chronological(group) {
 				rows = append(rows, Row{Summary: member.Summary, Key: member.Key, Child: true, LastChild: i == len(group)-1})
 			}
 		}

@@ -81,7 +81,7 @@ func TestMessageListRefreshOnScroll(t *testing.T) {
 	}
 }
 
-func TestRefreshRowTransition(t *testing.T) {
+func TestRefreshKeepsListInPlace(t *testing.T) {
 	box := &Mailbox{
 		Account: mc.Account{ID: "test"}, Folder: "INBOX",
 		Items: []mc.Summary{{UID: 1, Subject: "已加载邮件"}},
@@ -106,24 +106,16 @@ func TestRefreshRowTransition(t *testing.T) {
 			before := list()
 			tt.Scroll(before.Center(), 0, -40)
 			tt.Advance(80 * time.Millisecond)
-			midEnter := list().Y - before.Y
+			if state.RefreshRequest.Peek() == 0 || list() != before {
+				t.Fatal("refresh did not start in place", tt.Texts())
+			}
 			tt.Advance(120 * time.Millisecond)
-			expanded := list().Y - before.Y
-			if expanded != 30 || !tt.HasExactText("正在刷新邮件…") {
-				t.Fatal(expanded, tt.Texts())
+			if list() != before || tt.HasExactText("正在刷新邮件…") {
+				t.Fatal("refresh moved list", tt.Texts())
 			}
 			state.RefreshRequest.Set(0)
 			tt.Frame()
-			tt.Advance(60 * time.Millisecond)
-			midExit := list().Y - before.Y
-			tt.Advance(100 * time.Millisecond)
-			if reducedMotion {
-				if midEnter != expanded || midExit != 0 {
-					t.Fatal("reduced motion should skip the layout transition", midEnter, midExit)
-				}
-			} else if midEnter <= 0 || midEnter >= expanded || midExit <= 0 || midExit >= expanded {
-				t.Fatal("refresh row should change height gradually", midEnter, midExit)
-			}
+			tt.Advance(160 * time.Millisecond)
 			if list() != before || tt.HasExactText("正在刷新邮件…") || !tt.HasExactText("已加载邮件") {
 				t.Fatal(before, list(), tt.Texts())
 			}

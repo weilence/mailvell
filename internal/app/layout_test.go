@@ -77,6 +77,38 @@ func TestLayoutRestart(t *testing.T) {
 	}
 }
 
+func TestSyncDoesNotShiftInbox(t *testing.T) {
+	a := newApp(mc.Store{}, mc.Config{})
+	tt := ui.NewTester(a.view, 1080, 700)
+	defer tt.Close()
+	before, ok := tt.Find("写邮件")
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	check := func() {
+		t.Helper()
+		tt.Frame()
+		if after, ok := tt.Find("写邮件"); !ok || after != before {
+			t.Fatal("sync shifted layout", before, after)
+		}
+		if _, ok := tt.Find("同步通知"); ok || tt.HasText("待同步 1 项") || tt.HasText("待同步操作已完成") {
+			t.Fatal(tt.Texts())
+		}
+	}
+	a.QueuePending.Set(1)
+	a.setStatus(statusSyncing, "正在同步…")
+	check()
+	a.QueuePending.Set(0)
+	a.setStatus(statusPlain, "待同步操作已完成")
+	check()
+	a.SyncFailed.Set(true)
+	a.setStatus(statusSyncFailed, "同步失败")
+	check()
+	if !tt.HasText("同步未完成") || len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Texts(), tt.Untracked(), tt.StaticEffects())
+	}
+}
+
 func TestPendingNoticeSurvivesRefresh(t *testing.T) {
 	a := newApp(mc.Store{}, mc.Config{})
 	a.Pending.Set(true)

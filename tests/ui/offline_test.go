@@ -216,7 +216,7 @@ func TestOfflineQueueThroughView(t *testing.T) {
 		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
 		return ok && s.Seen && frame.MessageBody == "Local message" &&
-			frame.QueuePending == 1 && !frame.Locked
+			frame.QueuePending == 1 && !frame.Locked && tt.HasText("待同步 1 项")
 	})
 	if !tt.HasText("标为未读") || !tt.HasText("待同步 1 项") {
 		t.Fatal("missing optimistic seen state or queued status", tt.Texts())
@@ -288,7 +288,7 @@ func TestOfflineQueueThroughView(t *testing.T) {
 		_, hasProject := findSummary(items, "Project")
 		_, hasThird := findSummary(items, "Third")
 		return len(items) == 1 && !hasProject && !hasThird && frame.Chosen.UID == 0 &&
-			frame.QueuePending == 5 && lenQueue(t, a) == 5 && !frame.Locked
+			frame.QueuePending == 5 && lenQueue(t, a) == 5 && !frame.Locked && tt.HasText("待同步 5 项")
 	})
 	if !tt.HasText("待同步 5 项") || !tt.HasText("重试") {
 		t.Fatal("queued count or retry action missing", tt.Texts())
@@ -355,7 +355,7 @@ func TestOfflineQueueThroughView(t *testing.T) {
 		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
 		return err == nil && len(ops) == 0 && frame.QueuePending == 0 && frame.QueueFailed == 0 &&
-			!frame.Locked && tt.HasText("待同步操作已完成")
+			!frame.Locked && !tt.HasText("待同步 5 项") && !tt.HasText("重试")
 	})
 	serverInbox = inspectFolder(t, roots, target, "INBOX")
 	if len(serverInbox) != 1 {

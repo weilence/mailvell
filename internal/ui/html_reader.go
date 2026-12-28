@@ -12,16 +12,27 @@ import (
 	"github.com/weilence/mailvell/internal/mailhtml"
 )
 
-func (v *View) htmlPreview(k Key, m *mailcore.Message) {
+func (v *View) htmlPreview(k Key, m *mailcore.Message, images *ui.Signal[bool]) {
 	host := ui.Current()
-	once := ui.NewSignal(false)
+	// Keep the last layout while the replacement WebView loads its own
+	// document and images under the new permission policy.
+	initial := v.imageHeights[k]
+	if initial == 0 {
+		initial = 160
+	}
+	height := ui.NewSignal(initial)
+	ui.OnCleanup(func() {
+		if images.Peek() || m.RemoteImagesAllowed {
+			v.imageHeights[k] = height.Peek()
+		}
+	})
 	type options struct {
 		allow, dark bool
 		proxy       mailcore.ImageProxySettings
 	}
 	ui.DynamicOn(func() options {
 		cfg := v.state.Config.Get()
-		return options{once.Get() || cfg.AllowsRemoteImages(k.Box, m.Summary.From), host.Theme().Dark, cfg.EffectiveImageProxy()}
+		return options{m.RemoteImagesAllowed || images.Get() || cfg.AllowsRemoteImages(k.Box, m.Summary.From), host.Theme().Dark, cfg.EffectiveImageProxy()}
 	}, func(o options) {
 		invalidProxy := o.allow && o.proxy.Validate() != nil
 		allow := o.allow && !invalidProxy
@@ -31,26 +42,30 @@ func (v *View) htmlPreview(k Key, m *mailcore.Message) {
 				if invalidProxy {
 					ui.Text("图片代理配置不受支持，请在网络与代理中重新设置。").Style(v.muted())
 				} else if !allow {
-					v.remotePicturesNotice(k, m.Summary.From, func() { once.Set(true) })
+					v.remotePicturesNotice(k, m.Summary.From, func() {
+						if v.actions.GrantImages != nil {
+							v.actions.GrantImages(k)
+						}
+						images.Set(true)
+					})
 				}
 			}
 			web, err := v.actions.NewHTMLView(allow, o.proxy)
 			if err == nil && web != nil {
-				v.mountHTML(web, doc, m, o.dark)
+				v.mountHTML(web, doc, m, o.dark, height)
 				return
 			}
 		}
 		ui.Text("HTML 预览不可用，显示纯文本").Style(v.muted())
-		ui.Text(m.Body).Style(wide, v.font(16), s.LineHeight(1.5)).Selectable()
+		v.plainBody(m.Body)
 	})
 }
 
-func (v *View) mountHTML(web *mygo.WebView, doc mailhtml.Document, m *mailcore.Message, dark bool) {
+func (v *View) mountHTML(web *mygo.WebView, doc mailhtml.Document, m *mailcore.Message, dark bool, height *ui.Signal[float32]) {
 	host := ui.Current()
 	life, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(func() { cancel(); web.Destroy() })
 	page := web.Page()
-	height := ui.NewSignal(float32(160))
 	failed := ui.NewSignal(false)
 	ready := false
 	generation := 0
@@ -105,7 +120,7 @@ func (v *View) mountHTML(web *mygo.WebView, doc mailhtml.Document, m *mailcore.M
 	})
 	ui.Show(failed.Get, func() {
 		ui.Text("HTML 预览加载失败，显示纯文本").Style(v.muted())
-		ui.Text(m.Body).Style(wide, v.font(16), s.LineHeight(1.5)).Selectable()
+		v.plainBody(m.Body)
 	}, func() {
 		el := ui.WebView(web).Label("HTML 邮件正文").Style(wide, s.Height(height.Get))
 		size := el.Size()
@@ -149,7 +164,7 @@ func (v *View) remotePicturesNotice(k Key, from string, load func()) {
 		ui.Text("远程图片未加载").
 			Style(foreground, v.font(13), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(120))
 		ui.Button("加载图片").Style(actionStyle).
-			Tooltip("仅加载本封邮件的图片；可能访问图片所在的网络，图片服务器可能获知你的 IP 地址和阅读行为。").
+			Tooltip("记住这封邮件的图片授权，直到正文缓存被清除。每次打开时图片服务器都可能获知你的 IP 地址和阅读行为。").
 			OnClick(load)
 		if v.actions.SetImageSender != nil && mailcore.ImageSenderAddress(from) != "" {
 

@@ -25,10 +25,17 @@ var (
 type View struct {
 	state   *State
 	actions Actions
+
+	imageHeights map[Key]float32
+	threadResume map[Key]Key
 }
 
 func NewView(state *State, actions Actions) *View {
-	return &View{state: state, actions: actions}
+	return &View{
+		state: state, actions: actions,
+		imageHeights: make(map[Key]float32),
+		threadResume: make(map[Key]Key),
+	}
 }
 
 // font returns a text size that follows the user's font preference.
@@ -104,7 +111,6 @@ func (v *View) Root() {
 		if CustomTitleBar {
 			v.windowBar()
 		}
-		v.syncNotices()
 		v.inbox()
 	})
 }
@@ -115,70 +121,66 @@ func (v *View) syncNotices() {
 		if message == previous || message == "" || message == "就绪" ||
 			v.state.StatusKind.Peek() != StatusPlain || strings.HasSuffix(message, "…") ||
 			message == "已从本地读取" || message == "读取邮件完成" || strings.HasPrefix(message, "待同步 ") ||
+			message == "待同步操作已完成" || strings.HasPrefix(message, "已同步 ") ||
 			message == "已更新本地，等待同步" || strings.HasPrefix(message, "加载更早邮件失败") {
 			return
 		}
 		ctx.AddToast(ui.Toast{ID: "mail-operation", Title: message})
 	})
-	cacheUnavailable := v.actions.CacheAvailable != nil && !v.actions.CacheAvailable()
+	if v.actions.CacheAvailable != nil && !v.actions.CacheAvailable() {
+		ui.Text("本地缓存异常").Style(v.muted()).Tooltip("部分离线邮件或待归档副本可能无法读取")
+	}
+	ui.Show(v.state.SyncFailed.Get, func() {
+		ui.Text("同步未完成").Style(s.TextColor(s.Palette.Danger)).Tooltip("正在显示已有内容，请检查网络或账户设置后刷新")
+		ui.Show(func() bool { return v.state.StatusKind.Get() == StatusSyncFailed }, func() {
+			ui.Text(v.state.Status).Style(v.muted(), wide, s.MaxLines(2)).Tooltip(v.state.Status.Get).Selectable()
+		})
+	})
+	// A normal queued read or move needs no notification.
 	ui.Show(func() bool {
-		return cacheUnavailable || v.state.SyncFailed.Get() ||
-			v.state.QueuePending.Get()+v.state.QueueFailed.Get() > 0 || v.state.Pending.Get()
+		return v.state.QueueFailed.Get() > 0 || v.state.QueuePending.Get() > 0 && (v.state.QueueWait.Get() != "" || v.state.SyncFailed.Get())
 	}, func() {
-		ui.Row().Label("同步通知").Style(wide, s.Wrap(true), s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
-			if cacheUnavailable {
-				ui.Text("本地缓存异常").Style(v.muted()).Tooltip("部分离线邮件或待归档副本可能无法读取")
+		ui.Text(func() string {
+			pending, failed := v.state.QueuePending.Get(), v.state.QueueFailed.Get()
+			if failed > 0 {
+				text := fmt.Sprintf("%d 项操作未同步", failed)
+				if pending > 0 {
+					text = fmt.Sprintf("待同步 %d 项，%d 项未同步", pending, failed)
+				}
+				if reason := v.state.QueueReason.Get(); reason != "" {
+					text += "：" + reason
+				}
+				return text
 			}
-			ui.Show(v.state.SyncFailed.Get, func() {
-				ui.Text("同步未完成").Style(s.TextColor(s.Palette.Danger)).Tooltip("正在显示已有内容，请检查网络或账户设置后刷新")
+			return fmt.Sprintf("待同步 %d 项", pending)
+		}).Style(v.muted(), wide, s.MaxLines(2)).Tooltip(func() string {
+			if reason := v.state.QueueReason.Get(); reason != "" {
+				return reason
+			}
+			if wait := v.state.QueueWait.Get(); wait != "" {
+				return "尚未同步：" + wait
+			}
+			return "操作已保存到本地，正在等待同步"
+		})
+		ui.Button("重试").Disabled(v.state.Locked).Tooltip("立即重试待同步操作").OnClick(func() {
+			if v.actions.RetryQueue != nil {
+				v.actions.RetryQueue()
+			}
+		})
+		ui.Show(func() bool { return v.state.QueueFailed.Get() > 0 }, func() {
+			ui.Button("放弃未同步").Disabled(v.state.Locked).Tooltip("放弃未完成的待同步操作；放弃后刷新会显示服务器上的状态").OnClick(func() {
+				if v.actions.AbandonQueue != nil {
+					v.actions.AbandonQueue()
+				}
 			})
-			ui.Show(v.state.SyncFailed.Get, func() {
-				ui.Text(v.state.Status).Style(v.muted(), grow, s.MaxLines(2)).Selectable()
-			})
-			ui.Show(func() bool { return v.state.QueuePending.Get()+v.state.QueueFailed.Get() > 0 }, func() {
-				ui.Text(func() string {
-					pending, failed := v.state.QueuePending.Get(), v.state.QueueFailed.Get()
-					if failed > 0 {
-						text := fmt.Sprintf("%d 项操作未同步", failed)
-						if pending > 0 {
-							text = fmt.Sprintf("待同步 %d 项，%d 项未同步", pending, failed)
-						}
-						if reason := v.state.QueueReason.Get(); reason != "" {
-							text += "：" + reason
-						}
-						return text
-					}
-					return fmt.Sprintf("待同步 %d 项", pending)
-				}).Style(v.muted(), s.MaxWidth(420), s.MaxLines(2)).Tooltip(func() string {
-					if reason := v.state.QueueReason.Get(); reason != "" {
-						return reason
-					}
-					if wait := v.state.QueueWait.Get(); wait != "" {
-						return "尚未同步：" + wait
-					}
-					return "操作已保存到本地，正在等待同步"
-				})
-				ui.Button("重试").Disabled(v.state.Locked).Tooltip("立即重试待同步操作").OnClick(func() {
-					if v.actions.RetryQueue != nil {
-						v.actions.RetryQueue()
-					}
-				})
-				ui.Show(func() bool { return v.state.QueueFailed.Get() > 0 }, func() {
-					ui.Button("放弃未同步").Disabled(v.state.Locked).Tooltip("放弃未完成的待同步操作；放弃后刷新会显示服务器上的状态").OnClick(func() {
-						if v.actions.AbandonQueue != nil {
-							v.actions.AbandonQueue()
-						}
-					})
-				})
-			})
-			ui.Show(func() bool { return v.state.Pending.Get() }, func() {
-				ui.Text("已发送，归档待确认").Style(v.muted()).Tooltip("邮件已被 SMTP 接受，请勿重复发送")
-				ui.Button("仅重试归档").Disabled(v.state.Locked).OnClick(func() {
-					if v.actions.RetryArchive != nil {
-						v.actions.RetryArchive()
-					}
-				})
-			})
+		})
+	})
+	ui.Show(func() bool { return v.state.Pending.Get() }, func() {
+		ui.Text("已发送，归档待确认").Style(v.muted()).Tooltip("邮件已被 SMTP 接受，请勿重复发送")
+		ui.Button("仅重试归档").Disabled(v.state.Locked).OnClick(func() {
+			if v.actions.RetryArchive != nil {
+				v.actions.RetryArchive()
+			}
 		})
 	})
 }

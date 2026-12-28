@@ -95,7 +95,10 @@ func testInboxAction(t *testing.T, action string) {
 		if err := tt.ChooseMenuItem("标为已读"); err != nil {
 			t.Fatal(err, tt.Menu())
 		}
-		wait("待同步操作已完成")
+		uitest.Wait(t, tt, "mark read synchronized", func() bool {
+			frame := a.Snapshot()
+			return frame.Status == "待同步操作已完成" && frame.QueuePending == 0 && !frame.Locked
+		})
 		if a.Snapshot().Chosen != chosen || !tt.HasText("Local message") || slices.Contains(tt.Texts(), "1") {
 			t.Fatal("changed selection or stale unread count", tt.Texts())
 		}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
@@ -52,6 +53,28 @@ func (a *app) newHTMLView(allow bool, proxy mc.ImageProxySettings) (*mygo.WebVie
 		return nil, errors.New("native HTML preview is unavailable")
 	}
 	return mailhtml.NewView(a.mainWin.raw(), allow, proxy)
+}
+
+// Saving a decision must survive navigation without interrupting active reads.
+func (a *app) grantImages(k key) {
+	item, ok := a.locate(k)
+	const failed = "未能保存图片授权，仅本次打开有效"
+	if !ok || a.disk == nil {
+		a.setStatus(statusPlain, failed)
+		return
+	}
+	window, disk, account := myui.Current(), a.disk, a.Box.Peek().Account
+	a.imageWrites.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := disk.GrantImages(ctx, account, k.Folder, item); err != nil {
+			window.Post(func() {
+				if a.Chosen.Peek() == k {
+					a.setStatus(statusPlain, failed)
+				}
+			})
+		}
+	})
 }
 
 func (a *app) setImageSender(accountID, from string, allow bool) {

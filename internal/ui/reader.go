@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	s "github.com/egoist/mygo/style"
@@ -47,8 +48,10 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 	}, func(x, y selection) bool {
 		return x.key == y.key && x.found == y.found && x.item == y.item && slices.Equal(x.box.Folders, y.box.Folders)
 	})
+	// Changing a sender exception should only replace the HTML preview.
+	hasAccounts := ui.NewMemo(func() bool { return len(v.state.Config.Get().Accounts) > 0 })
 	ui.Dynamic(func() {
-		if len(v.state.Config.Get().Accounts) == 0 {
+		if !hasAccounts.Get() {
 			ui.Text("欢迎使用 Mailvell").Style(v.heading())
 			ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(v.muted(), wide)
 			ui.PrimaryButton("添加邮箱").OnClick(func() {
@@ -77,20 +80,28 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 				ui.Text(title(r.Subject)).Style(v.heading(), wide).Selectable()
 				v.singleMessageHeader(r)
 				ui.Divider()
-				v.messageContent(k, m)
+				v.messageContent(k, m, ui.NewSignal(false))
 				v.responseActions(size, b, r, m)
 			})
 		})
 	})
 }
 
-func (v *View) messageContent(k Key, m *mc.Message) {
+// Reserve one line while reading, but keep fast cache hits silent.
+// The timer belongs to this loading branch, including when a card folds.
+func (v *View) bodyLoadingNotice() {
+	label := ui.NewSignal("")
+	ui.OnCleanup(ui.Current().After(250*time.Millisecond, func() { label.Set("正在读取正文…") }))
+	ui.Text(label).Style(v.muted(), s.Height(func() float32 { return 22 * TextSizeScale(v.state.TextSize.Get()) }))
+}
+
+func (v *View) messageContent(k Key, m *mc.Message, images *ui.Signal[bool]) {
 	if m == nil {
 		ui.DynamicOn(func() bool {
 			return v.state.Chosen.Get() == k && v.state.StatusKind.Get() == StatusReading
 		}, func(loading bool) {
 			if loading {
-				ui.Text("正在读取正文…").Style(v.muted())
+				v.bodyLoadingNotice()
 				return
 			}
 			ui.Button("读取正文").Disabled(v.state.Locked).OnClick(func() {
@@ -104,9 +115,9 @@ func (v *View) messageContent(k Key, m *mc.Message) {
 		return
 	}
 	if m.HTML != "" {
-		v.htmlPreview(k, m)
+		v.htmlPreview(k, m, images)
 	} else {
-		ui.Text(m.Body).Style(wide, v.font(16), s.LineHeight(1.5)).Selectable()
+		v.plainBody(m.Body)
 	}
 	if len(m.Attachments) > 0 {
 		ui.Text(fmt.Sprintf("附件 · %d", len(m.Attachments))).Style(v.muted(), s.FontWeight(s.Bold))
@@ -175,26 +186,41 @@ func (v *View) listReply(b *Mailbox, r mc.Summary, m *mc.Message) func() {
 func (v *View) singleMessageHeader(r mc.Summary) {
 	expanded := ui.NewSignal(false)
 	ui.Row().Label("邮件头").Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
-		readerAvatar(func() string { return sender(r.From) })
-		ui.Column().Style(grow, s.Gap(4)).Children(func() {
-			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
-				name, address := mc.AddressParts(r.From)
-				if name == "" {
-					name = "未知发件人"
-				}
-				ui.RichText(func() {
-					ui.Text(name).Style(s.FontWeight(s.Bold), v.font(16))
-					if address != "" {
-						ui.Text(" <" + address + ">").Style(v.muted())
-					}
-				}).Label("发件人信息").Style(grow, v.font(16), s.MaxLines(1)).
-					Tooltip(mc.AddressDisplay(r.From, true)).Selectable()
-				ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Label("发送时间").Style(v.muted(), s.NoShrink(true))
-			})
-			v.recipientRow(r, expanded)
-		})
+		v.headerContent(r, expanded, nil)
 	})
 	v.messageDetails(r, expanded)
+}
+
+// Thread cards reserve the recipient line for the preview while folded.
+func (v *View) headerContent(r mc.Summary, expanded, open *ui.Signal[bool]) {
+	readerAvatar(func() string { return sender(r.From) })
+	ui.Column().Style(grow, s.Gap(4)).Children(func() {
+		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
+			name, address := mc.AddressParts(r.From)
+			if name == "" {
+				name = "未知发件人"
+			}
+			ui.RichText(func() {
+				ui.Text(name).Style(s.FontWeight(s.Bold), v.font(16))
+				if address != "" {
+					ui.Text(" <" + address + ">").Style(v.muted())
+				}
+			}).Label("发件人信息").Style(grow, v.font(16), s.MaxLines(1)).
+				Tooltip(mc.AddressDisplay(r.From, true)).Selectable()
+			ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Label("发送时间").Style(v.muted(), s.NoShrink(true))
+		})
+		if open == nil {
+			v.recipientRow(r, expanded)
+			return
+		}
+		ui.Show(open.Get, func() { v.recipientRow(r, expanded) }, func() {
+			preview := r.Preview
+			if preview == "" {
+				preview = title(r.Subject)
+			}
+			ui.Text(preview).Style(v.muted(), line, s.Height(24))
+		})
+	})
 }
 
 // A stable recipient row; expanding the details never replaces its contents.
@@ -217,12 +243,6 @@ func (v *View) recipientRow(r mc.Summary, expanded *ui.Signal[bool]) {
 			Style(flat, v.muted(), s.Width(48), s.Height(24), s.PaddingX(0), s.PaddingY(0), s.Justify(s.End), s.Hover(s.Background(s.Transparent), s.TextColor(s.Palette.Accent)), s.Pressed(s.Background(s.Transparent), s.TextColor(s.Palette.AccentPressed))).
 			OnClick(func() { expanded.Set(!expanded.Peek()) })
 	})
-}
-
-func (v *View) recipients(r mc.Summary) {
-	expanded := ui.NewSignal(false)
-	v.recipientRow(r, expanded)
-	v.messageDetails(r, expanded)
 }
 
 type detailField struct{ label, value string }
@@ -311,6 +331,9 @@ func (v *View) managementToolbar(b *Mailbox, r mc.Summary) {
 				v.actions.SetSeen(k, !r.Seen)
 			}
 		})
+		if v.actions.CopyMIME != nil {
+			ui.Button("复制原始 MIME").Style(flat).Tooltip("包含完整邮件头、正文和附件，分享前请检查敏感信息").OnClick(func() { v.actions.CopyMIME(k) })
+		}
 	})
 }
 
@@ -338,6 +361,10 @@ func (v *View) messageMenuItems(menu *ui.Menu, b *Mailbox, r mc.Summary) {
 		}
 	})
 	menu.Submenu("移动到", func(sub *ui.Menu) { v.moveMenu(sub, b, k) }).Disabled(!canMove(b))
+	if v.actions.CopyMIME != nil {
+		menu.Separator()
+		menu.Item("复制原始 MIME").OnClick(func() { v.actions.CopyMIME(k) })
+	}
 }
 
 func (v *View) responseActions(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.Message) {

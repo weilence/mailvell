@@ -48,3 +48,50 @@ func TestDecodeHTMLAlternativesAndInlinePictures(t *testing.T) {
 		t.Fatalf("plain MIME %v %+v", err, plain)
 	}
 }
+
+func TestDecodeMessageCharsets(t *testing.T) {
+	for _, tc := range []struct{ label, raw, want string }{
+		{"ascii", "Hello", "Hello"},
+		{"GBK", "\xd6\xd0\xce\xc4", "中文"},
+		{"gb2312", "\xd6\xd0\xce\xc4", "中文"},
+		{"GB18030", "\x94\x39\xfc\x36", "😀"},
+		{"Big5", "\xa4\xa4\xa4\xe5", "中文"},
+		{"Shift_JIS", "\x93\xfa\x96\x7b", "日本"},
+		{"ISO-8859-1", "caf\xe9", "café"},
+		{"windows-1252", "\x80", "€"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			raw := "Content-Type: text/plain; charset=" + tc.label + "\r\n\r\n" + tc.raw
+			msg, err := DecodeMessage(Summary{}, []byte(raw))
+			if err != nil || msg.Body != tc.want {
+				t.Fatalf("got %q, %v, want %q", msg.Body, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestQuotedPrintablePlainText(t *testing.T) {
+	raw := "Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: quoted-printable\r\n\r\n" +
+		"=3E=3E =E4=B8=AD=\r\n=E6=96=87=20\r\n> next=3Dline"
+	msg, err := DecodeMessage(Summary{}, []byte(raw))
+	if err != nil || msg.Body != ">> 中文 \r\n> next=line" {
+		t.Fatalf("decoded body %q, error %v", msg.Body, err)
+	}
+}
+
+func TestDecodeMixedCharsetAlternatives(t *testing.T) {
+	raw := strings.Join([]string{
+		"Content-Type: multipart/alternative; boundary=m",
+		"", "--m",
+		"Content-Type: text/plain; charset=ASCII",
+		"", "Hello", "--m",
+		"Content-Type: text/html; charset=\"gbk\"",
+		"Content-Transfer-Encoding: quoted-printable",
+		"", "<p>=D6=D0=CE=C4</p>", "--m--", "",
+	}, "\r\n")
+	msg, err := DecodeMessage(Summary{}, []byte(raw))
+	if err != nil || msg.Body != "Hello" || msg.HTML != "<p>中文</p>" {
+		t.Fatalf("plain %q, HTML %q, err %v", msg.Body, msg.HTML, err)
+	}
+}

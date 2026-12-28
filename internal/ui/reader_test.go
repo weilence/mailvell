@@ -22,7 +22,7 @@ func TestReaderLayoutPreview(t *testing.T) {
 	date := time.Date(2026, 12, 28, 14, 30, 0, 0, time.Local)
 	latest := mc.Summary{UID: 3, Validity: 1, Subject: "Release planning", From: "Ada Chen <ada@example.org>", To: "Project Team <dev@example.org>", Date: date, Seen: true, MessageID: "latest", Parent: "root", Cached: true}
 	earlier := mc.Summary{UID: 2, Validity: 1, Subject: "Re: Release planning", From: "Grace Lin <grace@example.org>", To: "dev@example.org", Date: date.Add(-24 * time.Hour), MessageID: "earlier", Parent: "root", Preview: "The draft is ready for review.", Seen: true, Cached: true}
-	first := mc.Summary{UID: 1, Validity: 1, Subject: "Release planning", From: "Alex Wang <alex@example.org>", To: "dev@example.org", Date: date.Add(-48 * time.Hour), MessageID: "root", Preview: "Let's agree on the first release.", Seen: true, Cached: true}
+	first := mc.Summary{UID: 1, Validity: 1, Subject: "Initial release plan", From: "Alex Wang <alex@example.org>", To: "dev@example.org", Date: date.Add(-48 * time.Hour), MessageID: "root", Preview: "Let's agree on the first release.", Seen: true, Cached: true}
 	message := &mc.Message{Summary: latest, Body: "Hi everyone,\n\nI've updated the release plan based on our discussion. The first milestone will focus on stability and a clean public API.\n\nPlease review the attached draft and share any feedback before our next meeting.\n\nThanks,\nAda", Attachments: []mc.Attachment{{Name: "release-plan.xlsx", Data: make([]byte, 24576)}}}
 	for _, tc := range []struct {
 		name         string
@@ -151,6 +151,14 @@ func TestReaderLayoutPreview(t *testing.T) {
 				if tt.HasText("线程 · 3 封邮件") {
 					t.Fatal("redundant count should not appear")
 				}
+				if !tt.HasText("收件人  Project Team <dev@example.org>") {
+					t.Fatal("thread recipient missing", tt.Texts())
+				}
+				click("详情")
+				if !tt.HasText("邮件详情") {
+					t.Fatal("thread header details missing", tt.Texts())
+				}
+				click("收起")
 				menu, ok := tt.Find("邮件操作 Re: Release planning")
 				area, found := tt.Find("线程邮件")
 				if !ok || !found || menu.X+menu.W > area.X+area.W-mailScrollbarGutter {
@@ -189,7 +197,7 @@ func TestReaderLayoutPreview(t *testing.T) {
 					}
 					click("收起邮件 Release planning")
 					collapsed, ok := tt.Find("展开邮件 Release planning")
-					if !ok || collapsed.H != expanded.H {
+					if !ok || collapsed != expanded {
 						t.Fatalf("thread header height differs at %s: expanded=%v collapsed=%v", textSize, expanded, collapsed)
 					}
 					click("展开邮件 Release planning")
@@ -208,9 +216,9 @@ func TestReaderLayoutPreview(t *testing.T) {
 				if _, ok := tt.AccessNamed("展开邮件 Re: Release planning"); !ok {
 					t.Fatal("historical mail not collapsed", tt.Texts())
 				}
-				header, ok := tt.Find("收起邮件 Release planning")
+				header, ok := tt.Find("展开邮件 Initial release plan")
 				if !ok {
-					t.Fatal("missing selected mail header")
+					t.Fatal("missing oldest mail header")
 				}
 				click("全部展开")
 				area, ok = tt.Find("线程邮件")
@@ -220,7 +228,7 @@ func TestReaderLayoutPreview(t *testing.T) {
 				point := ui.Point{X: area.X + area.W/2, Y: area.Y + area.H/2}
 				tt.Scroll(point, 0, 500)
 				tt.Frame()
-				after, ok := tt.AccessNamed("收起邮件 Release planning")
+				after, ok := tt.AccessNamed("收起邮件 Initial release plan")
 				if ok && !after.Offscreen && after.Bounds.Y >= header.Y {
 					t.Fatal("mail heading should scroll out naturally", header, after.Bounds)
 				}
@@ -286,7 +294,9 @@ func TestHTMLBodyFallbackAndPrivacySettings(t *testing.T) {
 		c.ImageSenders = nil
 		state.Config.Set(&c)
 	}})
-	tt := ui.NewTester(func() { v.htmlPreview(Key{Box: ac.ID}, &mc.Message{Body: "Plain fallback", HTML: "<b>Rich</b>"}) }, 600, 300)
+	tt := ui.NewTester(func() {
+		v.htmlPreview(Key{Box: ac.ID}, &mc.Message{Body: "Plain fallback", HTML: "<b>Rich</b>"}, ui.NewSignal(false))
+	}, 600, 300)
 	defer tt.Close()
 	if tt.HasExactText("显示纯文本") || tt.HasExactText("显示 HTML") || !tt.HasText("Plain fallback") {
 		t.Fatal(tt.Texts())
@@ -388,25 +398,86 @@ func TestNetworkProxySettings(t *testing.T) {
 		t.Fatal(saved, tt.Texts())
 	}
 }
-func TestHTMLPermissionScopedToMountedMessage(t *testing.T) {
+
+func TestHTMLPermissionFollowsCachedMessage(t *testing.T) {
 	ac := mc.Account{ID: "one"}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, &Mailbox{Account: ac})
+	original := Key{Box: ac.ID, Folder: "INBOX", Validity: 10, UID: 1}
+	selected := ui.NewSignal(original)
 	var allowed bool
-	v := NewView(state, Actions{NewHTMLView: func(a bool, _ mc.ImageProxySettings) (*mygo.WebView, error) { allowed = a; return nil, nil }})
-	uid := ui.NewSignal(uint32(1))
-	tt := ui.NewTester(func() {
-		ui.DynamicOn(uid.Get, func(id uint32) {
-			v.htmlPreview(Key{Box: ac.ID, UID: id}, &mc.Message{Summary: mc.Summary{UID: imap.UID(id), From: "a@example.org"}, HTML: "<style>body{background:url(https://example.org/img)}</style>"})
-		})
-	}, 620, 300)
-	defer tt.Close()
-	if allowed || tt.Click("加载图片") != nil || !allowed {
-		t.Fatal("one-time permission", tt.Texts())
+	var saved Key
+	actions := Actions{NewHTMLView: func(a bool, _ mc.ImageProxySettings) (*mygo.WebView, error) { allowed = a; return nil, nil }}
+	actions.GrantImages = func(k Key) { saved = k }
+	open := func() *ui.Tester {
+		v := NewView(NewState(&mc.Config{Accounts: []mc.Account{ac}}, &Mailbox{Account: ac}), actions)
+		return ui.NewTester(func() {
+			ui.DynamicOn(selected.Get, func(k Key) {
+				v.htmlPreview(k, &mc.Message{RemoteImagesAllowed: saved == k, Summary: mc.Summary{UID: imap.UID(k.UID), Validity: k.Validity, From: "a@example.org"}, HTML: "<style>body{background:url(https://example.org/img)}</style>"}, ui.NewSignal(false))
+			})
+		}, 620, 300)
 	}
-	uid.Set(2)
+	tt := open()
+	defer tt.Close()
+	if allowed || tt.Click("加载图片") != nil || !allowed || tt.HasText("远程图片未加载") {
+		t.Fatal("single message permission", tt.Texts())
+	}
+	for _, other := range []Key{
+		{Box: ac.ID, Folder: "INBOX", Validity: 10, UID: 2},
+		{Box: ac.ID, Folder: "INBOX", Validity: 11, UID: 1},
+		{Box: ac.ID, Folder: "Archive", Validity: 10, UID: 1},
+		{Box: "two", Folder: "INBOX", Validity: 10, UID: 1},
+	} {
+		selected.Set(other)
+		tt.Frame()
+		if allowed || !tt.HasText("远程图片未加载") {
+			t.Fatal("permission crossed messages", other)
+		}
+		selected.Set(original)
+		tt.Frame()
+		if !allowed || tt.HasText("远程图片未加载") {
+			t.Fatal("permission lost on return from", other)
+		}
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+	restarted := open()
+	defer restarted.Close()
+	if !allowed || restarted.HasText("远程图片未加载") {
+		t.Fatal("single message permission lost on restart")
+	}
+}
+
+func TestSingleMessageLoadingNotice(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	item := mc.Summary{UID: 1, Validity: 1, Subject: "Single"}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{item}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	state.Chosen.Set(box.Key(item))
+	state.StatusKind.Set(StatusReading)
+	v := NewView(state, Actions{})
+	tt := ui.NewTester(func() { v.reader(v.threadGroups(), ui.NewSignal[*Key](nil)) }, 640, 540)
+	defer tt.Close()
+	const loading = "正在读取正文…"
+	tt.Advance(100 * time.Millisecond)
+	if tt.HasText(loading) {
+		t.Fatal("fast read flashed a notice")
+	}
+	state.Message.Set(&mc.Message{Summary: item, Body: "Cached body"})
 	tt.Frame()
-	if allowed || !tt.HasText("远程图片未加载") {
-		t.Fatal("permission crossed messages")
+	tt.Advance(300 * time.Millisecond)
+	if tt.HasText(loading) || !tt.HasText("Cached body") {
+		t.Fatal(tt.Texts())
+	}
+	state.Message.Set(nil)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText(loading) {
+		t.Fatal("slow read has no feedback", tt.Texts())
+	}
+	state.StatusKind.Set(StatusPlain)
+	tt.Frame()
+	if tt.HasText(loading) || !tt.HasText("读取正文") {
+		t.Fatal("retry unavailable", tt.Texts())
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())

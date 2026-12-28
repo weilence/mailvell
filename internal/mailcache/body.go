@@ -124,17 +124,38 @@ func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	return c.trim(ctx)
 }
 
+func (c *Cache) GrantImages(ctx context.Context, a mc.Account, folder string, s mc.Summary) error {
+	res, err := c.db.ExecContext(ctx, `INSERT OR REPLACE INTO image_grants(scope,folder,validity,uid)
+ SELECT scope,folder,validity,uid FROM messages
+ WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash IS NOT NULL`, Scope(a), folder, s.Validity, s.UID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
 func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summary) ([]byte, error) {
+	raw, _, err := c.body(ctx, a, folder, s)
+	return raw, err
+}
+
+func (c *Cache) body(ctx context.Context, a mc.Account, folder string, s mc.Summary) ([]byte, bool, error) {
 	c.files.Lock()
 	defer c.files.Unlock()
 	var hash string
-	err := c.db.QueryRowContext(ctx, "SELECT hash FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash IS NOT NULL", Scope(a), folder, s.Validity, s.UID).Scan(&hash)
+	var allowed bool
+	err := c.db.QueryRowContext(ctx, `SELECT m.hash, g.uid IS NOT NULL FROM messages m LEFT JOIN image_grants g USING(scope,folder,validity,uid)
+ WHERE m.scope=? AND m.folder=? AND m.validity=? AND m.uid=? AND m.hash IS NOT NULL`, Scope(a), folder, s.Validity, s.UID).Scan(&hash, &allowed)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	path, err := c.path(hash)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	raw, err := readObject(path)
 	if err != nil || digest(raw) != hash {
@@ -146,10 +167,10 @@ func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summ
 				_ = os.Remove(path)
 			}
 		}
-		return nil, err
+		return nil, false, err
 	}
 	_, _ = c.db.ExecContext(ctx, "UPDATE objects SET touched=? WHERE hash=?", time.Now().UnixNano(), hash)
-	return raw, nil
+	return raw, allowed, nil
 }
 
 func readObject(path string) ([]byte, error) {
@@ -308,10 +329,12 @@ func (c *Cache) trim(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 func (c *Cache) Message(ctx context.Context, a mc.Account, folder string, s mc.Summary) (mc.Message, error) {
-	raw, err := c.Body(ctx, a, folder, s)
+	raw, allowed, err := c.body(ctx, a, folder, s)
 	if err != nil {
 		return mc.Message{}, err
 	}
 	s.Cached = true
-	return mc.DecodeMessage(s, raw)
+	msg, err := mc.DecodeMessage(s, raw)
+	msg.RemoteImagesAllowed = allowed
+	return msg, err
 }

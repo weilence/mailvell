@@ -58,21 +58,19 @@ func TestThreadThroughInbox(t *testing.T) {
 	}
 	firstKey := env.app.Snapshot().Box.Key(items[2])
 	click(header)
-	uitest.Wait(t, tt, "selected body opens and older body is cached", func() bool {
-		return readerShows("The planning reply") && readerShows("展开邮件 Planning") &&
-			env.app.Snapshot().Box.Items[2].Cached
+	uitest.Wait(t, tt, "first unread opens and newer body is cached", func() bool {
+		snapshot := env.app.Snapshot()
+		return snapshot.Chosen == firstKey && readerShows("Original planning message") && readerShows("收起邮件 Planning") && readerShows("展开邮件 Re: Planning") && snapshot.Box.Items[0].Cached && snapshot.Box.Items[2].Seen
 	})
-	if readerShows("收起邮件 Planning") {
-		t.Fatal("older message should start collapsed")
+	click("展开邮件 Re: Planning")
+	uitest.Wait(t, tt, "newer body expands", func() bool {
+		return readerShows("收起邮件 Re: Planning") && readerShows("The planning reply")
+	})
+	click("收起邮件 Re: Planning")
+	if listShows(original) || env.app.Snapshot().Box.Items[0].Seen {
+		t.Fatal("prefetching or toggling another card must not mark it read", tt.Texts())
 	}
-	click("展开邮件 Planning")
-	uitest.Wait(t, tt, "older body expands", func() bool {
-		return readerShows("收起邮件 Planning") && readerShows("Original planning message")
-	})
 	click("收起邮件 Planning")
-	if listShows(original) || env.app.Snapshot().Box.Items[2].Seen {
-		t.Fatal("loading the thread should leave the other mail unread", tt.Texts())
-	}
 	click("展开线程")
 	oldChild := original + " 可离线阅读"
 	latestChild := items[0].From + " Re: Planning 可离线阅读"
@@ -94,7 +92,7 @@ func TestThreadThroughInbox(t *testing.T) {
 	}
 }
 
-func TestThreadChildRevealsAnOlderBody(t *testing.T) {
+func TestThreadChildRevealsANewerBody(t *testing.T) {
 	messages := make([]imapmock.Message, 4)
 	for i := range messages {
 		subject := fmt.Sprintf("Thread message %d", i+1)
@@ -105,30 +103,30 @@ func TestThreadChildRevealsAnOlderBody(t *testing.T) {
 	env := newSyncEnv(t, []string{"IMAP4rev1"}, false, false,
 		map[string][]imapmock.Message{"INBOX": messages}, mockPolicy())
 	tt := env.tt
-	const oldest = "收起邮件 Thread message 1"
+	const latest = "收起邮件 Thread message 4"
 	uitest.Wait(t, tt, "thread indexed", func() bool { return tt.HasExactText("4") })
 	if err := tt.Click("Thread message 4"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	uitest.Wait(t, tt, "thread loaded", func() bool {
 		items := env.app.Snapshot().Box.Items
-		return len(items) == 4 && items[3].Cached && tt.HasExactText("全部展开")
+		return len(items) == 4 && items[3].Cached && items[0].Cached && tt.HasExactText("全部展开")
 	})
 	visible := func() bool {
-		header, ok := tt.AccessNamed(oldest)
+		header, ok := tt.AccessNamed(latest)
 		return ok && !header.Offscreen && header.Bounds.H > 0
 	}
-	if visible() {
-		t.Fatal("the oldest mail is expected to start below the viewport")
+	if first, ok := tt.AccessNamed("收起邮件 Thread message 1"); !ok || first.Offscreen || visible() {
+		t.Fatal("only the first unread mail should start open")
 	}
 	if err := tt.Click("展开线程"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	old := env.app.Snapshot().Box.Items[3]
-	if err := tt.Click(old.From + " " + old.Subject + " 可离线阅读"); err != nil {
+	newest := env.app.Snapshot().Box.Items[0]
+	if err := tt.Click(newest.From + " " + newest.Subject + " 可离线阅读"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	uitest.Wait(t, tt, "oldest mail revealed in the reader", visible)
+	uitest.Wait(t, tt, "newest mail revealed in the reader", visible)
 }
 
 func TestCachedThreadGroupsOffline(t *testing.T) {

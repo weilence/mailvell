@@ -184,6 +184,7 @@ func (v *View) sidebar() {
 				})
 			})
 		})
+		v.syncNotices()
 		ui.Button("").Label("设置").Tooltip("设置 ("+ui.ShortcutText(ui.Cmd, ui.KeyComma)+")").Disabled(v.state.Locked).Style(flat, wide, s.Height(36), s.PaddingLeft(18), s.Gap(10), s.Justify(s.Start)).OnClick(v.openSettings).Children(func() {
 			ui.Icon(settingsIcon).Style(s.FontSize(17))
 			ui.Text("设置")
@@ -215,16 +216,6 @@ func ListDate(date, now time.Time) string {
 	}
 }
 
-var refreshRowStyle = s.Of(
-	wide, s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Gap(8),
-	ui.Animate(&ui.Transition{
-		Animation:    ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseInOut},
-		ExitDuration: 140 * time.Millisecond,
-	}),
-	s.Enter(s.Collapse(true), s.Opacity(0)),
-	s.Exit(s.Collapse(true), s.Opacity(0)),
-)
-
 type messageListKey struct {
 	Key
 	Child bool
@@ -235,12 +226,13 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 	// expanded child, so the virtual list distinguishes their row keys.
 	listChoice := ui.NewSignal(messageListKey{})
 	expanded := ui.NewSet[Key]()
+	var headerFocus Key
 	visibleChoice := func() messageListKey {
 		key := v.state.Chosen.Get()
 		if v.state.Search.Get() == nil {
 			if group := threadFor(groups.Get(), key); len(group) > 0 {
 				head := group[0]
-				if !slices.ContainsFunc(head.Members, expanded.Has) {
+				if !slices.ContainsFunc(head.Members, expanded.Has) || key == headerFocus {
 					return messageListKey{Key: head.Key}
 				}
 				if key != head.Key || listChoice.Peek() == (messageListKey{Key: key, Child: true}) {
@@ -250,14 +242,30 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		}
 		return messageListKey{Key: key}
 	}
-	ui.Watch(visibleChoice, func(choice, _ messageListKey) { listChoice.Set(choice) })
-	ui.Watch(listChoice.Get, func(choice, previous messageListKey) {
-		if choice != ui.Untrack(visibleChoice) {
-			v.state.Chosen.Set(choice.Key)
+	// Synchronizing the virtual list after a refresh or disclosure is not
+	// a new request to open a thread or mark another message as read.
+	var synced messageListKey
+	ui.Watch(visibleChoice, func(choice, _ messageListKey) {
+		synced = choice
+		listChoice.Set(choice)
+	})
+	ui.Watch(listChoice.Get, func(choice, _ messageListKey) {
+		if choice == synced {
+			return
 		}
-		if jump != nil && choice != previous {
-			if choice.Child {
-				key := choice.Key
+		synced = choice
+		key := choice.Key
+		headerFocus = Key{}
+		if !choice.Child && v.state.Search.Peek() == nil {
+			if group := threadFor(groups.Peek(), key); len(group) > 0 {
+				key = v.threadTarget(group)
+				headerFocus = key
+			}
+		}
+		same := key == v.state.Chosen.Peek()
+		v.state.Chosen.Set(key)
+		if jump != nil {
+			if same && (choice.Child || headerFocus.UID != 0) {
 				jump.Set(&key)
 			} else {
 				jump.Set(nil)
@@ -294,17 +302,10 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 				return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
 			})
 		})
-		refreshing := ui.NewMemo(func() bool { return !searching.Get() && v.state.RefreshRequest.Get() != 0 })
 		// An ancestor can observe overscroll without replacing the virtual list's
 		// own scroll handler, including when there are no rows to scroll.
 		ui.Column().Style(wide, grow).OnScroll(v.refreshOnScroll()).Children(func() {
-			ui.Show(refreshing.Get, func() {
-				ui.Row().Style(refreshRowStyle).Children(func() {
-					ui.Spinner().Label("正在刷新邮件…").Style(v.font(12), s.TextColor(s.Palette.Accent))
-					ui.Text("正在刷新邮件…").AccessHidden(true).Style(v.muted())
-				})
-			})
-			ui.Show(func() bool { return !refreshing.Get() && len(rows.Get()) == 0 }, func() {
+			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 				ui.Text(func() string { return v.listEmptyText() }).Style(v.muted(), s.Padding(10))
 				ui.Show(func() bool { return v.listEmptyHint() != "" }, func() {
 					ui.Text(func() string { return v.listEmptyHint() }).Style(v.muted(), s.PaddingLeft(10), s.PaddingRight(10), s.PaddingBottom(10))
@@ -323,11 +324,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 					scroll = v.state.SearchScroll
 				}
 				ui.List(rows.Get, func(r Row) messageListKey { return messageListKey{Key: r.Key, Child: r.Child} }, func(r Row, item ui.ListRow) {
-					height := rowHeight
-					if r.Child {
-						height = 44 * scale
-					}
-					item.Element().Style(s.Height(height))
+					item.Element().Style(s.Height(rowHeight))
 					v.messageRow(r, item, comfortable, expanded)
 				}).
 					Select(listChoice).KeepAccent().MenuKeepsSelection().EstimatedRowHeight(rowHeight).
@@ -471,25 +468,8 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 			}
 		})
 	})
-	if r.Child {
-		ui.Column().Style(wide, s.Padding(4, 10, 4, 28), s.Gap(2)).Children(func() {
-			ui.Row().Style(wide, s.Align(s.Center), s.Gap(6)).Children(func() {
-				text := ui.Text(sender(r.From)).Style(grow, s.MaxLines(1))
-				if !r.Seen {
-					text.Style(s.FontWeight(s.Bold))
-				}
-				ui.Text(ListDate(r.Date, time.Now())).Style(secondary, v.font(12))
-			})
-			preview := r.Preview
-			if preview == "" {
-				preview = title(r.Subject)
-			}
-			ui.Text(preview).Style(secondary, v.font(13), line)
-		})
-		return
-	}
 	unread := !r.Seen || r.Unread > 0
-	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(6), s.Gap(5)).Children(func() {
+	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(inset-14), s.Gap(5)).Children(func() {
 		ui.Column().Style(s.Width(9), s.PaddingTop(3)).Children(func() {
 			if unread {
 				ui.Text("●").Style(s.When(unselected, s.TextColor(s.Palette.Accent)), s.FontSize(10))

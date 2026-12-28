@@ -66,7 +66,7 @@ func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
 	checkClean(t, tt)
 }
 
-func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
+func TestSilentRefreshTracksCurrentRequest(t *testing.T) {
 	ac := mc.Account{ID: "test"}
 	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
 	defer a.stopSync()
@@ -79,13 +79,13 @@ func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
 	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1})
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
-	if !tt.HasExactText(loading) {
+	if a.RefreshRequest.Peek() != 2 || tt.HasExactText(loading) {
 		t.Fatal("an earlier pass cleared the current refresh", tt.Texts())
 	}
 	a.handleSyncEvent(mailsync.FolderErrorEvent{Account: ac, Folder: "INBOX", RefreshID: 2, Err: errors.New("IMAP 断开")})
 	tt.Frame()
 	tt.Advance(160 * time.Millisecond)
-	if tt.HasExactText(loading) || !tt.HasText("同步失败 · IMAP 断开") {
+	if a.RefreshRequest.Peek() != 0 || tt.HasExactText(loading) || !tt.HasText("同步失败 · IMAP 断开") {
 		t.Fatal("failed refresh should clear progress and report the error", tt.Texts())
 	}
 	a.RefreshRequest.Set(3)

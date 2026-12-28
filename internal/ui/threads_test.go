@@ -72,6 +72,9 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 				t.Fatal("collapsed thread should show the blue count on the regular list background")
 			}
 			click("展开线程")
+			if rect(head).H != rect(child).H || rect(head).H != rect(other).H {
+				t.Fatal("thread children should use normal message row height", rect(head), rect(child), rect(other))
+			}
 			tint := background(head)
 			if tint == plain || background(child) != tint || background(other) != plain {
 				t.Fatal("expanded header and children should share one tint")

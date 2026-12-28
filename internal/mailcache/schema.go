@@ -57,7 +57,21 @@ func Open(dir string) (*Cache, error) {
 	// Serialize short metadata operations. No connection is held while
 	// waiting for IMAP or compressing a message.
 	db.SetMaxOpenConns(1)
-	if err = initSchema(db); err != nil {
+	if err = initSchema(db); err == nil {
+		// Grants belong to a message, never to the shared MIME object.
+		_, err = db.Exec(`
+ CREATE TABLE IF NOT EXISTS image_grants (
+ scope TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
+ PRIMARY KEY(scope,folder,validity,uid),
+ FOREIGN KEY(scope,folder,validity,uid) REFERENCES messages(scope,folder,validity,uid) ON DELETE CASCADE
+ ) WITHOUT ROWID;
+ CREATE TRIGGER IF NOT EXISTS clear_image_grant AFTER UPDATE OF hash ON messages
+ WHEN OLD.hash IS NOT NEW.hash
+ BEGIN
+ DELETE FROM image_grants WHERE scope=OLD.scope AND folder=OLD.folder AND validity=OLD.validity AND uid=OLD.uid;
+ END;`)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}

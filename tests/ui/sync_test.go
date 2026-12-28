@@ -580,8 +580,8 @@ func TestFolderRefreshCoalescesWhileInFlight(t *testing.T) {
 	env.tt.Advance(200 * time.Millisecond)
 	spinner, ok := env.tt.AccessByRole(ui.RoleProgress, "正在刷新邮件…")
 	newList, _ := env.tt.Find("邮件列表")
-	if !ok || spinner.Bounds.Y+spinner.Bounds.H > newList.Y || !env.tt.HasText("One") {
-		t.Fatal("refresh progress should appear above the existing rows", env.tt.Texts(), spinner)
+	if ok || newList != list || !env.tt.HasText("One") {
+		t.Fatal("refresh must keep existing rows in place without progress UI", env.tt.Texts(), spinner)
 	}
 	for range 3 {
 		env.tt.KeyPress(ui.Ctrl, ui.KeyR)
