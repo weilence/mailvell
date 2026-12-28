@@ -24,18 +24,19 @@ type Options struct {
 }
 
 type Message struct {
-	UID       uint32
-	Flags     []string
-	Subject   string
-	From      string
-	To        string
-	Cc        string
-	ReplyTo   string
-	MessageID string
-	InReplyTo string
-	Date      time.Time
-	Raw       []byte
-	ModSeq    uint64
+	UID        uint32
+	Flags      []string
+	Subject    string
+	From       string
+	To         string
+	Cc         string
+	ReplyTo    string
+	MessageID  string
+	InReplyTo  string
+	References string
+	Date       time.Time
+	Raw        []byte
+	ModSeq     uint64
 }
 
 type mailbox struct {
@@ -813,6 +814,7 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 	wantDate := containsWords(upper, "INTERNALDATE")
 	wantSize := strings.Contains(upper, "RFC822.SIZE")
 	wantEnvelope := containsWords(upper, "ENVELOPE")
+	wantReferences := strings.Contains(upper, "HEADER.FIELDS (REFERENCES)") || strings.Contains(upper, `HEADER.FIELDS ("REFERENCES")`)
 	wantBody := strings.Contains(upper, "BODY.PEEK[]") || strings.Contains(upper, "BODY[]")
 	partialSize := int64(-1)
 	if wantBody {
@@ -873,6 +875,16 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 			b.WriteString(fmt.Sprintf(" {%d}\r\n", len(raw)))
 			b.Write(raw)
 			b.WriteString(")\r\n")
+		} else if wantReferences {
+			if len(fields) > 0 {
+				b.WriteString(strings.Join(fields, " "))
+				b.WriteByte(' ')
+			}
+			raw := "\r\n"
+			if item.msg.References != "" {
+				raw = "References: " + item.msg.References + "\r\n\r\n"
+			}
+			fmt.Fprintf(&b, "BODY[HEADER.FIELDS (REFERENCES)] {%d}\r\n%s)\r\n", len(raw), raw)
 		} else {
 			b.WriteString(strings.Join(fields, " "))
 			b.WriteString(")\r\n")

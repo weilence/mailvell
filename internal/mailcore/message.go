@@ -22,6 +22,7 @@ func DecodeMessage(s Summary, raw []byte) (Message, error) {
 	}
 	var err error
 	m.Body, m.Attachments, err = parseBody(raw)
+	m.Summary.Discussion = GitHubDiscussion(s.From, m.Body)
 	return m, err
 }
 
@@ -158,4 +159,36 @@ func fetchRaw(cl *imapclient.Client, s Summary, limit int64) ([]byte, error) {
 	}
 
 	return raw, nil
+}
+
+// ReadMessages reads a batch through one read-only folder selection. Delivery
+// is per message so one missing or oversized body cannot hide the others.
+func (s *Session) ReadMessages(ctx context.Context, folder string, items []Summary, deliver func(Summary, Message, error)) error {
+	return s.run(ctx, func() error {
+		sel, err := s.examineLocked(folder)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if item.UID == 0 || item.Validity == 0 || item.Validity != sel.UIDValidity {
+				return ErrMailboxChanged
+			}
+			if item.Size > MaxMessageSize {
+				deliver(item, Message{}, errors.New("message exceeds the 25 MiB preview limit"))
+				continue
+			}
+			raw, err := fetchRaw(s.client, item, MaxMessageSize)
+			if err != nil {
+				deliver(item, Message{}, err)
+				continue
+			}
+			m, err := DecodeMessage(item, raw)
+			m.Raw = raw
+			deliver(item, m, err)
+		}
+		return nil
+	})
 }

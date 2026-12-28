@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -58,10 +60,10 @@ type Actions struct {
 	SearchChanged    func(string)
 	SelectionChanged func(Key, Key)
 	Read             func(Key)
+	LoadConversation func(context.Context, []Key, func(Key, *mc.Message, error))
 	SetSeen          func(Key, bool)
 	Move             func(k Key, dest, role string)
-	Reply            func(mode string)
-	Forward          func()
+	Respond          func(Key, *mc.Message, string)
 	Folders          func(accountID string) []mc.Folder
 
 	// Inline account and sender-identity editors.

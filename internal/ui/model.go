@@ -12,11 +12,15 @@ type Key struct {
 	Validity, UID uint32
 }
 
-// Row is a rendered mailbox row with its thread depth.
+// Row is a rendered mail, optionally representing a conversation.
 type Row struct {
 	mc.Summary
-	Key   Key
-	Depth int
+	Key          Key
+	Members      []Key
+	Unread       int
+	Participants string
+	Expanded     bool
+	Child        bool
 }
 
 // Mailbox is the immutable view snapshot of one open folder.
@@ -39,54 +43,6 @@ func (b Mailbox) Find(k Key) int {
 		}
 	}
 	return -1
-}
-
-// Rows puts replies directly below their parent, keeping newest conversations
-// first. Message IDs are untrusted and may be duplicated or cyclic.
-func (b Mailbox) Rows() []Row {
-	ids := map[string]int{}
-	for j, s := range b.Items {
-		if s.MessageID != "" {
-			ids[s.MessageID] = j
-		}
-	}
-	children := map[int][]int{}
-	parents := map[int]int{}
-	for j, s := range b.Items {
-		if p, ok := ids[s.Parent]; ok && p != j {
-			parents[j] = p
-			children[p] = append(children[p], j)
-		}
-	}
-	done := map[int]bool{}
-	out := []Row{}
-	var visit func(int, int)
-	visit = func(j, d int) {
-		if done[j] {
-			return
-		}
-		done[j] = true
-		s := b.Items[j]
-		out = append(out, Row{s, b.Key(s), d})
-		for _, n := range children[j] {
-			visit(n, min(4, d+1))
-		}
-	}
-	for j := range b.Items {
-		if done[j] {
-			continue
-		}
-		p := j
-		for n := 0; n < len(b.Items); n++ {
-			v, ok := parents[p]
-			if !ok {
-				break
-			}
-			p = v
-		}
-		visit(p, 0)
-	}
-	return out
 }
 
 func (b *Mailbox) AdjustUnread(folder string, delta int) {

@@ -74,7 +74,7 @@ main.go
 | `internal/ui/state.go`、`model.go`、`actions.go`、`composer.go` | UI 信号/面板状态、邮件键与线程行模型、类型化回调、写信窗口字段 |
 | `internal/ui/view.go`、`windowbar.go`、`border_*.go` | 主窗口布局、快捷键、状态栏、无边框窗口控制与 Windows 细边线处理 |
 | `internal/ui/window_views.go` | 设置与账号管理窗口的窗口内容，以及按窗口的字号主题 |
-| `internal/ui/inbox.go`、`reader.go` | 账户导航、目录显示名、虚拟列表、阅读区、操作菜单与未读数显示 |
+| `internal/ui/inbox.go`、`conversations.go`、`reader.go`、`conversation_reader.go` | 账户导航、目录显示名、虚拟列表、基于已加载摘要的会话分组、阅读区、操作菜单与未读数显示 |
 | `internal/ui/compose_view.go`、`settings.go`、`accounts.go`、`account_editor.go`、`identity_editor.go`、`cache_settings.go`、`sync_settings.go` | 独立写信窗口、设置分类、账号列表、账号与发件身份内联编辑、缓存和同步设置表单 |
 | `internal/mailsync` | 同步策略（`policy.go`）、每账户协调器（`coordinator.go`）、worker 调度（`worker.go`）、只读会话/增量/IDLE（`session.go`）、预取与让出（`prefetch.go`）、类型化事件（`events.go`）；不导入 MyGo |
 | `internal/outbox` | 离线操作队列重放与永久失败原因（`queue.go`）、SMTP 接受后的待归档栈与仅重试归档（`delivery.go`）、队列事件（`events.go`）；不导入 MyGo |
@@ -110,6 +110,8 @@ main.go
 - 高于已缓存最高 UID 的新邮件只在 UIDNEXT 表明可能存在时搜索并获取信封；
 - UIDVALIDITY 变化或新邮件超过一页时，`Sync` 在已选中的只读会话内返回完整最新页，工作协程用 `StorePage` 原子替换；不再重复 `EXAMINE`；
 - `ApplySync` 只有在所有命令成功后才把消息变更和新的 UIDNEXT/HIGHESTMODSEQ 在同一 SQLite 事务提交。任何失败都保留旧基线，下一次从旧基线重试。采用 `EXAMINE` 时观察到的 HIGHESTMODSEQ 快照，而不是同步结束时的更高值，因此并发新增会在下一轮再次核对。
+
+摘要同步以 `BODY.PEEK[HEADER.FIELDS (References)]` 获取会话引用链，保存在现有摘要 JSON。已有摘要缺少引用链时，下一次该文件夹同步会补查缺少的邮件头并保留正文缓存。读取本地摘要时也会识别已缓存 GitHub 通知索引中的讨论链接，按仓库和讨论编号归组。打开会话时，非选中邮件先读本地正文，缺失时共用一个只读会话读取，按邮件键投递结果。切换会话会取消旧读取，批量读取不写已读标记。
 
 `go-imap/v2@v2.0.0-beta.10` 的 `SelectOptions` 只有 `ReadOnly` 与 `CondStore`，没有 QRESYNC 选择参数或 VANISHED 响应 API；能力常量 `QRESYNC` 仅用于测试服务器声明，客户端不启用 QRESYNC、不解析也不伪造 VANISHED，删除始终由 UID 核对。未声明 CONDSTORE、返回 `NOMODSEQ`、HIGHESTMODSEQ 为零或缺失，或服务器不再声明 CONDSTORE 时，`Sync` 回退为拉取所有已缓存 UID 的 FLAGS 并搜索新 UID，同时把基线 HIGHESTMODSEQ 清零；下一次仍走完整标记核对。
 

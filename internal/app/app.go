@@ -135,12 +135,12 @@ func (a *app) actions() view.Actions {
 		SearchChanged:    a.searchChanged,
 		SelectionChanged: a.selectionChanged,
 		Read:             a.read,
+		LoadConversation: a.loadConversation,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
 		Move:    a.move,
-		Reply:   a.replyMessage,
-		Forward: a.forwardMessage,
+		Respond: a.respondToMessage,
 		Folders: func(accountID string) []mc.Folder {
 			return a.directories[accountID]
 		},

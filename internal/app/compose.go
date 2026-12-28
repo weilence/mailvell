@@ -504,39 +504,13 @@ func (a *app) newMessage() {
 	a.openComposer(c)
 }
 
-// forwardMessage opens a new window holding the selected message as a
-// quoted forward, carrying its attachments along.
-func (a *app) forwardMessage() {
+// respondToMessage opens an independent composer for the displayed message.
+func (a *app) respondToMessage(k key, m *mc.Message, mode string) {
 	if a.Locked.Peek() {
 		return
 	}
-	b := *a.Box.Peek()
-	k := a.Chosen.Peek()
-	m := a.Message.Peek()
-	if m == nil || b.Key(m.Summary) != k {
-		return
-	}
-	cfg := *a.Config.Peek()
-	ac := b.Account
-	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
-		ac = latest
-	}
-	senders, selected := senderChoices(cfg, ac, nil)
-	d := reply(m.Summary, m.Body, "转发", cfg)
-	c := a.buildComposer(ac, senders, selected, "转发", d, m.Attachments, false, key{})
-	a.openComposer(c)
-}
-
-// replyMessage opens reply or reply-all in its own independent compose
-// window. The original message and the current inbox selection stay active.
-func (a *app) replyMessage(mode string) {
-	if a.Locked.Peek() {
-		return
-	}
-	b := *a.Box.Peek()
-	k := a.Chosen.Peek()
+	b := a.Box.Peek()
 	summary, ok := a.locate(k)
-	m := a.Message.Peek()
 	if !ok || m == nil || b.Key(m.Summary) != k {
 		return
 	}
@@ -545,9 +519,15 @@ func (a *app) replyMessage(mode string) {
 	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
 		ac = latest
 	}
-	senders, selected := senderChoices(cfg, ac, &summary)
+	var attachments []mc.Attachment
+	matchRecipient := &summary
+	if mode == "转发" {
+		matchRecipient = nil
+		attachments = m.Attachments
+	}
+	senders, selected := senderChoices(cfg, ac, matchRecipient)
 	d := reply(summary, m.Body, mode, cfg)
-	c := a.buildComposer(ac, senders, selected, mode, d, nil, false, key{})
+	c := a.buildComposer(ac, senders, selected, mode, d, attachments, false, key{})
 	a.openComposer(c)
 }
 

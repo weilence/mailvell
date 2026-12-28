@@ -9,7 +9,7 @@ Mailvell is a native desktop email client built with Go and MyGo. It lets you ma
 ## What works today
 
 - Sync mail over IMAP and send via SMTP. Each account can have extra sender identities with their own SMTP settings and credentials, all sharing one inbox.
-- Search cached messages in the current folder. Mark messages as read or unread, move them, or archive them offline. Mailvell syncs those changes when you reconnect.
+- Group replies into conversations, read each conversation continuously in the reading pane, and search cached messages in the current folder. Mark messages as read or unread, move them, or archive them offline. Mailvell syncs those changes when you reconnect.
 - Compose, reply, and forward with attachments. Unsent drafts are saved locally and reopen on startup.
 
 ## Run from source

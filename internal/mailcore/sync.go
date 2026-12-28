@@ -2,6 +2,7 @@ package mailcore
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/emersion/go-imap/v2"
@@ -13,6 +14,7 @@ type SyncState struct {
 	UIDNext       imap.UID
 	HighestModSeq uint64
 	UIDs          []imap.UID
+	ThreadUIDs    []imap.UID
 }
 
 // SyncChanges describes what an incremental refresh found. Full asks the
@@ -29,6 +31,7 @@ type SyncChanges struct {
 	UIDNext       imap.UID
 	HighestModSeq uint64
 	FullPage      *FolderPage
+	Thread        map[imap.UID]ThreadHeaders
 }
 
 // Sync compares the cached UIDs with the mailbox without downloading
@@ -85,6 +88,23 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			}
 			changes.FullPage = &page
 			return nil
+		}
+		if len(state.ThreadUIDs) != 0 {
+			changes.Thread = make(map[imap.UID]ThreadHeaders, len(state.ThreadUIDs))
+			for batch := range slices.Chunk(state.ThreadUIDs, 100) {
+				set := imap.UIDSetNum(batch...)
+				messages, err := cl.Fetch(set, &imap.FetchOptions{
+					UID: true, BodySection: []*imap.FetchItemBodySection{threadSection()},
+				}).Collect()
+				if err != nil {
+					return err
+				}
+				for _, message := range messages {
+					if set.Contains(message.UID) {
+						changes.Thread[message.UID] = threadHeadersFromFetch(message)
+					}
+				}
+			}
 		}
 		condStore := cl.Caps().Has(imap.CapCondStore) && sel.HighestModSeq > 0
 		baseline := condStore && state.HighestModSeq > 0 && sel.HighestModSeq >= state.HighestModSeq
@@ -194,7 +214,7 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			if len(uids) > 0 {
 				var set imap.UIDSet
 				set.AddNum(uids...)
-				data, fetchErr := cl.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+				data, fetchErr := cl.Fetch(set, summaryFetchOptions()).Collect()
 				if fetchErr != nil {
 					return fetchErr
 				}

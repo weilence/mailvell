@@ -79,7 +79,7 @@ func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (Fo
 	}
 	var set imap.SeqSet
 	set.AddRange(start, end)
-	data, err := s.client.Fetch(set, &imap.FetchOptions{UID: true, Envelope: true, Flags: true, InternalDate: true, RFC822Size: true}).Collect()
+	data, err := s.client.Fetch(set, summaryFetchOptions()).Collect()
 	if err != nil {
 		return page, err
 	}
@@ -277,6 +277,7 @@ func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary
 			v.Date = m.Envelope.Date
 		}
 	}
+	v.Thread = threadHeadersFromFetch(m)
 	v.Seen = flagsSeen(m.Flags)
 	return v
 }

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,7 +222,45 @@ var refreshRowStyle = s.Of(
 	s.Exit(s.Collapse(true), s.Opacity(0)),
 )
 
-func (v *View) messageList() {
+type messageListKey struct {
+	Key
+	Child bool
+}
+
+func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
+	// The latest mail can appear both as the conversation head and as an
+	// expanded child, so the virtual list distinguishes their row keys.
+	listChoice := ui.NewSignal(messageListKey{})
+	expanded := ui.NewSet[Key]()
+	visibleChoice := func() messageListKey {
+		key := v.state.Chosen.Get()
+		if v.state.Search.Get() == nil {
+			if group := conversationFor(groups.Get(), key); len(group) > 0 {
+				head := group[0]
+				if !slices.ContainsFunc(head.Members, expanded.Has) {
+					return messageListKey{Key: head.Key}
+				}
+				if key != head.Key || listChoice.Peek() == (messageListKey{Key: key, Child: true}) {
+					return messageListKey{Key: key, Child: true}
+				}
+			}
+		}
+		return messageListKey{Key: key}
+	}
+	ui.Watch(visibleChoice, func(choice, _ messageListKey) { listChoice.Set(choice) })
+	ui.Watch(listChoice.Get, func(choice, previous messageListKey) {
+		if choice != ui.Untrack(visibleChoice) {
+			v.state.Chosen.Set(choice.Key)
+		}
+		if jump != nil && choice != previous {
+			if choice.Child {
+				key := choice.Key
+				jump.Set(&key)
+			} else {
+				jump.Set(nil)
+			}
+		}
+	})
 	ui.Column().Disabled(v.state.Locked).Style(full, s.Padding(12), s.Gap(10)).Children(func() {
 		ui.Text(func() string {
 			b := v.state.Box.Get()
@@ -238,11 +277,10 @@ func (v *View) messageList() {
 			}
 		})
 		rows := ui.NewMemoFunc(func() []Row {
-			b := v.state.Box.Get()
 			if sv := v.state.Search.Get(); sv != nil {
-				return SearchRows(b, sv)
+				return SearchRows(v.state.Box.Get(), sv)
 			}
-			return b.Rows()
+			return conversationRows(groups.Get(), expanded.Has)
 		}, func(_, _ []Row) bool { return false })
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
 		refreshing := ui.NewMemo(func() bool { return !searching.Get() && v.state.RefreshRequest.Get() != 0 })
@@ -267,13 +305,21 @@ func (v *View) messageList() {
 				if comfortable {
 					rowHeight = 86
 				}
-				rowHeight *= TextSizeScale(v.state.TextSize.Get())
+				scale := TextSizeScale(v.state.TextSize.Get())
+				rowHeight *= scale
 				scroll := v.state.ListScroll
 				if searching.Get() {
 					scroll = v.state.SearchScroll
 				}
-				ui.List(rows.Get, func(r Row) Key { return r.Key }, func(r Row, item ui.ListRow) { v.messageRow(r, item, comfortable) }).
-					Select(v.state.Chosen).MenuKeepsSelection().RowHeight(rowHeight).
+				ui.List(rows.Get, func(r Row) messageListKey { return messageListKey{Key: r.Key, Child: r.Child} }, func(r Row, item ui.ListRow) {
+					height := rowHeight
+					if r.Child {
+						height = 44 * scale
+					}
+					item.Element().Style(s.Height(height))
+					v.messageRow(r, item, comfortable, expanded)
+				}).
+					Select(listChoice).MenuKeepsSelection().EstimatedRowHeight(rowHeight).
 					NearEnd(8).
 					EndReached(func(int) {
 						if searching.Get() || v.state.Locked.Peek() {
@@ -289,6 +335,9 @@ func (v *View) messageList() {
 					}).
 					RowLabel(func(r Row) string {
 						name := r.From + " " + r.Subject
+						if len(r.Members) > 0 {
+							name += fmt.Sprintf("，会话 %d 封，%d 封未读", len(r.Members), r.Unread)
+						}
 						if r.HasAttachments {
 							name += " 含附件"
 						}
@@ -309,6 +358,17 @@ func (v *View) messageList() {
 			})
 			ui.Show(func() bool { return v.state.Search.Get() == nil && v.state.MoreLoading.Get() }, func() {
 				ui.Text("正在加载更早邮件…").Style(v.muted(), s.MaxLines(1))
+			})
+		})
+		// A collapsed conversation can leave the list too short to scroll.
+		ui.Show(func() bool {
+			return !searching.Get() && v.state.Box.Get().More && v.state.ListScroll.MaxY() <= 0 &&
+				!v.state.MoreLoading.Get() && v.state.MoreError.Get() == ""
+		}, func() {
+			ui.Button("加载更早邮件").OnClick(func() {
+				if v.actions.Sync != nil {
+					v.actions.Sync(true)
+				}
 			})
 		})
 		ui.Show(func() bool {
@@ -360,7 +420,7 @@ func (v *View) refreshOnScroll() func(ui.ScrollEvent) bool {
 	}
 }
 
-func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool) {
+func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui.Set[Key]) {
 	item.Element().ContextMenu(func(menu *ui.Menu) {
 		b := v.state.Box.Peek()
 		summary, ok := v.locate(r.Key)
@@ -386,15 +446,40 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool) {
 			}
 		})
 	})
-	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(6+float32(r.Depth)*12), s.Gap(5)).Children(func() {
+	if r.Child {
+		unselected := func() bool { return !item.Selected() }
+		secondary := s.When(unselected, s.TextColor(s.Palette.TextMuted))
+		item.Element().Style(s.When(unselected, s.Background(s.Palette.Accent.Alpha(.06))))
+		ui.Column().Style(wide, s.Padding(4, 10, 4, 28), s.Gap(2)).Children(func() {
+			ui.Row().Style(wide, s.Align(s.Center), s.Gap(6)).Children(func() {
+				text := ui.Text(sender(r.From)).Style(grow, s.MaxLines(1))
+				if !r.Seen {
+					text.Style(s.FontWeight(s.Bold))
+				}
+				ui.Text(ListDate(r.Date, time.Now())).Style(secondary, v.font(12))
+			})
+			preview := r.Preview
+			if preview == "" {
+				preview = title(r.Subject)
+			}
+			ui.Text(preview).Style(secondary, v.font(13), line)
+		})
+		return
+	}
+	unread := !r.Seen || r.Unread > 0
+	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(6), s.Gap(5)).Children(func() {
 		ui.Column().Style(s.Width(9), s.PaddingTop(3)).Children(func() {
-			if !r.Seen {
+			if unread {
 				ui.Text("●").Style(s.TextColor(s.Palette.Accent), s.FontSize(10))
 			}
 		})
 		ui.Column().Style(grow, s.Gap(5)).Children(func() {
 			ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Text(sender(r.From)).Style(grow, s.MaxLines(1))
+				name := sender(r.From)
+				if r.Participants != "" {
+					name = r.Participants
+				}
+				ui.Text(name).Style(grow, s.MaxLines(1))
 				if r.HasAttachments {
 					ui.Icon(clipIcon).Style(v.muted()).Label("含附件").Tooltip("含附件")
 				}
@@ -402,9 +487,26 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool) {
 					ui.Icon(offlineIcon).Style(v.muted()).Label("可离线阅读").Tooltip("可离线阅读")
 				}
 				ui.Text(ListDate(r.Date, time.Now())).Style(v.muted(), v.font(12))
+				if len(r.Members) > 0 {
+					label, icon := "展开会话", collapsedIcon
+					if r.Expanded {
+						label, icon = "收起会话", expandedIcon
+					}
+					ui.ButtonBase().Label(label).Description(title(r.Subject)).Tooltip(label).
+						Style(flat, s.PaddingX(4), s.Height(22), s.Gap(3),
+							s.Hover(s.Background(s.Palette.SurfaceHover))).
+						OnClick(func() {
+							for _, key := range r.Members {
+								expanded.Set(key, !r.Expanded)
+							}
+						}).Children(func() {
+						ui.Text(fmt.Sprintf("%d 封", len(r.Members))).Style(v.muted(), v.font(12))
+						ui.Icon(icon).Style(v.muted(), v.font(12))
+					})
+				}
 			})
 			subject := ui.Text(title(r.Subject)).Style(line).TooltipTruncated()
-			if !r.Seen {
+			if unread {
 				subject.Style(s.FontWeight(s.Bold))
 			}
 			if comfortable && r.Preview != "" {

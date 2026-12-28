@@ -77,7 +77,10 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	if limit >= 0 {
 		rowLimit = limit + 1
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?", key, folder, rowLimit, offset)
+	rows, err := c.db.QueryContext(ctx, `SELECT summary,hash IS NOT NULL,preview,has_attachments,
+ CASE WHEN instr(summary_search,'(via github)')>0 OR instr(summary_search,'notifications@github.com')>0
+ THEN COALESCE(substr(body_search, NULLIF(instr(body_search,'github link:'),0),512),'') ELSE '' END
+ FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?`, key, folder, rowLimit, offset)
 	if err != nil {
 		return p, err
 	}
@@ -90,7 +93,8 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		var s mc.Summary
 		var cached bool
 		var hasAttachments bool
-		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments); err != nil {
+		var discussionLink string
+		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments, &discussionLink); err != nil {
 			return p, err
 		}
 		if err = json.Unmarshal(data, &s); err != nil {
@@ -98,6 +102,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		}
 		s.Cached = cached
 		s.HasAttachments = hasAttachments
+		s.Discussion = mc.GitHubDiscussion(s.From, discussionLink)
 		p.Items = append(p.Items, s)
 	}
 	return p, rows.Err()

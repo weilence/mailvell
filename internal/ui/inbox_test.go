@@ -38,7 +38,7 @@ func TestMessageListRefreshOnScroll(t *testing.T) {
 		}
 		refreshes++
 	}})
-	tt := ui.NewTester(v.messageList, 360, 600)
+	tt := ui.NewTester(func() { v.messageList(v.conversationGroups(), nil) }, 360, 600)
 	list, ok := tt.Find("邮件列表")
 	if !ok || tt.HasExactText("刷新") {
 		t.Fatal(tt.Texts())
@@ -94,7 +94,7 @@ func TestRefreshRowTransition(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			state := NewState(&mc.Config{}, box)
 			v := NewView(state, Actions{Sync: func(bool) { state.RefreshRequest.Set(1) }})
-			tt := ui.NewTester(v.messageList, 360, 600)
+			tt := ui.NewTester(func() { v.messageList(v.conversationGroups(), nil) }, 360, 600)
 			tt.SetReduceMotion(reducedMotion)
 			list := func() ui.Rect {
 				r, ok := tt.Find("邮件列表")
