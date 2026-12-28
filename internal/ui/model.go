@@ -21,6 +21,7 @@ type Row struct {
 	Participants string
 	Expanded     bool
 	Child        bool
+	LastChild    bool
 }
 
 // Mailbox is the immutable view snapshot of one open folder.

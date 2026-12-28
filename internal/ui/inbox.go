@@ -22,6 +22,9 @@ var (
 		s.Pressed(s.Background(s.Palette.SurfacePressed)))
 	selectedNav = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold))
 	active      = s.Of(selectedNav, s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
+
+	conversationTint       = s.Background(s.Palette.Accent.Alpha(.11))
+	conversationDisclosure = s.TextColor(s.LightDark(s.Hex("#176ccd"), s.Hex("#79b8ff")))
 )
 
 func glyph(path string) *ui.SVG {
@@ -319,7 +322,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 					item.Element().Style(s.Height(height))
 					v.messageRow(r, item, comfortable, expanded)
 				}).
-					Select(listChoice).MenuKeepsSelection().EstimatedRowHeight(rowHeight).
+					Select(listChoice).KeepAccent().MenuKeepsSelection().EstimatedRowHeight(rowHeight).
 					NearEnd(8).
 					EndReached(func(int) {
 						if searching.Get() || v.state.Locked.Peek() {
@@ -421,7 +424,30 @@ func (v *View) refreshOnScroll() func(ui.ScrollEvent) bool {
 }
 
 func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui.Set[Key]) {
-	item.Element().ContextMenu(func(menu *ui.Menu) {
+	unselected := func() bool { return !item.Selected() }
+	secondary := s.When(unselected, s.TextColor(s.Palette.TextMuted))
+	row := item.Element()
+	if r.Expanded || r.Child {
+		row.Style(s.When(unselected, conversationTint))
+		switch {
+		case r.Expanded:
+			row.Style(s.Radius(6, 6, 0, 0))
+		case r.LastChild:
+			row.Style(s.Radius(0, 0, 6, 6))
+		default:
+			row.Style(s.Radius(0))
+		}
+	}
+	inset := float32(20)
+	if r.Child {
+		inset = 28
+	}
+	ui.Divider().AccessHidden(true).Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(inset), s.Right(10), s.Height(1),
+		s.Background(s.Palette.Border), s.When(item.Selected, s.Background(s.Palette.AccentText.Alpha(.24))),
+		s.When(func() bool { return item.Index() == 0 }, s.Opacity(0)),
+	)
+	row.ContextMenu(func(menu *ui.Menu) {
 		b := v.state.Box.Peek()
 		summary, ok := v.locate(r.Key)
 		if !ok || v.state.Locked.Peek() {
@@ -447,9 +473,6 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 		})
 	})
 	if r.Child {
-		unselected := func() bool { return !item.Selected() }
-		secondary := s.When(unselected, s.TextColor(s.Palette.TextMuted))
-		item.Element().Style(s.When(unselected, s.Background(s.Palette.Accent.Alpha(.06))))
 		ui.Column().Style(wide, s.Padding(4, 10, 4, 28), s.Gap(2)).Children(func() {
 			ui.Row().Style(wide, s.Align(s.Center), s.Gap(6)).Children(func() {
 				text := ui.Text(sender(r.From)).Style(grow, s.MaxLines(1))
@@ -470,7 +493,7 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(6), s.Gap(5)).Children(func() {
 		ui.Column().Style(s.Width(9), s.PaddingTop(3)).Children(func() {
 			if unread {
-				ui.Text("●").Style(s.TextColor(s.Palette.Accent), s.FontSize(10))
+				ui.Text("●").Style(s.When(unselected, s.TextColor(s.Palette.Accent)), s.FontSize(10))
 			}
 		})
 		ui.Column().Style(grow, s.Gap(5)).Children(func() {
@@ -481,36 +504,41 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 				}
 				ui.Text(name).Style(grow, s.MaxLines(1))
 				if r.HasAttachments {
-					ui.Icon(clipIcon).Style(v.muted()).Label("含附件").Tooltip("含附件")
+					ui.Icon(clipIcon).Style(secondary, v.font(13)).Label("含附件").Tooltip("含附件")
 				}
 				if r.Cached {
-					ui.Icon(offlineIcon).Style(v.muted()).Label("可离线阅读").Tooltip("可离线阅读")
+					ui.Icon(offlineIcon).Style(secondary, v.font(13)).Label("可离线阅读").Tooltip("可离线阅读")
 				}
-				ui.Text(ListDate(r.Date, time.Now())).Style(v.muted(), v.font(12))
+				ui.Text(ListDate(r.Date, time.Now())).Style(secondary, v.font(12))
+			})
+			ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
+				subject := ui.Text(title(r.Subject)).Style(grow, s.MaxLines(1)).TooltipTruncated()
+				if unread {
+					subject.Style(s.FontWeight(s.Bold))
+				}
 				if len(r.Members) > 0 {
 					label, icon := "展开会话", collapsedIcon
 					if r.Expanded {
 						label, icon = "收起会话", expandedIcon
 					}
-					ui.ButtonBase().Label(label).Description(title(r.Subject)).Tooltip(label).
+					ui.ButtonBase().Label(label).
+						Description(fmt.Sprintf("%s，%d 封邮件", title(r.Subject), len(r.Members))).Tooltip(label).
 						Style(flat, s.PaddingX(4), s.Height(22), s.Gap(3),
-							s.Hover(s.Background(s.Palette.SurfaceHover))).
+							s.When(unselected, conversationDisclosure),
+							s.Hover(s.Background(s.Palette.Text.Alpha(.07))),
+							s.When(item.Selected, s.Hover(s.Background(s.Palette.AccentText.Alpha(.14))))).
 						OnClick(func() {
 							for _, key := range r.Members {
 								expanded.Set(key, !r.Expanded)
 							}
 						}).Children(func() {
-						ui.Text(fmt.Sprintf("%d 封", len(r.Members))).Style(v.muted(), v.font(12))
-						ui.Icon(icon).Style(v.muted(), v.font(12))
+						ui.Text(fmt.Sprint(len(r.Members))).Style(v.font(12), s.FontWeight(s.Medium))
+						ui.Icon(icon).Style(v.font(12))
 					})
 				}
 			})
-			subject := ui.Text(title(r.Subject)).Style(line).TooltipTruncated()
-			if unread {
-				subject.Style(s.FontWeight(s.Bold))
-			}
 			if comfortable && r.Preview != "" {
-				ui.Text(r.Preview).Style(v.muted(), line).Tooltip(r.Preview)
+				ui.Text(r.Preview).Style(secondary, v.font(13), line).Tooltip(r.Preview)
 			}
 		})
 	})

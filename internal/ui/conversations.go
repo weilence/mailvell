@@ -132,8 +132,8 @@ func conversationRows(groups [][]Row, isExpanded func(Key) bool) []Row {
 		head.Expanded = slices.ContainsFunc(head.Members, isExpanded)
 		rows = append(rows, head)
 		if head.Expanded {
-			for _, member := range group {
-				rows = append(rows, Row{Summary: member.Summary, Key: member.Key, Child: true})
+			for i, member := range group {
+				rows = append(rows, Row{Summary: member.Summary, Key: member.Key, Child: true, LastChild: i == len(group)-1})
 			}
 		}
 	}

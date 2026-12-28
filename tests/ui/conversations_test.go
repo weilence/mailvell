@@ -48,7 +48,7 @@ func TestConversationThroughInbox(t *testing.T) {
 		}
 	}
 	uitest.Wait(t, tt, "conversation indexed", func() bool {
-		return len(env.app.Snapshot().Box.Items) == 3 && tt.HasExactText("2 封")
+		return len(env.app.Snapshot().Box.Items) == 3 && tt.HasExactText("2")
 	})
 	items := env.app.Snapshot().Box.Items
 	header := items[0].From + " Re: Planning，会话 2 封，2 封未读"
@@ -97,7 +97,7 @@ func TestConversationChildRevealsAnOlderBody(t *testing.T) {
 		map[string][]imapmock.Message{"INBOX": messages}, mockPolicy())
 	tt := env.tt
 	const oldest = "收起邮件 Conversation message 1"
-	uitest.Wait(t, tt, "conversation indexed", func() bool { return tt.HasExactText("4 封") })
+	uitest.Wait(t, tt, "conversation indexed", func() bool { return tt.HasExactText("4") })
 	if err := tt.Click("Conversation message 4"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
@@ -149,7 +149,7 @@ func TestCachedGitHubDiscussionGroupsOffline(t *testing.T) {
 	}
 	a, tt := openInbox(t, dir, ac, mc.Client{}, true)
 	uitest.Wait(t, tt, "cache-only conversation", func() bool {
-		return len(a.Snapshot().Box.Items) == 3 && tt.HasExactText("2 封")
+		return len(a.Snapshot().Box.Items) == 3 && tt.HasExactText("2")
 	})
 	head := items[0].From + " " + subject + "，会话 2 封，0 封未读 可离线阅读"
 	if err := tt.Click(head); err != nil {
