@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
-type memorySecrets map[string]string
+type memorySecrets = testutil.Secrets
 
-func (s memorySecrets) Get(id string) (string, error) { return s[id], nil }
-func (s memorySecrets) Set(id, v string) error        { s[id] = v; return nil }
 func TestIndependentIdentities(t *testing.T) {
 	sec := memorySecrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
@@ -89,7 +89,6 @@ func TestHTMLText(t *testing.T) {
 	}
 }
 
-func (s memorySecrets) Delete(id string) error { delete(s, id); return nil }
 func TestMailboxRequiresBothProtocols(t *testing.T) {
 	sec := memorySecrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}

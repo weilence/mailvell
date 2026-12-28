@@ -1,0 +1,49 @@
+package integration_test
+
+import (
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/weilence/mailvell/internal/mailauth"
+	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
+	"github.com/weilence/mailvell/internal/testutil/oauthmock"
+)
+
+// A denial must reach the account editor's caller without creating a partial
+// mailbox or attempting token exchange, IMAP login or SMTP submission.
+func TestDeniedConsent(t *testing.T) {
+	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "synthetic")
+	t.Setenv("MAILVELL_GOOGLE_CLIENT_SECRET", "synthetic")
+	t.Setenv("MAILVELL_MICROSOFT_CLIENT_ID", "synthetic")
+	for _, provider := range []mailauth.Provider{mailauth.Google, mailauth.Outlook, mailauth.Microsoft365} {
+		t.Run(string(provider), func(t *testing.T) {
+			keys := testutil.Secrets{}
+			store := mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+			client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
+			ctx := deadline(t)
+			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, mc.Account{Email: "test@example.org"}, provider, func(raw string) error {
+				u, err := url.Parse(raw)
+				if err != nil {
+					return err
+				}
+				q := u.Query()
+				code, err := oauthmock.Redirect(ctx, q.Get("redirect_uri"), url.Values{"error": {"access_denied"}, "state": {q.Get("state")}})
+				if err != nil || code != http.StatusOK {
+					t.Fatalf("callback failed: %d %v", code, err)
+				}
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), "未获得") {
+				t.Fatal("denial not surfaced", err)
+			}
+			if _, statErr := os.Stat(store.Path); !os.IsNotExist(statErr) || len(cfg.Accounts) != 0 || len(keys) != 0 {
+				t.Fatal("denied account persisted")
+			}
+		})
+	}
+}

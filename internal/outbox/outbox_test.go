@@ -1,9 +1,7 @@
 package outbox
 
 import (
-	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/weilence/mailvell/internal/mailcache"
@@ -28,41 +26,5 @@ func TestQueueFailureReasons(t *testing.T) {
 		if got := queueFailureReason(tc.err, op); got != tc.want {
 			t.Errorf("%v: got %q, want %q", tc.err, got, tc.want)
 		}
-	}
-}
-
-func TestPendingArchiveStackAndRestore(t *testing.T) {
-	dir := t.TempDir()
-	disk, err := mailcache.Open(filepath.Join(dir, "cache"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer disk.Close()
-	ac := mc.Account{ID: "work", Name: "Work", Email: "work@example.org"}
-	identity := ac.DefaultSender()
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
-	id, err := disk.QueueSent(context.Background(), ac, identity, []byte("raw"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := New(Options{
-		Cache:  func() *mailcache.Cache { return disk },
-		Config: cfg,
-	})
-	if err := service.RestorePending(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	got := service.Pending()
-	if got == nil || got.ID != id || got.Account.ID != ac.ID || got.Identity.ID != identity.ID {
-		t.Fatalf("restored pending archive = %+v", got)
-	}
-	if !service.HasPending() {
-		t.Fatal("restored archive did not register")
-	}
-	// A session-only copy is stacked on top of the durable copy.
-	service.RecordArchiveFailure("", ac, identity, []byte("memory"))
-	top := service.Pending()
-	if top == nil || top.ID != "" || string(top.Raw) != "memory" {
-		t.Fatalf("session pending archive = %+v", top)
 	}
 }

@@ -3,10 +3,7 @@ package mailcore
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"net"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -17,20 +14,11 @@ import (
 
 func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, Client, Account) {
 	t.Helper()
-	cert := httptest.NewTLSServer(nil)
-	cert.Close()
-	opts.TLSConfig = &tls.Config{Certificates: cert.TLS.Certificates}
-	srv, err := imapmock.Start(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(srv.Close)
+	srv, roots := imapmock.Scripted(t, opts)
 	host, port, err := net.SplitHostPort(srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(cert.Certificate())
 	ac := Account{
 		ID: "mock", Email: "user@example.org",
 		Incoming: Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},

@@ -1,11 +1,8 @@
 package app
 
 import (
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"net"
-	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
@@ -55,16 +52,7 @@ func mockMessage(subject, body string) imapmock.Message {
 
 func newSyncEnv(t *testing.T, caps []string, noModSeq, prefetch bool, msgs map[string][]imapmock.Message, policy mailsync.Policy) *syncEnv {
 	t.Helper()
-	cert := httptest.NewTLSServer(nil)
-	cert.Close()
-	srv, err := imapmock.Start(imapmock.Options{
-		TLSConfig: &tls.Config{Certificates: cert.TLS.Certificates},
-		Caps:      caps, NoModSeq: noModSeq,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(srv.Close)
+	srv, roots := imapmock.Scripted(t, imapmock.Options{Caps: caps, NoModSeq: noModSeq})
 	host, port, err := net.SplitHostPort(srv.Addr())
 	if err != nil {
 		t.Fatal(err)
@@ -75,8 +63,6 @@ func newSyncEnv(t *testing.T, caps []string, noModSeq, prefetch bool, msgs map[s
 			srv.Append(folder, msg)
 		}
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(cert.Certificate())
 	days := 0
 	if prefetch {
 		days = 90

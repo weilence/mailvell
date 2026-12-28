@@ -1,22 +1,18 @@
 package app
 
 import (
-	"crypto/tls"
 	"crypto/x509"
-	"fmt"
 	"io"
 	"net"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
-	"github.com/emersion/go-imap/v2/imapserver"
-	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 type toggleIMAPProxy struct {
@@ -139,44 +135,6 @@ func (p *toggleIMAPProxy) handle(c net.Conn) {
 	<-done
 }
 
-func startOfflineIMAP(t *testing.T, caps imap.CapSet, folders ...string) (*x509.CertPool, string, *imapmemserver.User) {
-	t.Helper()
-	cert := httptest.NewTLSServer(nil)
-	cert.Close()
-	roots := x509.NewCertPool()
-	roots.AddCert(cert.Certificate())
-	mem := imapmemserver.New()
-	u := imapmemserver.NewUser("user", "test")
-	for _, folder := range folders {
-		if err := u.Create(folder, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mem.AddUser(u)
-	srv := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-		return mem.NewSession(), nil, nil
-	}, Caps: caps})
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: cert.TLS.Certificates})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		srv.Close()
-		ln.Close()
-	})
-	go srv.Serve(ln)
-	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	return roots, net.JoinHostPort(host, port), u
-}
-
-func appendOfflineMessage(t *testing.T, u *imapmemserver.User, folder, subject, body string) {
-	t.Helper()
-	raw := fmt.Sprintf("From: sender@example.org\r\nSubject: %s\r\nContent-Type: text/plain\r\n\r\n%s", subject, body)
-	if _, err := u.Append(folder, strings.NewReader(raw), &imap.AppendOptions{}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func offlineAccount(proxy *toggleIMAPProxy) mc.Account {
 	host, port := proxy.address()
 	return mc.Account{ID: "local", Name: "Local", Email: "user@example.org",
@@ -228,10 +186,11 @@ func closeOfflineApp(a *app) {
 }
 
 func TestOfflineQueueThroughView(t *testing.T) {
-	roots, target, user := startOfflineIMAP(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapListStatus: {}}, "INBOX", "Archive", "Trash")
-	appendOfflineMessage(t, user, "INBOX", "Project", "Local message")
-	appendOfflineMessage(t, user, "INBOX", "Second", "Other body")
-	appendOfflineMessage(t, user, "INBOX", "Third", "Third body")
+	server := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapListStatus: {}}, false, "INBOX", "Archive", "Trash")
+	roots, target, user := server.Roots, server.Addr, server.User
+	imapmock.Append(t, user, "INBOX", "Project", "Local message")
+	imapmock.Append(t, user, "INBOX", "Second", "Other body")
+	imapmock.Append(t, user, "INBOX", "Third", "Third body")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
 	cfg := mc.Config{Accounts: []mc.Account{ac}}
@@ -467,8 +426,9 @@ func lenQueue(t *testing.T, a *app) int {
 }
 
 func TestOfflineQueueReplaysOnStartup(t *testing.T) {
-	roots, target, user := startOfflineIMAP(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, "INBOX", "Archive")
-	appendOfflineMessage(t, user, "INBOX", "Project", "Local message")
+	server := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, false, "INBOX", "Archive")
+	roots, target, user := server.Roots, server.Addr, server.User
+	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
 	cfg := mc.Config{Accounts: []mc.Account{ac}}
@@ -538,8 +498,9 @@ func TestOfflineQueueReplaysOnStartup(t *testing.T) {
 }
 
 func TestQueuePermanentFailureThroughView(t *testing.T) {
-	roots, target, user := startOfflineIMAP(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapListStatus: {}}, "INBOX", "Archive")
-	appendOfflineMessage(t, user, "INBOX", "Project", "Local message")
+	server := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapListStatus: {}}, false, "INBOX", "Archive")
+	roots, target, user := server.Roots, server.Addr, server.User
+	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
 	cfg := mc.Config{Accounts: []mc.Account{ac}}
@@ -612,8 +573,9 @@ func TestQueuePermanentFailureThroughView(t *testing.T) {
 }
 
 func TestQueueUIDValidityConflictThroughView(t *testing.T) {
-	roots, target, user := startOfflineIMAP(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, "INBOX", "Archive")
-	appendOfflineMessage(t, user, "INBOX", "Project", "Local message")
+	server := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, false, "INBOX", "Archive")
+	roots, target, user := server.Roots, server.Addr, server.User
+	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
 	cfg := mc.Config{Accounts: []mc.Account{ac}}
@@ -658,8 +620,9 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 }
 
 func TestQueueAccountChangeConflictThroughView(t *testing.T) {
-	roots, target, user := startOfflineIMAP(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, "INBOX", "Archive")
-	appendOfflineMessage(t, user, "INBOX", "Project", "Local message")
+	server := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, false, "INBOX", "Archive")
+	roots, target, user := server.Roots, server.Addr, server.User
+	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
 	cfg := mc.Config{Accounts: []mc.Account{ac}}

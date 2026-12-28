@@ -175,6 +175,28 @@ go tool mygo build -skip-installer .
 git diff --check
 ```
 
+### 测试分层
+
+- `go test -count=1 ./internal/...` 运行包内单元和组件测试。依赖应用私有状态、窗口生命周期或 MyGo Tester 的界面测试保留在 `internal/app`，按收件箱、账号编辑、写信等功能分文件。
+- `go test -count=1 ./tests/integration/...` 独立运行跨模块测试。使用公开接口覆盖浏览器拒绝授权、TLS 和 STARTTLS 投递、IMAP 归档、增量同步写入 SQLite、离线操作重启重放、SMTP 接受后归档失败的重启恢复。常规 `go test ./...` 包含这些测试。
+- `internal/testutil` 提供临时密钥存储和本地 TLS 证书。`imapmock` 提供可记录命令的模拟服务器和内存邮箱，`smtpmock` 提供单连接收信端，`oauthmock` 只向回环地址模拟浏览器回调。测试不访问真实邮箱。
+- `tests/e2e` 在独立桌面进程运行 `app.Run()`，通过 MyGo 自动化检查首次启动、打开账号管理和添加邮箱入口。只在该测试程序中加载自动化插件。默认跳过，运行时会显示原生窗口，使用空白临时配置和缓存，不录入凭证。需要可用的桌面会话。
+
+在 macOS 或 Linux 上运行桌面测试：
+
+```sh
+MAILVELL_E2E=1 go test -count=1 ./tests/e2e/...
+```
+
+在 Windows PowerShell 上运行桌面测试：
+
+```powershell
+$env:MAILVELL_E2E = '1'
+try { go test -count=1 ./tests/e2e/... } finally { Remove-Item Env:MAILVELL_E2E }
+```
+
+### 按功能运行测试
+
 - `go test -run TestInboxThroughView -count=1 ./internal/app` 使用本地 TLS IMAP 和 MyGo Tester，检查预取未改已读、打开正文、移动、关闭服务器、重启及离线读取。
 - `go test -run 'TestOfflineQueue|TestQueue' -count=1 ./internal/app` 使用可切换的本地回环代理和 MyGo Tester，检查离线标记、移动、归档、删除的即时界面与缓存更新，重启和恢复网络后的顺序重放，以及永久冲突的中文原因与放弃处理。
 - `go test -run TestDraft -count=1 ./internal/app` 使用 MyGo Tester 和同一临时缓存重建应用，检查独立写信窗口自动保存、重启后内容与附件恢复、恢复草稿的放弃确认与删除、发送成功删除、失败保留并可恢复、缺失或修改账户/发件身份的中文提示与重新选择，并检查 `Untracked` 和 `StaticEffects` 为空。
@@ -183,9 +205,9 @@ git diff --check
 - `go test -run TestCacheSettings -count=1 ./internal/app` 使用 MyGo Tester、临时配置与临时缓存，检查「存储与缓存」显示每账户的自动离线范围、上限和用量；修改后立即写入临时 `mailboxes.json`，重建应用后仍保留；缺失字段显示 90 天和 5 GiB；关闭自动离线后同步不再后台预取，但手动打开仍缓存正文；把上限调低后该账户超限正文立即回收、用量文本更新、另一账户正文不受影响；保存失败、用量读取失败和缓存不可用时的中文提示与回退；账号管理窗口内联编辑邮箱并保存后保留缓存字段；并检查 `Untracked` 和 `StaticEffects` 为空。
 - `go test -run 'TestRapidFolderSwitch|TestSyncNavigation|TestSyncServerFailure|TestCondStoreUIDValidity|TestNOModSeqFallback|TestPollingFallback|TestFolderRefreshCoalesces|TestLoadMore' -count=1 ./internal/app` 使用合成 `imapmock` 服务器和 MyGo Tester，检查重复切换已缓存且 fresh 的文件夹立即显示且不重复 LOGIN/LIST/EXAMINE、同步和预取共用一个只读会话、IDLE 事件驱动后台同步不切换当前视图、导航不取消进行中的同步且队列乐观状态能在远程旧标记覆盖后恢复、服务器断开后的退避与重连、CONDSTORE 增量与 UIDVALIDITY 单次 `EXAMINE` 全量替换、NOMODSEQ 和无 IDLE 的轮询降级、进行中刷新请求的合并，以及滚动到列表末尾自动加载更早邮件的分页与失败重试。
 - `go test -run 'TestOtherFolderStatusProbe|TestStatusFallbackWithoutReliableModSeq|TestSelectedFolderHighFrequency|TestIdleInboxSafety|TestNoIdleInbox|TestFolderListStatusCombinesProbes|TestManyOpenedFoldersBoundedLowFrequencyProbes|TestPrefetchYieldsToManualRefresh|TestSyncSettingsUIValidationPersistenceAndRestore|TestSyncSettingsRuntimeApplyWithoutReconnect|TestDraftDebounceSettingAndRuntimeReschedule' -count=1 ./internal/app` 检查非选中目录 STATUS 无变化跳过、同数量已读/未读交换仍触发增量、UIDVALIDITY 替换、STATUS 失败一次后安全回退并恢复探活、无 CONDSTORE/NOMODSEQ 的低频完整 UID/FLAGS 对账、当前文件夹高频与离开立即降级、IDLE 安全核对和事件即时刷新、无 IDLE 的快速轮询、LIST-STATUS 合并与目录列表独立周期、打开大量目录后的跟踪上限与请求量、预取让出给手动刷新且不重连、设置页校验/持久化/恢复默认/运行期生效，以及草稿防抖配置与强制落盘。
-- `go test -count=1 ./internal/mailsync ./internal/outbox ./internal/drafts ./internal/ui` 检查同步策略/退避/目录角色、预取离线窗口与单批上限、队列永久失败原因与待归档副本栈、草稿防抖状态机/保存删除顺序/身份指纹，以及目录显示名和时间格式等纯视图模型。
+- `go test -count=1 ./internal/mailsync ./internal/outbox ./internal/drafts ./internal/ui` 检查同步策略/退避/目录角色、预取离线窗口与单批上限、队列永久失败原因、草稿防抖状态机/保存删除顺序/身份指纹，以及目录显示名和时间格式等纯视图模型。
 - `go test -count=1 ./internal/mailcache` 检查数据库重开、账户隔离、UID 回收、原信校验、附件、分页、待归档副本、离线操作队列、本地草稿的保存、顺序、更新、删除、附件字节往返与损坏报告，全文搜索的主题/发件人/收件人/抄送/正文匹配、中文与大小写、`%` `_` `\` 字面匹配、跨页旧命中、结果顺序与上限、正文淘汰后仍可搜索和摘要/标记更新不清除搜索文本，每账户独立配额、按访问时间淘汰、共享对象每账户计量一次、只解除超限账户引用、最后一个引用消失后删除对象与文件、清理孤立对象、非法/零/负上限回退默认值，以及 `folder_sync` 基线持久化、失败合并不更新基线、空文件夹增量状态和旧版库原样保留。
-- `go test -count=1 ./internal/mailcore` 检查本地 TLS/STARTTLS、认证、MIME、凭证回滚、投递结果，显式已读目标、移动幂等和永久冲突，每账户缓存字段的 JSON 往返、旧配置缺省值、显式关闭、非法值校验和保存缓存设置不写入凭证或改动收发服务器；合成 IMAP 用例还覆盖 CONDSTORE 的 UIDNEXT/HIGHESTMODSEQ 无变更快路径、稀疏 CHANGEDSINCE 标记不当作删除、UID 搜索核对删除、新 UID、UIDVALIDITY/超页全量回退、失败不推进基线、无 CONDSTORE/NOMODSEQ/零 HIGHESTMODSEQ 降级、QRESYNC 能力不伪造命令、IDLE 事件与 `BODY.PEEK` 只读预取、STATUS 与 LIST-STATUS 响应；设置测试覆盖全部默认值/合法范围、零负数越界与退避反转、旧配置缺省和损坏字段清理、`PutSyncSettings` 不触碰账户/凭证，以及并发保存时保留最新全局设置。
+- `go test -count=1 ./internal/mailcore` 检查本地 TLS/STARTTLS、认证、MIME、凭证回滚，显式已读目标、移动幂等和永久冲突，每账户缓存字段的 JSON 往返、旧配置缺省值、显式关闭、非法值校验和保存缓存设置不写入凭证或改动收发服务器；合成 IMAP 用例还覆盖 CONDSTORE 的 UIDNEXT/HIGHESTMODSEQ 无变更快路径、稀疏 CHANGEDSINCE 标记不当作删除、UID 搜索核对删除、新 UID、UIDVALIDITY/超页全量回退、失败不推进基线、无 CONDSTORE/NOMODSEQ/零 HIGHESTMODSEQ 降级、QRESYNC 能力不伪造命令、IDLE 事件与 `BODY.PEEK` 只读预取、STATUS 与 LIST-STATUS 响应；设置测试覆盖全部默认值/合法范围、零负数越界与退避反转、旧配置缺省和损坏字段清理、`PutSyncSettings` 不触碰账户/凭证，以及并发保存时保留最新全局设置。
 - 需查看合成截图时，先创建 `build` 目录，在当前会话设置 `$env:MAILVELL_RENDER='1'`，然后运行 `go test -count=1 -run 'TestView|TestMailbox|TestQuickSetupDuplicate' ./internal/app`。
 - 竞态检测需配置可用的 C 编译器，并在独立会话启用 CGO 后执行 `go test -race ./...`。
 

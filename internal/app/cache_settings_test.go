@@ -16,6 +16,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -247,8 +248,9 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 }
 
 func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
-	roots, addr, u := startOfflineIMAP(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapListStatus: {}}, "INBOX")
-	appendOfflineMessage(t, u, "INBOX", "Project", "Local message")
+	server := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapListStatus: {}}, false, "INBOX")
+	roots, addr, u := server.Roots, server.Addr, server.User
+	imapmock.Append(t, u, "INBOX", "Project", "Local message")
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +311,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 
 	// A new message in the current folder must not be fetched in the
 	// background any more.
-	appendOfflineMessage(t, u, "INBOX", "Second", "Second body")
+	imapmock.Append(t, u, "INBOX", "Second", "Second body")
 	cacheClick(t, tt, "刷新")
 	waitUI(t, tt, "new mail listed", func() bool {
 		b := a.Box.Peek()

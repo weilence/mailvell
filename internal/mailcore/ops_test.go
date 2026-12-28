@@ -2,65 +2,29 @@ package mailcore
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
-	"fmt"
 	"net"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 func startOperationServer(t *testing.T, caps imap.CapSet) (Account, Client, *imapmemserver.User) {
 	t.Helper()
-	cert := httptest.NewTLSServer(nil)
-	cert.Close()
-	roots := x509.NewCertPool()
-	roots.AddCert(cert.Certificate())
-	mem := imapmemserver.New()
-	u := imapmemserver.NewUser("user", "secret")
-	for _, name := range []string{"INBOX", "Archive"} {
-		if err := u.Create(name, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mem.AddUser(u)
-	srv := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-		return mem.NewSession(), nil, nil
-	}, Caps: caps})
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: cert.TLS.Certificates})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		srv.Close()
-		ln.Close()
-	})
-	go srv.Serve(ln)
-	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	srv := imapmock.NewMemory(t, caps, false, "INBOX", "Archive")
+	host, port, _ := net.SplitHostPort(srv.Addr)
 	a := Account{ID: "a", Email: "user@example.org", Incoming: Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
-	c := Client{Secrets: memorySecrets{AccountSecret(a.ID): "secret"}, Roots: roots}
-	return a, c, u
-}
-
-func appendOperationMessage(t *testing.T, u *imapmemserver.User, folder, subject string) {
-	t.Helper()
-	raw := fmt.Sprintf("From: sender@example.org\r\nSubject: %s\r\nContent-Type: text/plain\r\n\r\nBody", subject)
-	if _, err := u.Append(folder, strings.NewReader(raw), &imap.AppendOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	c := Client{Secrets: memorySecrets{AccountSecret(a.ID): "test"}, Roots: srv.Roots}
+	return a, c, srv.User
 }
 
 func TestExplicitSeenAndMove(t *testing.T) {
 	a, c, u := startOperationServer(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}, imap.CapUIDPlus: {}})
-	appendOperationMessage(t, u, "INBOX", "One")
-	appendOperationMessage(t, u, "INBOX", "Two")
+	imapmock.Append(t, u, "INBOX", "One", "Body")
+	imapmock.Append(t, u, "INBOX", "Two", "Body")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	items, err := c.List(ctx, a, "INBOX", 0, 10)
@@ -149,7 +113,7 @@ func TestExplicitSeenAndMove(t *testing.T) {
 func TestMoveUnsupportedAndFallback(t *testing.T) {
 	t.Run("unsupported is permanent", func(t *testing.T) {
 		a, c, u := startOperationServer(t, imap.CapSet{imap.CapIMAP4rev1: {}})
-		appendOperationMessage(t, u, "INBOX", "One")
+		imapmock.Append(t, u, "INBOX", "One", "Body")
 		items, err := c.List(t.Context(), a, "INBOX", 0, 10)
 		if err != nil || len(items) != 1 {
 			t.Fatal(items, err)
@@ -165,7 +129,7 @@ func TestMoveUnsupportedAndFallback(t *testing.T) {
 	})
 	t.Run("UIDPLUS fallback", func(t *testing.T) {
 		a, c, u := startOperationServer(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapUIDPlus: {}})
-		appendOperationMessage(t, u, "INBOX", "One")
+		imapmock.Append(t, u, "INBOX", "One", "Body")
 		items, err := c.List(t.Context(), a, "INBOX", 0, 10)
 		if err != nil || len(items) != 1 {
 			t.Fatal(items, err)
