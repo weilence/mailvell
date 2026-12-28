@@ -49,7 +49,7 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err, tt.Texts())
 		}
-		tt.Key(ui.Ctrl, ui.KeyA)
+		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Type(value)
 		tt.Frame()
 	}
@@ -58,7 +58,7 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err, tt.Texts())
 		}
-		tt.Key(ui.Ctrl, ui.KeyA)
+		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Key(0, ui.KeyBackspace)
 		tt.Frame()
 	}
@@ -276,7 +276,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	}
 	settingsClick("同步与自动保存")
 	settingsClick("当前文件夹检查")
-	sw.Key(ui.Ctrl, ui.KeyA)
+	sw.Key(ui.Cmd, ui.KeyA)
 	sw.Type("5")
 	sw.Frame()
 	settingsClick("保存并应用")
@@ -284,7 +284,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 		sync := a.Config.Peek().Sync
 		return sync != nil && sync.SelectedFolderSeconds == 5 && !a.Locked.Peek()
 	})
-	settingsClick("关闭窗口")
+	settingsWin.Close()
 	if !settingsWin.IsDestroyed() || !tt.HasText("Initial") {
 		t.Fatal("closing settings must leave the mail view in place")
 	}

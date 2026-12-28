@@ -9,10 +9,7 @@ import (
 func openSettingsWindow(t *testing.T, main *ui.Tester, h *testWindowHost) (*testNativeWindow, *ui.Tester) {
 	t.Helper()
 	main.SetSystemMenus(true)
-	if err := main.Click("设置与账号"); err != nil {
-		t.Fatal(err, main.Texts())
-	}
-	if err := main.ChooseMenuItem("设置"); err != nil {
+	if err := main.Click("设置"); err != nil {
 		t.Fatal(err, main.Texts())
 	}
 	w := h.byTitle("Mailvell 设置")
@@ -25,10 +22,7 @@ func openSettingsWindow(t *testing.T, main *ui.Tester, h *testWindowHost) (*test
 func openAccountsWindow(t *testing.T, main *ui.Tester, h *testWindowHost) (*testNativeWindow, *ui.Tester) {
 	t.Helper()
 	main.SetSystemMenus(true)
-	if err := main.Click("设置与账号"); err != nil {
-		t.Fatal(err, main.Texts())
-	}
-	if err := main.ChooseMenuItem("账号"); err != nil {
+	if err := main.Click("账号管理"); err != nil {
 		t.Fatal(err, main.Texts())
 	}
 	w := h.byTitle("Mailvell 账号管理")
@@ -40,11 +34,8 @@ func openAccountsWindow(t *testing.T, main *ui.Tester, h *testWindowHost) (*test
 
 func openAccountsFor(t *testing.T, main *ui.Tester, h *testWindowHost, accountLabel string) (*testNativeWindow, *ui.Tester) {
 	t.Helper()
-	main.SetSystemMenus(true)
-	if err := main.Click(accountLabel + " 账户菜单"); err != nil {
-		t.Fatal(err, main.Texts())
-	}
-	if err := main.ChooseMenuItem("账号管理"); err != nil {
+	openAccountMenu(t, main, accountLabel)
+	if err := main.ChooseMenuItem("管理此账号"); err != nil {
 		t.Fatal(err, main.Texts())
 	}
 	w := h.byTitle("Mailvell 账号管理")
@@ -52,4 +43,14 @@ func openAccountsFor(t *testing.T, main *ui.Tester, h *testWindowHost, accountLa
 		t.Fatal("account management window was not opened")
 	}
 	return w, w.testerNow()
+}
+
+func openAccountMenu(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	tt.SetSystemMenus(true)
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatal(label, tt.Texts())
+	}
+	tt.RightClickAt(r.Center())
 }

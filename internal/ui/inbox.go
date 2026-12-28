@@ -11,13 +11,14 @@ import (
 )
 
 var (
-	addIcon     = glyph("M5 12 H19 M12 5 V19")
-	refreshIcon = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
-	replyIcon   = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
-	moreIcon    = glyph("M5 12 H5.01 M12 12 H12.01 M19 12 H19.01")
-	flat        = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
-	nav         = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
-	active      = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
+	settingsIcon = glyph("M10 2 H14 L14.6 4.6 L16.7 5.8 L19.3 5 L21.3 8.5 L19.3 10.4 V13.6 L21.3 15.5 L19.3 19 L16.7 18.2 L14.6 19.4 L14 22 H10 L9.4 19.4 L7.3 18.2 L4.7 19 L2.7 15.5 L4.7 13.6 V10.4 L2.7 8.5 L4.7 5 L7.3 5.8 L9.4 4.6 Z M15.5 12 A3.5 3.5 0 1 1 8.5 12 A3.5 3.5 0 1 1 15.5 12 Z")
+	accountIcon  = glyph("M13 7 A4 4 0 1 1 5 7 A4 4 0 1 1 13 7 Z M2 21 V19 Q2 14 10 14 M21 17 A4 4 0 1 1 13 17 A4 4 0 1 1 21 17 Z M17 11 V13 M17 21 V23 M11 17 H13 M21 17 H23 M12.8 12.8 L14.2 14.2 M19.8 19.8 L21.2 21.2 M12.8 21.2 L14.2 19.8 M19.8 14.2 L21.2 12.8 M17 17 h.01")
+	addIcon      = glyph("M5 12 H19 M12 5 V19")
+	refreshIcon  = glyph("M20 5 V11 H14 M20 11 A8 8 0 1 0 19 16")
+	replyIcon    = glyph("M10 5 L3 11 10 17 V13 Q18 13 21 19 Q21 9 10 9 Z")
+	flat         = s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(8), s.Radius(6))
+	nav          = s.Of(flat, wide, s.Justify(s.Start), s.Height(36), s.Gap(10))
+	active       = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold),
 		s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
 )
 
@@ -95,6 +96,14 @@ func (v *View) sidebar() {
 				v.actions.NewMessage()
 			}
 		})
+		ui.Row().Style(wide, s.Align(s.Center), s.Gap(4)).Children(func() {
+			ui.Text("邮箱").Style(grow, v.muted(), v.font(13), s.FontWeight(s.Bold), s.PaddingLeft(8))
+			ui.Button("").Label("账号管理").Tooltip("账号管理").Disabled(v.state.Locked).Style(flat, s.PaddingX(4), s.Width(30), s.Height(30)).OnClick(func() {
+				if v.actions.OpenAccounts != nil {
+					v.actions.OpenAccounts("")
+				}
+			}).Children(func() { ui.Icon(accountIcon).Style(s.FontSize(20)) })
+		})
 		ui.ScrollView().Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(2)).Children(func() {
 				ui.Dynamic(func() {
@@ -125,17 +134,15 @@ func (v *View) sidebar() {
 									name.Style(s.TextColor(s.Palette.Accent))
 								}
 							})
-							more := ui.Button("").Label(accountLabel+" 账户菜单").Tooltip("账户设置与刷新").Style(flat, s.Width(28), s.Height(32), s.PaddingX(4)).Disabled(v.state.Locked)
-							more.Children(func() { ui.Icon(moreIcon).Style(s.FontSize(17)) })
-							more.Menu(func(menu *ui.Menu) {
-								menu.Item("账号管理").OnClick(func() {
-									if v.actions.OpenAccounts != nil {
-										v.actions.OpenAccounts(ac.ID)
-									}
-								})
-								menu.Item("刷新").OnClick(func() {
+							btn.ContextMenu(func(menu *ui.Menu) {
+								menu.Item("刷新邮箱").OnClick(func() {
 									if v.actions.RefreshAccount != nil {
 										v.actions.RefreshAccount(ac)
+									}
+								})
+								menu.Item("管理此账号").OnClick(func() {
+									if v.actions.OpenAccounts != nil {
+										v.actions.OpenAccounts(ac.ID)
 									}
 								})
 							})
@@ -180,7 +187,17 @@ func (v *View) sidebar() {
 				})
 			})
 		})
+		ui.Button("").Label("设置").Tooltip("设置 ("+ui.ShortcutText(ui.Cmd, ui.KeyComma)+")").Disabled(v.state.Locked).Style(flat, wide, s.Height(36), s.PaddingLeft(18), s.Gap(10), s.Justify(s.Start)).OnClick(v.openSettings).Children(func() {
+			ui.Icon(settingsIcon).Style(s.FontSize(17))
+			ui.Text("设置")
+		})
 	})
+}
+
+func (v *View) openSettings() {
+	if !v.state.Locked.Peek() && v.actions.OpenSettings != nil {
+		v.actions.OpenSettings()
+	}
 }
 
 func ListDate(date, now time.Time) string {

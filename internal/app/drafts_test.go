@@ -140,12 +140,13 @@ func TestDraftAutosaveRestartAndDiscard(t *testing.T) {
 		t.Fatalf("restored draft differs: %+v", c2.values())
 	}
 	ct2 := ui.NewTester(c2.windowView, 880, 720)
-	if !ct2.HasText("恢复草稿 · 写邮件") || !ct2.HasText("已从本机恢复未发送的草稿，继续编辑后会自动保存。") ||
+	if c2.WindowTitle() != "恢复草稿 · 写邮件" || !ct2.HasText("已从本机恢复未发送的草稿，继续编辑后会自动保存。") ||
 		!ct2.HasText("重启后的草稿") || !ct2.HasText("预算表.txt") {
 		t.Fatal(ct2.Texts())
 	}
 	// A restored draft is unsent content: closing asks even before any edit.
-	click(ct2, "关闭")
+	c2.requestClose()
+	ct2.Frame()
 	if c2.Editor.Closed() || !ct2.HasText("放弃未发送的邮件？") {
 		t.Fatal("restored draft must ask before closing", ct2.Texts())
 	}
@@ -153,7 +154,8 @@ func TestDraftAutosaveRestartAndDiscard(t *testing.T) {
 	if c2.Editor.Closed() || ct2.HasText("放弃未发送的邮件？") || c2.Body.Peek() != saved.Body {
 		t.Fatal("keeping the restored draft lost its content", ct2.Texts())
 	}
-	click(ct2, "关闭")
+	c2.requestClose()
+	ct2.Frame()
 	click(ct2, "放弃并关闭")
 	if !c2.Editor.Closed() {
 		t.Fatal("discarding should close the restored composer")
@@ -368,7 +370,7 @@ func TestDraftDebounceSettingAndRuntimeReschedule(t *testing.T) {
 	next.Sync = &syncSettings
 	a.updateConfig(next)
 	click("主题")
-	ct.Key(ui.Ctrl, ui.KeyA)
+	ct.Key(ui.Cmd, ui.KeyA)
 	ct.Type("第二次")
 	ct.Advance(300 * time.Millisecond)
 	if drafts, err := disk.Drafts(context.Background(), ""); err != nil || len(drafts) != 1 || drafts[0].Subject != "第一次" {
@@ -549,7 +551,7 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 		t.Fatal("restored reply draft should not require the original message in the current list")
 	}
 	ct2 := ui.NewTester(c2.windowView, 880, 720)
-	if !ct2.HasText("恢复草稿 · 回复") || !ct2.HasText("已从本机恢复未发送的草稿，继续编辑后会自动保存。") ||
+	if c2.WindowTitle() != "恢复草稿 · 回复" || !ct2.HasText("已从本机恢复未发送的草稿，继续编辑后会自动保存。") ||
 		!ct2.HasText("独立回复草稿正文") {
 		t.Fatal(ct2.Texts())
 	}
@@ -561,7 +563,8 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 		t.Fatal("restored reply is not editable")
 	}
 	checkClean(t, main2, ct2)
-	click(ct2, "关闭")
+	c2.requestClose()
+	ct2.Frame()
 	if !ct2.HasText("放弃未发送的邮件？") {
 		t.Fatal("restored reply should ask before closing", ct2.Texts())
 	}
@@ -657,9 +660,8 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatalf("wrong replacement identity: %+v %+v %v", ac2, identity, ok)
 		}
 		checkClean(t, main, ct)
-		if err := ct.Click("关闭"); err != nil {
-			t.Fatal(err, ct.Texts())
-		}
+		c.requestClose()
+		ct.Frame()
 		if err := ct.Click("放弃并关闭"); err != nil {
 			t.Fatal(err, ct.Texts())
 		}
@@ -703,9 +705,8 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatal(ct.Texts())
 		}
 		checkClean(t, main, ct)
-		if err := ct.Click("关闭"); err != nil {
-			t.Fatal(err)
-		}
+		c.requestClose()
+		ct.Frame()
 		if err := ct.Click("放弃并关闭"); err != nil {
 			t.Fatal(err)
 		}
@@ -815,9 +816,8 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatal(ct.Texts())
 		}
 		checkClean(t, main, ct)
-		if err := ct.Click("关闭"); err != nil {
-			t.Fatal(err)
-		}
+		c.requestClose()
+		ct.Frame()
 		if err := ct.Click("放弃并关闭"); err != nil {
 			t.Fatal(err)
 		}
@@ -859,9 +859,8 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatal(ct.Texts())
 		}
 		checkClean(t, main, ct)
-		if err := ct.Click("关闭"); err != nil {
-			t.Fatal(err, ct.Texts())
-		}
+		c.requestClose()
+		ct.Frame()
 		if err := ct.Click("放弃并关闭"); err != nil {
 			t.Fatal(err, ct.Texts())
 		}

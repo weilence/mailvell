@@ -45,7 +45,10 @@ func Run() {
 		}
 		a.syncArchivePending()
 	}
-	mygo.App.WhenReady(a.openMainWindow)
+	mygo.App.WhenReady(func() {
+		a.installMenu()
+		a.openMainWindow()
+	})
 	if err = mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}

@@ -6,6 +6,8 @@ import (
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
+const customTitleBar = view.CustomTitleBar
+
 // nativeWindow is the part of a MyGo window the application lifecycle uses.
 // The production adapter wraps *mygo.Window; tests substitute a headless
 // window that records parent/modal options and drives the same callbacks.
@@ -64,9 +66,23 @@ func (a *app) createNativeWindow(spec windowSpec) nativeWindow {
 	return &mygoWindow{window: window}
 }
 
+func (a *app) installMenu() {
+	if !customTitleBar {
+		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+			{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+				{Role: mygo.RoleAbout}, mygo.Separator(),
+				{Label: "设置…", Accelerator: "Cmd+,", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { a.openSettings() }},
+				mygo.Separator(), {Role: mygo.RoleServices}, mygo.Separator(),
+				{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, mygo.Separator(), {Role: mygo.RoleQuit},
+			}},
+			{Role: mygo.RoleFileMenu}, {Role: mygo.RoleEditMenu}, {Role: mygo.RoleViewMenu}, {Role: mygo.RoleWindowMenu},
+		}))
+	}
+}
+
 func (a *app) openMainWindow() {
 	w := a.newWindow(windowSpec{
-		title: "Mailvell", frameless: true, stateKey: "mail",
+		title: "Mailvell", frameless: customTitleBar, stateKey: "mail",
 		width: 1280, height: 820, minWidth: 1080, minHeight: 700,
 		content: a.start,
 	})
@@ -113,7 +129,7 @@ func (a *app) openSettings() {
 	win := a.newWindow(windowSpec{
 		title: "Mailvell 设置", width: 1000, height: 760,
 		minWidth: 880, minHeight: 620,
-		parent: a.mainWin, frameless: true, content: a.views.SettingsContent(),
+		parent: a.mainWin, frameless: customTitleBar, content: a.views.SettingsContent(),
 	})
 	if win == nil || win.IsDestroyed() {
 		return
@@ -168,7 +184,7 @@ func (a *app) openAccounts(id string) {
 	win := a.newWindow(windowSpec{
 		title: "Mailvell 账号管理", width: 1000, height: 760,
 		minWidth: 880, minHeight: 620,
-		parent: a.mainWin, frameless: true, content: a.views.AccountsContent(),
+		parent: a.mainWin, frameless: customTitleBar, content: a.views.AccountsContent(),
 	})
 	if win == nil || win.IsDestroyed() {
 		return

@@ -461,7 +461,7 @@ func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, 
 func (a *app) showComposeWindow(c *composer) {
 	title := c.WindowTitle()
 	win := a.newWindow(windowSpec{
-		title: title, frameless: true, stateKey: "compose",
+		title: title, frameless: customTitleBar, stateKey: "compose",
 		width: 880, height: 720, minWidth: 640, minHeight: 520,
 		content: a.views.ComposerContent(c.Composer),
 	})
@@ -473,9 +473,6 @@ func (a *app) showComposeWindow(c *composer) {
 	c.Window = win
 	win.OnClose(c.closeRequested)
 	win.OnClosed(c.windowClosed)
-	if raw := win.raw(); raw != nil {
-		view.HideWindowBorder(raw.NativeHandle())
-	}
 	win.Focus()
 }
 

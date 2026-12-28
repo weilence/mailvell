@@ -39,7 +39,7 @@ func TestView(t *testing.T) {
 		t.Fatalf("main view was replaced or no account window opened: %v", tt.Texts())
 	}
 	accountsWin := h.last()
-	if accountsWin.spec.title != "Mailvell 账号管理" || accountsWin.spec.parent != h.main || accountsWin.spec.modal || !accountsWin.spec.frameless {
+	if accountsWin.spec.title != "Mailvell 账号管理" || accountsWin.spec.parent != h.main || accountsWin.spec.modal || accountsWin.spec.frameless != customTitleBar {
 		t.Fatalf("account management window options wrong: %+v", accountsWin.spec)
 	}
 	dt := accountsWin.testerNow()
@@ -73,9 +73,8 @@ func TestView(t *testing.T) {
 	if a.NewAccountEditor != nil || accountsWin.IsDestroyed() || !dt.HasText("还没有邮箱账户") || !tt.HasText("欢迎使用 Mailvell") {
 		t.Fatal("cancel must discard only the draft and keep the account window and mail view")
 	}
-	if err := dt.Click("关闭窗口"); err != nil {
-		t.Fatal(err, dt.Texts())
-	}
+	accountsWin.Close()
+	dt.Frame()
 	if !accountsWin.IsDestroyed() || a.accountsOpen() {
 		t.Fatal("完成 must close the account window")
 	}
@@ -103,9 +102,19 @@ func TestWindowBar(t *testing.T) {
 	a := newApp(mc.Store{}, mc.Config{})
 	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1080, 700)
-	check := func(width float32) {
+	check := func(width, height float32) {
 		t.Helper()
-		for _, name := range []string{"关闭", "最大化", "最小化", "设置与账号"} {
+		r, ok := tt.Find("设置")
+		if !ok || r.X > 100 || r.Y < height-100 {
+			t.Fatal("settings missing from sidebar footer", r)
+		}
+		for _, name := range []string{"关闭", "最大化", "最小化"} {
+			if !customTitleBar {
+				if _, ok := tt.Find(name); ok {
+					t.Fatal("duplicate title bar", name)
+				}
+				continue
+			}
 			r, ok := tt.Find(name)
 			if !ok || r.Y != 0 || r.X+r.W != width || r.H != 36 {
 				t.Fatalf("unexpected window control %s: %v", name, r)
@@ -113,15 +122,8 @@ func TestWindowBar(t *testing.T) {
 			width = r.X
 		}
 	}
-	check(1080)
-	tt.SetSystemMenus(true)
-	if err := tt.Click("设置与账号"); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(tt.Menu(), ","); got != "设置,账号" {
-		t.Fatal(got)
-	}
-	if err := tt.ChooseMenuItem("设置"); err != nil {
+	check(1080, 700)
+	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)
 	}
 	st := h.lastTester()
@@ -135,7 +137,11 @@ func TestWindowBar(t *testing.T) {
 		t.Fatal("settings replaced the main view", tt.Texts())
 	}
 	tt.Resize(1280, 820)
-	check(1280)
+	check(1280, 820)
+	tt.Key(ui.Cmd, ui.KeyComma)
+	if h.last().focusCount != 1 {
+		t.Fatal("settings shortcut did not refocus the window")
+	}
 	checkClean(t, tt, st)
 }
 
@@ -232,7 +238,7 @@ func TestMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	replyWin := h.last()
-	if replyWin.spec.title != "全部回复" || replyWin.spec.modal || replyWin.spec.frameless != true {
+	if replyWin.spec.title != "全部回复" || replyWin.spec.modal || replyWin.spec.frameless != customTitleBar {
 		t.Fatalf("reply window options: title=%q modal=%v frameless=%v", replyWin.spec.title, replyWin.spec.modal, replyWin.spec.frameless)
 	}
 	rt := h.lastTester()
@@ -240,9 +246,7 @@ func TestMailbox(t *testing.T) {
 	if !strings.Contains(strings.Join(rt.Texts(), " "), "jo@example.org") {
 		t.Fatal(rt.Texts())
 	}
-	if err := rt.Click("关闭"); err != nil {
-		t.Fatal(err, rt.Texts())
-	}
+	replyWin.closeFromTitleBar(t, "关闭")
 	if !replyWin.IsDestroyed() || !tt.HasText(b.Items[0].Subject) {
 		t.Fatal("closing the reply window must leave the selected inbox message")
 	}
@@ -257,10 +261,7 @@ func TestMailbox(t *testing.T) {
 	if draft == nil || draft.account.ID != "x" || len(draft.Labels) != 2 {
 		t.Fatal("Ctrl+N must open a new-mail draft", draft)
 	}
-	if err := tt.Click("设置与账号"); err != nil {
-		t.Fatal(err, tt.Texts())
-	}
-	if err := tt.ChooseMenuItem("账号"); err != nil {
+	if err := tt.Click("账号管理"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	st := h.lastTester()
@@ -772,9 +773,8 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		t.Fatal("adding the second account must keep the previous main account")
 	}
 	checkClean(t, tt, stt)
-	if err := stt.Click("关闭窗口"); err != nil {
-		t.Fatal(err, stt.Texts())
-	}
+	accountsWin.Close()
+	stt.Frame()
 	if a.accountsOpen() {
 		t.Fatal("account management window should close")
 	}
@@ -806,18 +806,17 @@ func TestSettingsAccountContext(t *testing.T) {
 	}
 	// The account menu opens account management for the account it belongs
 	// to, even when that is not the account open in the inbox.
-	tt.SetSystemMenus(true)
-	click(tt, "side@example.org 账户菜单")
-	if got := strings.Join(tt.Menu(), ","); got != "账号管理,刷新" {
+	openAccountMenu(t, tt, "side@example.org")
+	if got := strings.Join(tt.Menu(), ","); got != "刷新邮箱,管理此账号" {
 		t.Fatal(got)
 	}
-	if err := tt.ChooseMenuItem("账号管理"); err != nil {
+	if err := tt.ChooseMenuItem("管理此账号"); err != nil {
 		t.Fatal(err)
 	}
 	stt := h.lastTester()
 	accountsWin := h.last()
 	if a.SettingsID.Peek() != side.ID || accountsWin.spec.title != "Mailvell 账号管理" ||
-		accountsWin.spec.parent != h.main || accountsWin.spec.modal || !accountsWin.spec.frameless {
+		accountsWin.spec.parent != h.main || accountsWin.spec.modal || accountsWin.spec.frameless != customTitleBar {
 		t.Fatal(a.SettingsID.Peek(), accountsWin.spec.title, accountsWin.spec.parent, accountsWin.spec.modal)
 	}
 	if !stt.HasText("side-alias@example.net") || stt.HasText("main-alias@example.net") {
@@ -863,7 +862,7 @@ func TestSettingsAccountContext(t *testing.T) {
 	}
 	ed := a.AccountEditorFor(main)
 	click(stt, "显示名称")
-	stt.Key(ui.Ctrl, ui.KeyA)
+	stt.Key(ui.Cmd, ui.KeyA)
 	stt.Type("临时名称")
 	stt.Frame()
 	if ed.Name.Peek() != "临时名称" {
@@ -914,7 +913,7 @@ func TestSettingsAccountContext(t *testing.T) {
 		t.Fatal(stt.Texts())
 	}
 	click(stt, "显示名称")
-	stt.Key(ui.Ctrl, ui.KeyA)
+	stt.Key(ui.Cmd, ui.KeyA)
 	stt.Type("更新后的身份")
 	stt.Frame()
 	click(stt, "保存发件身份")
@@ -959,7 +958,7 @@ func TestSettingsAccountContext(t *testing.T) {
 	if !tt.HasText("main@example.org") || tt.HasText("主邮箱") || a.Box.Peek().Account.ID != main.ID {
 		t.Fatal("settings and identity editing must leave the main account unchanged")
 	}
-	click(stt, "关闭窗口")
+	accountsWin.Close()
 	if !accountsWin.IsDestroyed() || a.accountsOpen() {
 		t.Fatal("完成 should close the account management window")
 	}
@@ -973,11 +972,8 @@ func TestAccountMenuRefresh(t *testing.T) {
 	defer a.stopSync()
 	a.Box.Set(&mailbox{Account: first, Folder: "INBOX"})
 	tt := ui.NewTester(a.view, 1080, 700)
-	tt.SetSystemMenus(true)
-	if err := tt.Click("b@example.org 账户菜单"); err != nil {
-		t.Fatal(err, tt.Texts())
-	}
-	if err := tt.ChooseMenuItem("刷新"); err != nil {
+	openAccountMenu(t, tt, "b@example.org")
+	if err := tt.ChooseMenuItem("刷新邮箱"); err != nil {
 		t.Fatal(err)
 	}
 	if a.Box.Peek().Account.ID != second.ID {
@@ -1096,18 +1092,18 @@ func TestComposeWindow(t *testing.T) {
 	tt.Type("friend@example.org")
 	click("主题")
 	tt.Type("周末计划")
-	// Ctrl+Enter only sends from the body editor, not from other fields.
-	tt.Key(ui.Ctrl, ui.KeyEnter)
+	// The submit shortcut only sends from the body editor, not from other fields.
+	tt.Key(ui.Cmd, ui.KeyEnter)
 	if opened.Sending.Peek() {
-		t.Fatal("Ctrl+Enter outside the body must not send")
+		t.Fatal("submit shortcut outside the body must not send")
 	}
 	click("正文")
 	tt.Type("你好，周末见。")
 	capture(t, tt, "compose")
 	// Repeated submission in the editor and on the button is ignored while
 	// the first one runs.
-	tt.Key(ui.Ctrl, ui.KeyEnter)
-	tt.Key(ui.Ctrl, ui.KeyEnter)
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Key(ui.Cmd, ui.KeyEnter)
 	if !opened.Sending.Peek() {
 		t.Fatal("sending must be set synchronously")
 	}
@@ -1138,9 +1134,8 @@ func TestComposeWindow(t *testing.T) {
 	if cleanEvent.DefaultPrevented() {
 		t.Fatal("a clean draft must not block the window close event")
 	}
-	if err := tc.Click("关闭"); err != nil {
-		t.Fatal(err, tc.Texts())
-	}
+	clean.requestClose()
+	tc.Frame()
 	if !clean.Editor.Closed() || tc.HasText("放弃未发送的邮件？") {
 		t.Fatal("clean compose should close directly")
 	}
@@ -1156,9 +1151,8 @@ func TestComposeWindow(t *testing.T) {
 		t.Fatal("the window close event must be blocked for unsent changes")
 	}
 	dirty.Confirming.Set(false)
-	if err := td.Click("关闭"); err != nil {
-		t.Fatal(err, td.Texts())
-	}
+	dirty.requestClose()
+	td.Frame()
 	if dirty.Editor.Closed() || !td.HasText("放弃未发送的邮件？") {
 		t.Fatal("dirty compose must ask before closing", td.Texts())
 	}
@@ -1169,9 +1163,8 @@ func TestComposeWindow(t *testing.T) {
 	if dirty.Editor.Closed() || td.HasText("放弃未发送的邮件？") || !strings.Contains(dirty.Body.Peek(), "还没写完") {
 		t.Fatal("keeping the draft lost its content", td.Texts())
 	}
-	if err := td.Click("关闭"); err != nil {
-		t.Fatal(err, td.Texts())
-	}
+	dirty.requestClose()
+	td.Frame()
 	if err := td.Click("放弃并关闭"); err != nil {
 		t.Fatal(err, td.Texts())
 	}
@@ -1338,7 +1331,7 @@ func openReplyForTest(t *testing.T, a *app, tt *ui.Tester, h *testWindowHost, la
 	}
 	w := h.last()
 	c := a.composers[len(a.composers)-1]
-	if c.win != w || w.spec.title != label || w.spec.modal || w.spec.parent != nil || !w.spec.frameless || w.spec.stateKey != "compose" {
+	if c.win != w || w.spec.title != label || w.spec.modal || w.spec.parent != nil || w.spec.frameless != customTitleBar || w.spec.stateKey != "compose" {
 		t.Fatalf("unexpected reply window: win=%v title=%q modal=%v parent=%v frameless=%v", c.win == w, w.spec.title, w.spec.modal, w.spec.parent, w.spec.frameless)
 	}
 	return c, w, w.testerNow()
@@ -1383,11 +1376,11 @@ func TestReplyWindow(t *testing.T) {
 		if !w.IsDestroyed() && h.count() != 2 {
 			t.Fatal("unexpected window count", h.count())
 		}
-		click(ct, "关闭")
+		w.closeFromTitleBar(t, "关闭")
 		if !w.IsDestroyed() || w2.IsDestroyed() {
 			t.Fatal("clean reply window should close without prompting or closing the other window")
 		}
-		click(ct2, "关闭")
+		w2.closeFromTitleBar(t, "关闭")
 		if !w2.IsDestroyed() {
 			t.Fatal("second clean reply window should close")
 		}
@@ -1428,7 +1421,7 @@ func TestReplyWindow(t *testing.T) {
 		if c.Confirming.Peek() || !strings.Contains(c.Body.Peek(), "我的补充") {
 			t.Fatal("keeping the reply lost its content")
 		}
-		click(ct, "关闭")
+		w.closeFromTitleBar(t, "关闭")
 		ct.Frame()
 		click(ct, "放弃并关闭")
 		waitUI(t, tt, "discarding reply closes only its window", func() bool {
@@ -1461,8 +1454,8 @@ func TestReplyWindow(t *testing.T) {
 		}
 		click(ct, "正文")
 		ct.Type("我的回复内容")
-		ct.Key(ui.Ctrl, ui.KeyEnter)
-		ct.Key(ui.Ctrl, ui.KeyEnter)
+		ct.Key(ui.Cmd, ui.KeyEnter)
+		ct.Key(ui.Cmd, ui.KeyEnter)
 		_ = ct.Click("发送")
 		if !c.Sending.Peek() {
 			t.Fatal("sending must be set synchronously")
@@ -1626,7 +1619,7 @@ func TestListDensityAndPreview(t *testing.T) {
 	}
 	// Changing density in settings and returning keeps the chosen mail and
 	// the visible range.
-	_, st := openSettingsWindow(t, tt, h)
+	settingsWin, st := openSettingsWindow(t, tt, h)
 	settingsClick := func(label string) {
 		t.Helper()
 		if err := st.Click(label); err != nil {
@@ -1636,7 +1629,7 @@ func TestListDensityAndPreview(t *testing.T) {
 	settingsClick("阅读与外观")
 	settingsClick("列表密度")
 	settingsClick("紧凑（两行）")
-	settingsClick("关闭窗口")
+	settingsWin.Close()
 	tt.Frame()
 	tt.Frame()
 	topAfter := -1
@@ -1714,7 +1707,7 @@ func TestPreferencesSettings(t *testing.T) {
 	if settingsWin.IsDestroyed() || !a.settingsOpen() || !a.PrefsOpen.Peek() || !stt.HasText("列表密度") {
 		t.Fatal("opening account management disturbed the settings window", stt.Texts())
 	}
-	settingsClick("关闭窗口")
+	settingsWin.Close()
 	if !settingsWin.IsDestroyed() || a.settingsOpen() || accountsWin.IsDestroyed() || !a.accountsOpen() {
 		t.Fatal("closing settings must leave account management open")
 	}
@@ -1826,5 +1819,41 @@ func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Archive", 211, true)
+	checkClean(t, tt)
+}
+
+func TestSidebarSettingsStayBelowScrollingFolders(t *testing.T) {
+	ac := mc.Account{ID: "local", Email: "user@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	b := *a.Box.Peek()
+	for i := 0; i < 60; i++ {
+		b.Folders = append(b.Folders, mc.Folder{Name: fmt.Sprintf("Folder %02d", i), Selectable: true})
+	}
+	a.Box.Set(&b)
+	tt := ui.NewTester(a.view, 1080, 700)
+	defer tt.Close()
+	before, ok := tt.Find("设置")
+	if !ok {
+		t.Fatal("missing settings")
+	}
+	manage, ok := tt.Find("账号管理")
+	if !ok || manage.Y >= before.Y {
+		t.Fatal("missing account management header", manage)
+	}
+	first, ok := tt.Find("Folder 00")
+	if !ok {
+		t.Fatal("missing folder")
+	}
+	tt.Scroll(ui.Point{X: 90, Y: 300}, 0, 500)
+	tt.Frame()
+	if r, ok := tt.Find("Folder 00"); ok && r.Y == first.Y {
+		t.Fatal("folder list did not scroll")
+	}
+	if after, ok := tt.Find("账号管理"); !ok || after != manage || manage.Y >= first.Y {
+		t.Fatal("account management must stay above folders", manage, after)
+	}
+	if after, ok := tt.Find("设置"); !ok || after != before {
+		t.Fatal("settings moved", before, after)
+	}
 	checkClean(t, tt)
 }

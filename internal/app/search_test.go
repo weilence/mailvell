@@ -605,7 +605,8 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 	if !rt.HasText("草稿约束测试") {
 		t.Fatal("reply window lost its draft after the main window moved the original", rt.Texts())
 	}
-	clickRT("关闭")
+	replyWin.Close()
+	rt.Frame()
 	rt.Frame()
 	clickRT("放弃并关闭")
 	waitUI(t, tt, "discarding the reply window", func() bool {

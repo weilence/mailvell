@@ -151,3 +151,18 @@ func (h *testWindowHost) byTitle(title string) *testNativeWindow {
 	}
 	return nil
 }
+
+// closeFromTitleBar models the native macOS button or clicks the custom one.
+func (w *testNativeWindow) closeFromTitleBar(t *testing.T, label string) {
+	t.Helper()
+	if !w.spec.frameless {
+		if _, ok := w.testerNow().Find(label); ok {
+			t.Fatalf("duplicate window control %q", label)
+		}
+		w.Close()
+		return
+	}
+	if err := w.testerNow().Click(label); err != nil {
+		t.Fatal(err)
+	}
+}

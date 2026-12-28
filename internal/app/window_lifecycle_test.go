@@ -65,7 +65,7 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	if h.count() != 1 {
 		t.Fatal("settings did not open exactly one window", h.count())
 	}
-	if sw1.spec.title != "Mailvell 设置" || sw1.spec.parent != h.main || sw1.spec.modal || !sw1.spec.frameless {
+	if sw1.spec.title != "Mailvell 设置" || sw1.spec.parent != h.main || sw1.spec.modal || sw1.spec.frameless != customTitleBar {
 		t.Fatalf("settings window options wrong: title=%q parent-main=%v modal=%v frameless=%v",
 			sw1.spec.title, sw1.spec.parent == h.main, sw1.spec.modal, sw1.spec.frameless)
 	}
@@ -85,7 +85,7 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	if again != sw1 {
 		t.Fatal("repeated settings open should not create another window")
 	}
-	click(st1, "关闭窗口")
+	sw1.closeFromTitleBar(t, "关闭窗口")
 	if !sw1.IsDestroyed() || a.settingsOpen() {
 		t.Fatal("完成 should close the settings window")
 	}
@@ -135,7 +135,7 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	if again != sw3 {
 		t.Fatal("search-view open did not focus the existing settings window")
 	}
-	click(st3, "关闭窗口")
+	sw3.closeFromTitleBar(t, "关闭窗口")
 	tt.Frame()
 	if a.Search.Peek() != searchPtr || a.Query.Peek() != "项目" || a.SearchScroll.Y() != searchY ||
 		a.Chosen.Peek() != chosen || a.Message.Peek() == nil || a.ListScroll.Y() != listY {
@@ -163,13 +163,13 @@ func TestSettingsMenuOpensSeparateWindows(t *testing.T) {
 
 	accountsWin, accountsTester := openAccountsWindow(t, tt, h)
 	if accountsWin == settingsWin || h.count() != 2 || !a.settingsOpen() || !a.accountsOpen() ||
-		settingsWin.IsDestroyed() || !settingsWin.spec.frameless || !accountsWin.spec.frameless ||
+		settingsWin.IsDestroyed() || settingsWin.spec.frameless != customTitleBar || accountsWin.spec.frameless != customTitleBar ||
 		accountsWin.spec.title != "Mailvell 账号管理" {
 		t.Fatal(h.count(), a.settingsOpen(), a.accountsOpen(), settingsWin.IsDestroyed(), accountsWin.spec.title)
 	}
 	for _, tester := range []*ui.Tester{settingsTester, accountsTester} {
 		if _, ok := tester.Find("完成"); ok {
-			t.Fatal("frameless settings and account windows must not keep the Done button", tester.Texts())
+			t.Fatal("settings and account windows must not keep the Done button", tester.Texts())
 		}
 	}
 	if !accountsTester.HasText("保存更改") || !accountsTester.HasText(ac.Email) ||
@@ -177,11 +177,11 @@ func TestSettingsMenuOpensSeparateWindows(t *testing.T) {
 		t.Fatal(accountsTester.Texts())
 	}
 	for name, tester := range map[string]*ui.Tester{"main": tt, "settings": settingsTester, "accounts": accountsTester} {
-		if _, ok := tester.AccessByRole(ui.RoleImage, "Mailvell 图标"); !ok {
-			t.Fatalf("%s title bar is missing the shared application icon", name)
+		if _, ok := tester.AccessByRole(ui.RoleImage, "Mailvell 图标"); ok != customTitleBar {
+			t.Fatalf("%s unexpected title bar icon visibility", name)
 		}
 	}
-	if !settingsTester.HasText("设置") || !accountsTester.HasText("账号管理") {
+	if customTitleBar && (!settingsTester.HasText("设置") || !accountsTester.HasText("账号管理")) {
 		t.Fatal("auxiliary title bars should show their window title", settingsTester.Texts(), accountsTester.Texts())
 	}
 
@@ -205,15 +205,13 @@ func TestSettingsMenuOpensSeparateWindows(t *testing.T) {
 		t.Fatal("repeated opens reset the current category or account", a.StorageOpen.Peek(), againSettingsTester.Texts(), a.SettingsID.Peek(), againAccountsTester.Texts())
 	}
 
-	if err := settingsTester.Click("关闭窗口"); err != nil {
-		t.Fatal(err, settingsTester.Texts())
-	}
+	settingsWin.closeFromTitleBar(t, "关闭窗口")
+	settingsTester.Frame()
 	if !settingsWin.IsDestroyed() || a.settingsOpen() || accountsWin.IsDestroyed() || !a.accountsOpen() {
 		t.Fatal("closing settings must leave account management open")
 	}
-	if err := accountsTester.Click("关闭窗口"); err != nil {
-		t.Fatal(err, accountsTester.Texts())
-	}
+	accountsWin.closeFromTitleBar(t, "关闭窗口")
+	accountsTester.Frame()
 	if !accountsWin.IsDestroyed() || a.accountsOpen() || a.Box.Peek().Account.ID != ac.ID {
 		t.Fatal("closing account management must return to the unchanged main window")
 	}
@@ -347,7 +345,7 @@ func TestInlineAccountEditKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 		t.Fatal("server settings should start collapsed")
 	}
 	click(stt, "显示名称")
-	stt.Key(ui.Ctrl, ui.KeyA)
+	stt.Key(ui.Cmd, ui.KeyA)
 	stt.Type("新名字")
 	click(stt, "保存更改")
 	waitUI(t, stt, "inline account edit saved", func() bool {
@@ -374,7 +372,7 @@ func TestInlineAccountEditKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 	if len(keys) != 0 {
 		t.Fatal("blank passwords on edit wrote credentials", keys)
 	}
-	click(stt, "关闭窗口")
+	accountsWin.closeFromTitleBar(t, "关闭窗口")
 	if !accountsWin.IsDestroyed() || a.accountsOpen() {
 		t.Fatal("account management did not close")
 	}
@@ -401,7 +399,7 @@ func TestComposeForcedCloseProcessesLateResultOnce(t *testing.T) {
 		t.Fatal("compose window was not recorded")
 	}
 	c := a.composers[0]
-	if c.win != w || w.spec.modal || w.spec.parent != nil || !w.spec.frameless {
+	if c.win != w || w.spec.modal || w.spec.parent != nil || w.spec.frameless != customTitleBar {
 		t.Fatal("compose window must be independent and non-modal")
 	}
 	click := func(target *ui.Tester, label string) {

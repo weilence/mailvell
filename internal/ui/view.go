@@ -104,6 +104,7 @@ func (v *View) Root() {
 			v.actions.ApplyTheme(value)
 		}
 	})
+	ui.Shortcut(ui.Cmd, ui.KeyComma, v.openSettings)
 	ui.Shortcut(ui.Ctrl, ui.KeyN, func() {
 		if !v.state.Locked.Peek() && v.actions.NewMessage != nil {
 			v.actions.NewMessage()
@@ -115,7 +116,9 @@ func (v *View) Root() {
 		}
 	})
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
-		v.windowBar()
+		if CustomTitleBar {
+			v.windowBar()
+		}
 		v.inbox()
 		ui.Row().Style(wide, s.Gap(10), s.Align(s.Center), s.Padding(5, 12), s.Background(s.Palette.Surface)).Children(func() {
 			if !v.actions.CacheAvailable() {

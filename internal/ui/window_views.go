@@ -11,7 +11,9 @@ import (
 func (v *View) windowRootWithBar(title string, closeWindow func(), content func()) {
 	v.windowTheme()
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
-		v.auxiliaryWindowBar(title, closeWindow)
+		if CustomTitleBar {
+			v.auxiliaryWindowBar(title, closeWindow)
+		}
 		content()
 	})
 }

@@ -220,7 +220,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	_, accT := openAccountsWindow(t, tt2, h2)
 	cacheClick(t, accT, "工作邮箱")
 	cacheClick(t, accT, "显示名称")
-	accT.Key(ui.Ctrl, ui.KeyA)
+	accT.Key(ui.Cmd, ui.KeyA)
 	accT.Type("重命名工作邮箱")
 	cacheClick(t, accT, "保存更改")
 	waitUI(t, accT, "inline account edit saved", func() bool {
@@ -302,7 +302,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	if activePrefetch != 0 {
 		t.Fatal("prefetch was not cancelled after disabling automatic offline")
 	}
-	cacheClick(t, sw, "关闭窗口")
+	settingsWin.Close()
 	if !settingsWin.IsDestroyed() || !tt.HasText("已加载 1 封    ·    可离线阅读 1 封") {
 		t.Fatal("closing settings must return to the same mail list")
 	}

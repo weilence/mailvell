@@ -23,7 +23,9 @@ func (v *View) composerWindow(c *Composer) {
 	})
 	v.watchComposer(c)
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
-		v.composerWindowBar(c)
+		if CustomTitleBar {
+			v.composerWindowBar(c)
+		}
 		ui.Column().Style(wide, grow, s.Padding(20, 24), s.Gap(10), s.MinHeight(0)).Children(func() {
 			v.composerInputs(c)
 			v.composerNotices(c)
@@ -153,7 +155,7 @@ func (v *View) composerActions(c *Composer) {
 				c.Attachments.Set(&empty)
 			})
 		})
-		ui.PrimaryButton("发送").Disabled(c.Sending).Tooltip("Ctrl + Enter 在正文中发送").OnClick(func() {
+		ui.PrimaryButton("发送").Disabled(c.Sending).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter) + " 在正文中发送").OnClick(func() {
 			if v.actions.ComposerSend != nil {
 				v.actions.ComposerSend(c, ui.Current())
 			}
