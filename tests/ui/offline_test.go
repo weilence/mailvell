@@ -1,4 +1,4 @@
-package app
+package ui_test
 
 import (
 	"crypto/x509"
@@ -8,11 +8,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
+	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
 type toggleIMAPProxy struct {
@@ -145,7 +145,7 @@ func inspectFolder(t *testing.T, roots *x509.CertPool, target, folder string) []
 	t.Helper()
 	host, port, _ := net.SplitHostPort(target)
 	ac := mc.Account{ID: "inspect", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
-	client := mc.Client{Secrets: fakeSecrets{}, Roots: roots}
+	client := loopbackClient(ac, roots)
 	items, err := client.List(t.Context(), ac, folder, 0, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -162,27 +162,13 @@ func findSummary(items []mc.Summary, subject string) (mc.Summary, bool) {
 	return mc.Summary{}, false
 }
 
-func loadFolder(t *testing.T, a *app, ac mc.Account, folder string) []mc.Summary {
+func loadFolder(t *testing.T, a *inboxSession, ac mc.Account, folder string) []mc.Summary {
 	t.Helper()
 	page, err := a.disk.Load(t.Context(), ac, folder, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return page.Items
-}
-
-func closeOfflineApp(a *app) {
-	if a == nil {
-		return
-	}
-	a.stop()
-	a.stopPrefetch()
-	a.stopSync()
-	a.stopQueue()
-	if a.disk != nil {
-		a.disk.Close()
-		a.disk = nil
-	}
 }
 
 func TestOfflineQueueThroughView(t *testing.T) {
@@ -193,21 +179,14 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	imapmock.Append(t, user, "INBOX", "Third", "Third body")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+
 	dir := t.TempDir()
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	var err error
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { closeOfflineApp(a) }()
-	tt := ui.NewTester(a.start, 1200, 750)
+	a, tt := openInbox(t, dir, ac, loopbackClient(ac, roots), false)
 	tt.SetSystemMenus(true)
-	waitUI(t, tt, "initial sync and prefetch", func() bool {
-		b := a.Box.Peek()
-		if len(b.Items) != 3 || a.Locked.Peek() {
+	uitest.Wait(t, tt, "initial sync and prefetch", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
+		if len(b.Items) != 3 || frame.Locked {
 			return false
 		}
 		for _, s := range b.Items {
@@ -215,7 +194,7 @@ func TestOfflineQueueThroughView(t *testing.T) {
 				return false
 			}
 		}
-		return a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 0
+		return frame.QueuePending == 0 && frame.QueueFailed == 0
 	})
 	if ops, err := a.disk.Operations(t.Context()); err != nil || len(ops) != 0 {
 		t.Fatalf("prefetch queued operations: %+v %v", ops, err)
@@ -231,11 +210,12 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	if err := tt.Click("Project"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "cached open marks read optimistically", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "cached open marks read optimistically", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
-		return ok && s.Seen && a.Message.Peek() != nil && a.Message.Peek().Body == "Local message" &&
-			a.QueuePending.Peek() == 1 && !a.Locked.Peek()
+		return ok && s.Seen && frame.MessageBody == "Local message" &&
+			frame.QueuePending == 1 && !frame.Locked
 	})
 	if !tt.HasText("标为未读") || !tt.HasText("待同步 1 项") {
 		t.Fatal("missing optimistic seen state or queued status", tt.Texts())
@@ -257,11 +237,12 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	if err := tt.ChooseMenuItem("标为已读"); err != nil {
 		t.Fatal(err, tt.Menu())
 	}
-	waitUI(t, tt, "context menu marks the right message", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "context menu marks the right message", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Second")
-		return ok && s.Seen && a.Chosen.Peek().UID != 0 && !a.Locked.Peek() &&
-			a.QueuePending.Peek() == 2 && lenQueue(t, a) == 2
+		return ok && s.Seen && frame.Chosen.UID != 0 && !frame.Locked &&
+			frame.QueuePending == 2 && lenQueue(t, a) == 2
 	})
 	if !tt.HasText("Local message") {
 		t.Fatal("marking another message changed the open body", tt.Texts())
@@ -274,11 +255,12 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	if err := tt.ChooseMenuItem("归档"); err != nil {
 		t.Fatal(err, tt.Menu())
 	}
-	waitUI(t, tt, "move to archive updates the list", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "move to archive updates the list", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		_, hasProject := findSummary(b.Items, "Project")
-		return !hasProject && a.Chosen.Peek().UID == 0 && a.QueuePending.Peek() == 3 &&
-			lenQueue(t, a) == 3 && !a.Locked.Peek()
+		return !hasProject && frame.Chosen.UID == 0 && frame.QueuePending == 3 &&
+			lenQueue(t, a) == 3 && !frame.Locked
 	})
 	if _, ok := findSummary(loadFolder(t, a, ac, "INBOX"), "Project"); ok {
 		t.Fatal("moved message remained in the cached source folder")
@@ -288,22 +270,24 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	if err := tt.Click("Third"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "third message opens offline", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "third message opens offline", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Third")
-		return ok && s.Seen && a.Message.Peek() != nil && a.Message.Peek().Body == "Third body" &&
-			a.QueuePending.Peek() == 4 && lenQueue(t, a) == 4 && !a.Locked.Peek()
+		return ok && s.Seen && frame.MessageBody == "Third body" &&
+			frame.QueuePending == 4 && lenQueue(t, a) == 4 && !frame.Locked
 	})
 	if err := tt.Click("移至废纸篓"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "delete to trash updates the list", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "delete to trash updates the list", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		items := b.Items
 		_, hasProject := findSummary(items, "Project")
 		_, hasThird := findSummary(items, "Third")
-		return len(items) == 1 && !hasProject && !hasThird && a.Chosen.Peek().UID == 0 &&
-			a.QueuePending.Peek() == 5 && lenQueue(t, a) == 5 && !a.Locked.Peek()
+		return len(items) == 1 && !hasProject && !hasThird && frame.Chosen.UID == 0 &&
+			frame.QueuePending == 5 && lenQueue(t, a) == 5 && !frame.Locked
 	})
 	if !tt.HasText("待同步 5 项") || !tt.HasText("重试") {
 		t.Fatal("queued count or retry action missing", tt.Texts())
@@ -347,20 +331,14 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	}
 
 	// Restart without network: the optimistic state and the queue persist.
-	closeOfflineApp(a)
-	a = newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.restoreFolders()
-	tt = ui.NewTester(a.start, 1200, 750)
+	a.close()
+	a, tt = openInbox(t, dir, ac, loopbackClient(ac, roots), false)
 	tt.SetSystemMenus(true)
-	waitUI(t, tt, "offline restart restores the queue and optimistic state", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "offline restart restores the queue and optimistic state", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Second")
-		return len(b.Items) == 1 && ok && s.Seen && a.QueuePending.Peek() == 5 &&
+		return len(b.Items) == 1 && ok && s.Seen && frame.QueuePending == 5 &&
 			!tt.HasText("Project") && tt.HasText("同步未完成") && tt.HasText("待同步 5 项")
 	})
 	if ops, err := a.disk.Operations(t.Context()); err != nil || len(ops) != len(wantOps) {
@@ -372,10 +350,11 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	if err := tt.Click("重试"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "queue replays after retry", func() bool {
+	uitest.Wait(t, tt, "queue replays after retry", func() bool {
+		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
-		return err == nil && len(ops) == 0 && a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 0 &&
-			!a.Locked.Peek() && tt.HasText("待同步操作已完成")
+		return err == nil && len(ops) == 0 && frame.QueuePending == 0 && frame.QueueFailed == 0 &&
+			!frame.Locked && tt.HasText("待同步操作已完成")
 	})
 	serverInbox = inspectFolder(t, roots, target, "INBOX")
 	if len(serverInbox) != 1 {
@@ -400,23 +379,25 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	if err := tt.Click("归档"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "archive folder shows the replayed message", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "archive folder shows the replayed message", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
 		return b.Folder == "Archive" && len(b.Items) == 1 && ok && s.Seen
 	})
 	if err := tt.Click("已删除"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "trash folder shows the replayed message", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "trash folder shows the replayed message", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Third")
 		return b.Folder == "Trash" && len(b.Items) == 1 && ok && s.Seen
 	})
-	checkClean(t, tt)
+	uitest.CheckClean(t, tt)
 }
 
-func lenQueue(t *testing.T, a *app) int {
+func lenQueue(t *testing.T, a *inboxSession) int {
 	t.Helper()
 	ops, err := a.disk.Operations(t.Context())
 	if err != nil {
@@ -431,53 +412,42 @@ func TestOfflineQueueReplaysOnStartup(t *testing.T) {
 	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+
 	dir := t.TempDir()
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	var err error
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { closeOfflineApp(a) }()
-	tt := ui.NewTester(a.start, 1200, 750)
-	waitUI(t, tt, "initial sync", func() bool {
-		b := a.Box.Peek()
+	a, tt := openInbox(t, dir, ac, loopbackClient(ac, roots), false)
+	uitest.Wait(t, tt, "initial sync", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
-		return len(b.Items) == 1 && ok && s.Cached && a.QueuePending.Peek() == 0 && !a.Locked.Peek()
+		return len(b.Items) == 1 && ok && s.Cached && frame.QueuePending == 0 && !frame.Locked
 	})
 	proxy.SetOnline(false)
 	if err := tt.Click("Project"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "offline open queues seen", func() bool {
-		s, ok := findSummary(a.Box.Peek().Items, "Project")
-		return ok && s.Seen && a.QueuePending.Peek() == 1 && lenQueue(t, a) == 1 && !a.Locked.Peek()
+	uitest.Wait(t, tt, "offline open queues seen", func() bool {
+		frame := a.Snapshot()
+		s, ok := findSummary(frame.Box.Items, "Project")
+		return ok && s.Seen && frame.QueuePending == 1 && lenQueue(t, a) == 1 && !frame.Locked
 	})
 	if err := tt.Click("归档邮件"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "offline archive queues move", func() bool {
-		return len(a.Box.Peek().Items) == 0 && a.QueuePending.Peek() == 2 && lenQueue(t, a) == 2 && !a.Locked.Peek()
+	uitest.Wait(t, tt, "offline archive queues move", func() bool {
+		frame := a.Snapshot()
+		return len(frame.Box.Items) == 0 && frame.QueuePending == 2 && lenQueue(t, a) == 2 && !frame.Locked
 	})
 
 	// Restart with the network available: startup replays the queue before
 	// refreshing the current folder.
-	closeOfflineApp(a)
+	a.close()
 	proxy.SetOnline(true)
-	a = newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.restoreFolders()
-	tt = ui.NewTester(a.start, 1200, 750)
-	waitUI(t, tt, "startup replays queued operations", func() bool {
+	a, tt = openInbox(t, dir, ac, loopbackClient(ac, roots), false)
+	uitest.Wait(t, tt, "startup replays queued operations", func() bool {
+		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
-		return err == nil && len(ops) == 0 && a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 0 &&
-			!a.Locked.Peek() && len(a.Box.Peek().Items) == 0 && !tt.HasText("Project")
+		return err == nil && len(ops) == 0 && frame.QueuePending == 0 && frame.QueueFailed == 0 &&
+			!frame.Locked && len(frame.Box.Items) == 0 && !tt.HasText("Project")
 	})
 	if inbox := inspectFolder(t, roots, target, "INBOX"); len(inbox) != 0 {
 		t.Fatal("startup replay left mail in the inbox", inbox)
@@ -489,12 +459,13 @@ func TestOfflineQueueReplaysOnStartup(t *testing.T) {
 	if err := tt.Click("归档"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "archive opens after startup replay", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "archive opens after startup replay", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
 		return b.Folder == "Archive" && ok && s.Seen
 	})
-	checkClean(t, tt)
+	uitest.CheckClean(t, tt)
 }
 
 func TestQueuePermanentFailureThroughView(t *testing.T) {
@@ -503,35 +474,30 @@ func TestQueuePermanentFailureThroughView(t *testing.T) {
 	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	var err error
-	a.disk, err = mailcache.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { closeOfflineApp(a) }()
-	tt := ui.NewTester(a.start, 1200, 750)
-	waitUI(t, tt, "initial sync", func() bool {
-		b := a.Box.Peek()
+
+	a, tt := openInbox(t, t.TempDir(), ac, loopbackClient(ac, roots), false)
+	uitest.Wait(t, tt, "initial sync", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
-		return len(b.Items) == 1 && ok && s.Cached && a.QueuePending.Peek() == 0 && !a.Locked.Peek()
+		return len(b.Items) == 1 && ok && s.Cached && frame.QueuePending == 0 && !frame.Locked
 	})
 	if err := tt.Click("Project"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "open marks seen", func() bool {
-		s, ok := findSummary(a.Box.Peek().Items, "Project")
-		return ok && s.Seen && a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 0 && !a.Locked.Peek()
+	uitest.Wait(t, tt, "open marks seen", func() bool {
+		frame := a.Snapshot()
+		s, ok := findSummary(frame.Box.Items, "Project")
+		return ok && s.Seen && frame.QueuePending == 0 && frame.QueueFailed == 0 && !frame.Locked
 	})
 	if err := tt.Click("归档邮件"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "unsupported move becomes a permanent failure", func() bool {
+	uitest.Wait(t, tt, "unsupported move becomes a permanent failure", func() bool {
+		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
-		return err == nil && len(ops) == 1 && ops[0].Failed && a.QueuePending.Peek() == 0 &&
-			a.QueueFailed.Peek() == 1 && !a.Locked.Peek() && tt.HasText("服务器不支持安全移动") &&
+		return err == nil && len(ops) == 1 && ops[0].Failed && frame.QueuePending == 0 &&
+			frame.QueueFailed == 1 && !frame.Locked && tt.HasText("服务器不支持安全移动") &&
 			tt.HasText("1 项操作未同步") && tt.HasText("放弃未同步")
 	})
 	ops, err := a.disk.Operations(t.Context())
@@ -552,9 +518,10 @@ func TestQueuePermanentFailureThroughView(t *testing.T) {
 	if err := tt.Click("刷新"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "refresh keeps the permanent failure", func() bool {
+	uitest.Wait(t, tt, "refresh keeps the permanent failure", func() bool {
+		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
-		return err == nil && len(ops) == 1 && ops[0].Failed && a.QueueFailed.Peek() == 1 && !a.Locked.Peek()
+		return err == nil && len(ops) == 1 && ops[0].Failed && frame.QueueFailed == 1 && !frame.Locked
 	})
 	if inbox := inspectFolder(t, roots, target, "INBOX"); len(inbox) != 1 {
 		t.Fatal("failed refresh retried the refused move", inbox)
@@ -563,13 +530,14 @@ func TestQueuePermanentFailureThroughView(t *testing.T) {
 	if err := tt.Click("放弃未同步"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "abandon restores server state", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "abandon restores server state", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
-		return ok && s.Seen && a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 0 &&
-			!a.Locked.Peek() && lenQueue(t, a) == 0
+		return ok && s.Seen && frame.QueuePending == 0 && frame.QueueFailed == 0 &&
+			!frame.Locked && lenQueue(t, a) == 0
 	})
-	checkClean(t, tt)
+	uitest.CheckClean(t, tt)
 }
 
 func TestQueueUIDValidityConflictThroughView(t *testing.T) {
@@ -578,7 +546,7 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+
 	serverItems := inspectFolder(t, roots, target, "INBOX")
 	if len(serverItems) != 1 {
 		t.Fatal(serverItems)
@@ -593,17 +561,11 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed.Close()
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { closeOfflineApp(a) }()
-	tt := ui.NewTester(a.start, 1200, 750)
-	waitUI(t, tt, "stale UIDVALIDITY is reported", func() bool {
+	a, tt := openInbox(t, dir, ac, loopbackClient(ac, roots), false)
+	uitest.Wait(t, tt, "stale UIDVALIDITY is reported", func() bool {
+		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
-		if err != nil || len(ops) != 1 || !ops[0].Failed || a.QueueFailed.Peek() != 1 || a.Locked.Peek() {
+		if err != nil || len(ops) != 1 || !ops[0].Failed || frame.QueueFailed != 1 || frame.Locked {
 			return false
 		}
 		return strings.Contains(ops[0].Reason, "UIDVALIDITY") && tt.HasText("文件夹「INBOX」已更新")
@@ -616,7 +578,7 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 	if len(serverItems) != 1 || serverItems[0].Seen {
 		t.Fatal("stale UIDVALIDITY changed the server", serverItems)
 	}
-	checkClean(t, tt)
+	uitest.CheckClean(t, tt)
 }
 
 func TestQueueAccountChangeConflictThroughView(t *testing.T) {
@@ -625,43 +587,38 @@ func TestQueueAccountChangeConflictThroughView(t *testing.T) {
 	imapmock.Append(t, user, "INBOX", "Project", "Local message")
 	proxy := newToggleIMAPProxy(t, target)
 	ac := offlineAccount(proxy)
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	a.client.Roots = roots
-	var err error
-	a.disk, err = mailcache.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { closeOfflineApp(a) }()
-	tt := ui.NewTester(a.start, 1200, 750)
-	waitUI(t, tt, "initial sync", func() bool {
-		b := a.Box.Peek()
+
+	a, tt := openInbox(t, t.TempDir(), ac, loopbackClient(ac, roots), false)
+	uitest.Wait(t, tt, "initial sync", func() bool {
+		frame := a.Snapshot()
+		b := frame.Box
 		s, ok := findSummary(b.Items, "Project")
-		return len(b.Items) == 1 && ok && s.Cached && a.QueuePending.Peek() == 0 && !a.Locked.Peek()
+		return len(b.Items) == 1 && ok && s.Cached && frame.QueuePending == 0 && !frame.Locked
 	})
 	proxy.SetOnline(false)
 	if err := tt.Click("Project"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "offline open queues seen", func() bool {
-		s, ok := findSummary(a.Box.Peek().Items, "Project")
-		return ok && s.Seen && a.QueuePending.Peek() == 1 && lenQueue(t, a) == 1 && !a.Locked.Peek()
+	uitest.Wait(t, tt, "offline open queues seen", func() bool {
+		frame := a.Snapshot()
+		s, ok := findSummary(frame.Box.Items, "Project")
+		return ok && s.Seen && frame.QueuePending == 1 && lenQueue(t, a) == 1 && !frame.Locked
 	})
 	if err := tt.Click("归档邮件"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "offline archive queues move", func() bool {
-		return len(a.Box.Peek().Items) == 0 && a.QueuePending.Peek() == 2 && lenQueue(t, a) == 2 && !a.Locked.Peek()
+	uitest.Wait(t, tt, "offline archive queues move", func() bool {
+		frame := a.Snapshot()
+		return len(frame.Box.Items) == 0 && frame.QueuePending == 2 && lenQueue(t, a) == 2 && !frame.Locked
 	})
-	changed := cfg
-	changed.Accounts = append([]mc.Account(nil), cfg.Accounts...)
+	changed := mc.Config{Accounts: []mc.Account{ac}}
 	changed.Accounts[0].Incoming.Username = "renamed-user"
-	a.updateConfig(changed)
-	waitUI(t, tt, "changed login stops the old queue", func() bool {
+	a.UpdateConfig(changed)
+	uitest.Wait(t, tt, "changed login stops the old queue", func() bool {
+		frame := a.Snapshot()
 		ops, err := a.disk.Operations(t.Context())
 		return err == nil && len(ops) == 2 && ops[0].Failed && ops[1].Failed &&
-			a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 2 && !a.Locked.Peek() &&
+			frame.QueuePending == 0 && frame.QueueFailed == 2 && !frame.Locked &&
 			tt.HasText("邮箱服务器或登录名已变更")
 	})
 	ops, err := a.disk.Operations(t.Context())
@@ -676,5 +633,5 @@ func TestQueueAccountChangeConflictThroughView(t *testing.T) {
 	if archive := inspectFolder(t, roots, target, "Archive"); len(archive) != 0 {
 		t.Fatal("changed account identity crossed folders", archive)
 	}
-	checkClean(t, tt)
+	uitest.CheckClean(t, tt)
 }

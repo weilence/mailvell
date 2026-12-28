@@ -1,4 +1,4 @@
-package mailcore
+package imap_test
 
 import (
 	"bytes"
@@ -9,26 +9,28 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
-func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, Client, Account) {
+func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, mailcore.Client, mailcore.Account) {
 	t.Helper()
 	srv, roots := imapmock.Scripted(t, opts)
 	host, port, err := net.SplitHostPort(srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := Account{
+	ac := mailcore.Account{
 		ID: "mock", Email: "user@example.org",
-		Incoming: Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
+		Incoming: mailcore.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
 	}
-	client := Client{Secrets: memorySecrets{AccountSecret(ac.ID): "secret"}, Roots: roots}
+	client := mailcore.Client{Secrets: testutil.Secrets{mailcore.AccountSecret(ac.ID): "secret"}, Roots: roots}
 	return srv, client, ac
 }
 
-func syncStateFromPage(page FolderPage) SyncState {
-	state := SyncState{
+func syncStateFromPage(page mailcore.FolderPage) mailcore.SyncState {
+	state := mailcore.SyncState{
 		Validity: page.Validity, UIDNext: page.UIDNext,
 		HighestModSeq: page.HighestModSeq,
 	}
@@ -38,7 +40,7 @@ func syncStateFromPage(page FolderPage) SyncState {
 	return state
 }
 
-func formatUIDs(items []Summary) []imap.UID {
+func formatUIDs(items []mailcore.Summary) []imap.UID {
 	out := make([]imap.UID, 0, len(items))
 	for _, item := range items {
 		out = append(out, item.UID)
@@ -318,14 +320,14 @@ func TestSessionIdlePrefetchUsesOneReadOnlyConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var target Summary
+	var target mailcore.Summary
 	for _, item := range items {
 		if item.Subject == "Body peek" {
 			target = item
 		}
 	}
 	var got []byte
-	if err = session.Prefetch(ctx, "INBOX", []Summary{target}, func(_ Summary, raw []byte) error {
+	if err = session.Prefetch(ctx, "INBOX", []mailcore.Summary{target}, func(_ mailcore.Summary, raw []byte) error {
 		got = append([]byte(nil), raw...)
 		return nil
 	}); err != nil {

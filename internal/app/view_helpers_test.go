@@ -3,13 +3,12 @@ package app
 import (
 	"image/png"
 	"os"
-	"runtime"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
+	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
 func capture(t *testing.T, tt *ui.Tester, name string) {
@@ -34,24 +33,23 @@ type testKeyring = testutil.Secrets
 
 func waitUI(t *testing.T, tt *ui.Tester, what string, cond func() bool, extra ...*ui.Tester) {
 	t.Helper()
-	until := time.Now().Add(4 * time.Second)
-	for !cond() {
-		if time.Now().After(until) {
-			t.Fatal(what, tt.Texts())
-		}
-		runtime.Gosched()
-		tt.Frame()
-		for _, other := range extra {
-			other.Frame()
-		}
-	}
+	uitest.Wait(t, tt, what, cond, extra...)
 }
-
 func checkClean(t *testing.T, testers ...*ui.Tester) {
 	t.Helper()
-	for _, tt := range testers {
-		if u, s := tt.Untracked(), tt.StaticEffects(); len(u)+len(s) > 0 {
-			t.Fatal(u, s)
-		}
+	uitest.CheckClean(t, testers...)
+}
+
+func closeOfflineApp(a *app) {
+	if a == nil {
+		return
+	}
+	a.stop()
+	a.stopPrefetch()
+	a.stopSync()
+	a.stopQueue()
+	if a.disk != nil {
+		a.disk.Close()
+		a.disk = nil
 	}
 }

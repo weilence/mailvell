@@ -17,6 +17,7 @@ import (
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
+	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
 func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
@@ -216,7 +217,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.CreateFolder("INBOX")
-	srv.Append("INBOX", mockMessage("Initial", "Initial body"))
+	srv.Append("INBOX", imapmock.NewMessage("Initial", "Initial body"))
 	roots := x509.NewCertPool()
 	roots.AddCert(cert.Certificate())
 	days := 0
@@ -260,7 +261,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	}
 	waitUI(t, tt, "initial IDLE", func() bool { return srv.IdleCount() > 0 })
 	srv.ResetCommands()
-	srv.Append("INBOX", mockMessage("Runtime applied", "Runtime body"))
+	srv.Append("INBOX", imapmock.NewMessage("Runtime applied", "Runtime body"))
 	// Keep the selected folder far from its old due time so only a live
 	// policy update can make the worker check it promptly.
 	time.Sleep(120 * time.Millisecond)
@@ -288,7 +289,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	if !settingsWin.IsDestroyed() || !tt.HasText("Initial") {
 		t.Fatal("closing settings must leave the mail view in place")
 	}
-	waitUILimit(t, tt, "worker adopts shorter interval without reconnect", 8*time.Second, func() bool {
+	uitest.WaitLimit(t, tt, "worker adopts shorter interval without reconnect", 8*time.Second, func() bool {
 		return envHasSubject(t, a, "INBOX", "Runtime applied") && tt.HasText("Runtime applied")
 	})
 	if srv.CommandCount("LOGIN") != 0 {

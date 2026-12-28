@@ -1,4 +1,4 @@
-package app
+package ui_test
 
 import (
 	"fmt"
@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
+	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
 func TestInboxThroughView(t *testing.T) {
@@ -39,21 +40,11 @@ func testInboxAction(t *testing.T, action string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}}})
-	a.client.Roots = srv.Roots
 	dir := t.TempDir()
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		a.stop()
-		a.stopPrefetch()
-		a.stopSync()
-		a.stopQueue()
-		a.disk.Close()
-	}()
-	tt := ui.NewTester(a.start, 1200, 750)
+	ac := mc.Account{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	client := loopbackClient(ac, srv.Roots)
+	a, tt := openInbox(t, dir, ac, client, false)
+
 	wait := func(text string) {
 		t.Helper()
 		until := time.Now().Add(4 * time.Second)
@@ -79,7 +70,7 @@ func testInboxAction(t *testing.T, action string) {
 		if !slices.Contains(tt.Texts(), "1") {
 			t.Fatal(tt.Texts())
 		}
-		chosen := a.Chosen.Peek()
+		chosen := a.Snapshot().Chosen
 		tt.SetSystemMenus(true)
 		second, ok := tt.Find("Second")
 		if !ok {
@@ -90,10 +81,10 @@ func testInboxAction(t *testing.T, action string) {
 			t.Fatal(err, tt.Menu())
 		}
 		wait("待同步操作已完成")
-		if a.Chosen.Peek() != chosen || !tt.HasText("Local message") || slices.Contains(tt.Texts(), "1") {
+		if a.Snapshot().Chosen != chosen || !tt.HasText("Local message") || slices.Contains(tt.Texts(), "1") {
 			t.Fatal("changed selection or stale unread count", tt.Texts())
 		}
-		items, err := a.client.List(t.Context(), a.Box.Peek().Account, "INBOX", 0, 2)
+		items, err := client.List(t.Context(), a.Snapshot().Box.Account, "INBOX", 0, 2)
 		if err != nil || len(items) != 2 || !items[0].Seen || !items[1].Seen {
 			t.Fatal("wrong right-click target", err)
 		}
@@ -103,20 +94,20 @@ func testInboxAction(t *testing.T, action string) {
 		return
 	}
 	wait("已加载 1 封    ·    可离线阅读 1 封")
-	if item := a.Box.Peek().Items[0]; item.Preview != "Local message" || item.HasAttachments {
+	if item := a.Snapshot().Box.Items[0]; item.Preview != "Local message" || item.HasAttachments {
 		t.Fatalf("prefetched preview metadata missing: %+v", item)
 	}
 	if !tt.HasText("Local message") {
 		t.Fatal("cached preview is not shown in the list", tt.Texts())
 	}
 	if !slices.Contains(tt.Texts(), "1") {
-		t.Fatal("missing server unread count", a.Box.Peek().Folders)
+		t.Fatal("missing server unread count", a.Snapshot().Box.Folders)
 	}
-	if a.Box.Peek().Items[0].Seen {
+	if a.Snapshot().Box.Items[0].Seen {
 		t.Fatal("prefetch marked message read")
 	}
-	original := a.Box.Peek()
-	items, e := a.client.List(t.Context(), original.Account, "INBOX", 0, 1)
+	original := a.Snapshot().Box
+	items, e := client.List(t.Context(), original.Account, "INBOX", 0, 1)
 	if e != nil || len(items) != 1 || items[0].Seen {
 		t.Fatal("server flags changed during prefetch", e)
 	}
@@ -154,28 +145,17 @@ func testInboxAction(t *testing.T, action string) {
 	}
 	wait("Project")
 	wait("已加载 1 封    ·    可离线阅读 1 封")
-	waitUI(t, tt, "queued operation settles", func() bool {
-		return a.QueuePending.Peek() == 0 && a.QueueFailed.Peek() == 0
+	uitest.Wait(t, tt, "queued operation settles", func() bool {
+		frame := a.Snapshot()
+		return frame.QueuePending == 0 && frame.QueueFailed == 0
 	})
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 	// Close both server and database, then start a fresh UI with no network.
-	a.stop()
-	a.stopPrefetch()
-	a.stopSync()
-	a.stopQueue()
+	a.close()
 	srv.Close()
-	if err = a.disk.Close(); err != nil {
-		t.Fatal(err)
-	}
-	a = newApp(a.store, *a.Config.Peek())
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.restoreFolders()
-	tt = ui.NewTester(a.start, 1200, 750)
+	a, tt = openInbox(t, dir, ac, client, false)
 	if !tt.HasText("归档") {
 		t.Fatal("cached folders missing from first frame", tt.Texts())
 	}
@@ -212,27 +192,18 @@ func TestIncrementalRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}}})
-	a.client.Roots = srv.Roots
-	a.disk, err = mailcache.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		a.stop()
-		a.stopPrefetch()
-		a.stopSync()
-		a.stopQueue()
-		a.disk.Close()
-	}()
-	tt := ui.NewTester(a.start, 1200, 750)
-	waitUI(t, tt, "initial sync", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
-	waitUI(t, tt, "initial previews", func() bool { return tt.HasText("Local message") && tt.HasText("Other body") })
+	dir := t.TempDir()
+	ac := mc.Account{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	client := loopbackClient(ac, srv.Roots)
+	a, tt := openInbox(t, dir, ac, client, false)
+
+	uitest.Wait(t, tt, "initial sync", func() bool { return tt.HasText("已加载 2 封    ·    可离线阅读 2 封") })
+	uitest.Wait(t, tt, "initial previews", func() bool { return tt.HasText("Local message") && tt.HasText("Other body") })
 
 	// Another client adds a message, reads Project and moves Second away
 	// while this window is open.
-	ac := a.Box.Peek().Account
-	items, err := a.client.List(t.Context(), ac, "INBOX", 0, 100)
+
+	items, err := client.List(t.Context(), ac, "INBOX", 0, 100)
 	if err != nil || len(items) != 2 {
 		t.Fatal(items, err)
 	}
@@ -240,10 +211,10 @@ func TestIncrementalRefresh(t *testing.T) {
 	for _, s := range items {
 		bySubject[s.Subject] = s
 	}
-	if err = a.client.SetSeen(t.Context(), ac, "INBOX", bySubject["Project"], true); err != nil {
+	if err = client.SetSeen(t.Context(), ac, "INBOX", bySubject["Project"], true); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.client.Move(t.Context(), ac, "INBOX", bySubject["Second"], "Archive"); err != nil {
+	if err = client.Move(t.Context(), ac, "INBOX", bySubject["Second"], "Archive"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = u.Append("INBOX", strings.NewReader("From: fresh@example.org\r\nSubject: Fresh\r\nContent-Type: text/plain\r\n\r\nFresh body"), &imap.AppendOptions{}); err != nil {
@@ -252,8 +223,8 @@ func TestIncrementalRefresh(t *testing.T) {
 	if err = tt.Click("刷新"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "incremental refresh", func() bool {
-		b := a.Box.Peek()
+	uitest.Wait(t, tt, "incremental refresh", func() bool {
+		b := a.Snapshot().Box
 		if len(b.Items) != 2 || b.Items[0].Subject != "Fresh" || b.Items[1].Subject != "Project" {
 			return false
 		}
@@ -262,47 +233,11 @@ func TestIncrementalRefresh(t *testing.T) {
 	if err := tt.Click("Project"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	waitUI(t, tt, "cached body still opens", func() bool { return tt.HasText("Local message") })
+	uitest.Wait(t, tt, "cached body still opens", func() bool { return tt.HasText("Local message") })
 	if !tt.HasText("已加载 2 封    ·    可离线阅读 2 封") {
 		t.Fatal(tt.Texts())
 	}
-	checkClean(t, tt)
-}
-
-func TestStartupFolderRefreshKeepsPendingInboxPage(t *testing.T) {
-	ac := mc.Account{ID: "local", Email: "user@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
-	disk, err := mailcache.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.disk = disk
-	a.stopSync()
-	a.syncs = nil
-	defer closeOfflineApp(a)
-	page := mailcache.Page{Items: []mc.Summary{{UID: 7, Validity: 3, Subject: "启动缓存邮件"}}}
-	if err := disk.StorePage(t.Context(), ac, "INBOX", page, true); err != nil {
-		t.Fatal(err)
-	}
-	a.restoreFolders()
-	var tt *ui.Tester
-	a.newWindow = func(spec windowSpec) nativeWindow {
-		tt = ui.NewTester(func() {
-			spec.content()
-			// Queue the directory refresh before the SQLite worker can post its page.
-			ui.Current().Post(func() {
-				a.applyFolders(ac, searchFolders())
-			})
-		}, float32(spec.width), float32(spec.height))
-		return &testNativeWindow{}
-	}
-	a.openMainWindow()
-	waitUI(t, tt, "cached inbox on startup", func() bool {
-		return tt.HasText("启动缓存邮件") && len(a.Box.Peek().Folders) == len(searchFolders())
-	})
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
-	}
+	uitest.CheckClean(t, tt)
 }
 
 func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
@@ -314,7 +249,7 @@ func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 	}
 	for folder, count := range map[string]int{"INBOX": 150, "Archive": 211} {
 		for end := count; end > 0; end -= 100 {
-			page := mailcache.Page{Folders: searchFolders(), More: end > 100 || folder == "Archive"}
+			page := mailcache.Page{Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}, More: end > 100 || folder == "Archive"}
 			for i := end; i > max(0, end-100); i-- {
 				page.Items = append(page.Items, mc.Summary{UID: imap.UID(i), Validity: 3, Subject: fmt.Sprintf("%s %d", folder, i)})
 			}
@@ -326,19 +261,10 @@ func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 	if err := disk.Close(); err != nil {
 		t.Fatal(err)
 	}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
-	a.stopSync()
-	a.syncs = nil
-	a.disk, err = mailcache.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeOfflineApp(a)
-	a.restoreFolders()
-	tt := ui.NewTester(a.start, 1200, 750)
+	a, tt := openInbox(t, dir, ac, mc.Client{Secrets: testutil.Secrets{}}, true)
 	check := func(folder string, count int, more bool) {
-		waitUI(t, tt, folder, func() bool {
-			b := a.Box.Peek()
+		uitest.Wait(t, tt, folder, func() bool {
+			b := a.Snapshot().Box
 			return b.Folder == folder && len(b.Items) == count && b.Items[count-1].UID == 1 && b.More == more &&
 				tt.HasText(fmt.Sprintf("已加载 %d 封    ·    可离线阅读 0 封", count))
 		})
@@ -348,5 +274,5 @@ func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Archive", 211, true)
-	checkClean(t, tt)
+	uitest.CheckClean(t, tt)
 }

@@ -1,12 +1,14 @@
-package integration_test
+package auth_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -25,7 +27,8 @@ func TestDeniedConsent(t *testing.T) {
 			keys := testutil.Secrets{}
 			store := mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
 			client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
-			ctx := deadline(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
 			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, mc.Account{Email: "test@example.org"}, provider, func(raw string) error {
 				u, err := url.Parse(raw)
 				if err != nil {

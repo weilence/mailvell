@@ -1,4 +1,4 @@
-package mailcore
+package imap_test
 
 import (
 	"context"
@@ -9,15 +9,17 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
-func startOperationServer(t *testing.T, caps imap.CapSet) (Account, Client, *imapmemserver.User) {
+func startOperationServer(t *testing.T, caps imap.CapSet) (mailcore.Account, mailcore.Client, *imapmemserver.User) {
 	t.Helper()
 	srv := imapmock.NewMemory(t, caps, false, "INBOX", "Archive")
 	host, port, _ := net.SplitHostPort(srv.Addr)
-	a := Account{ID: "a", Email: "user@example.org", Incoming: Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
-	c := Client{Secrets: memorySecrets{AccountSecret(a.ID): "test"}, Roots: srv.Roots}
+	a := mailcore.Account{ID: "a", Email: "user@example.org", Incoming: mailcore.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	c := mailcore.Client{Secrets: testutil.Secrets{mailcore.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
 	return a, c, srv.User
 }
 
@@ -62,21 +64,21 @@ func TestExplicitSeenAndMove(t *testing.T) {
 	current := items[1]
 	bad := current
 	bad.Validity++
-	if err = c.SetSeen(ctx, a, "INBOX", bad, false); !errors.Is(err, ErrMailboxChanged) || !IsPermanent(err) {
+	if err = c.SetSeen(ctx, a, "INBOX", bad, false); !errors.Is(err, mailcore.ErrMailboxChanged) || !mailcore.IsPermanent(err) {
 		t.Fatalf("stale UIDVALIDITY must be permanent: %v", err)
 	}
-	if err = c.Move(ctx, a, "INBOX", bad, "Archive"); !errors.Is(err, ErrMailboxChanged) || !IsPermanent(err) {
+	if err = c.Move(ctx, a, "INBOX", bad, "Archive"); !errors.Is(err, mailcore.ErrMailboxChanged) || !mailcore.IsPermanent(err) {
 		t.Fatalf("stale move validity must be permanent: %v", err)
 	}
-	if err = c.Move(ctx, a, "INBOX", current, "NoSuchFolder"); !errors.Is(err, ErrFolderMissing) || !IsPermanent(err) {
+	if err = c.Move(ctx, a, "INBOX", current, "NoSuchFolder"); !errors.Is(err, mailcore.ErrFolderMissing) || !mailcore.IsPermanent(err) {
 		t.Fatalf("missing destination must be permanent: %v", err)
 	}
-	if err = c.Move(ctx, a, "INBOX", current, "INBOX"); !errors.Is(err, ErrInvalidTarget) || !IsPermanent(err) {
+	if err = c.Move(ctx, a, "INBOX", current, "INBOX"); !errors.Is(err, mailcore.ErrInvalidTarget) || !mailcore.IsPermanent(err) {
 		t.Fatalf("same-folder move must be permanent: %v", err)
 	}
 	// Missing source UIDs complete without side effects: this covers a retry
 	// after the server already executed the same intent.
-	missing := Summary{UID: 99999, Validity: current.Validity}
+	missing := mailcore.Summary{UID: 99999, Validity: current.Validity}
 	if err = c.SetSeen(ctx, a, "INBOX", missing, false); err != nil {
 		t.Fatalf("missing source made seen permanent: %v", err)
 	}
@@ -119,7 +121,7 @@ func TestMoveUnsupportedAndFallback(t *testing.T) {
 			t.Fatal(items, err)
 		}
 		err = c.Move(t.Context(), a, "INBOX", items[0], "Archive")
-		if !errors.Is(err, ErrUnsupportedMove) || !IsPermanent(err) {
+		if !errors.Is(err, mailcore.ErrUnsupportedMove) || !mailcore.IsPermanent(err) {
 			t.Fatalf("missing MOVE and UIDPLUS must be permanent: %v", err)
 		}
 		inbox, err := c.List(t.Context(), a, "INBOX", 0, 10)

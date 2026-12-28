@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 type fakeTimers struct {
@@ -35,18 +34,6 @@ func (f *fakeTimers) fireAll() {
 	}
 	for _, fn := range pending {
 		fn()
-	}
-}
-
-func receive[T any](t *testing.T, ch <-chan T, what string) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for " + what)
-		var zero T
-		return zero
 	}
 }
 
@@ -125,72 +112,5 @@ func TestEditorDebouncesPersistsAndDeletes(t *testing.T) {
 	editor.Edited()
 	if len(timers.timers) != 0 {
 		t.Fatal("finished editor scheduled another autosave")
-	}
-}
-
-func TestServicePreservesSaveDeleteOrder(t *testing.T) {
-	order := make(chan string, 4)
-	release := make(chan struct{})
-	service := NewService(Backend{
-		Save: func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
-			order <- "save-start"
-			<-release
-			order <- "save-end"
-			return d, nil
-		},
-		Delete: func(ctx context.Context, id string) error {
-			order <- "delete"
-			return nil
-		},
-	}, nil)
-	defer service.Stop(nil)
-	if !service.save(mailcache.Draft{ID: "one"}, nil) {
-		t.Fatal("save was rejected before stop")
-	}
-	if !service.delete("one", nil) {
-		t.Fatal("delete was rejected before stop")
-	}
-	if got := receive(t, order, "save start"); got != "save-start" {
-		t.Fatalf("first operation = %q", got)
-	}
-	select {
-	case got := <-order:
-		t.Fatalf("operation %q ran before the in-flight save finished", got)
-	default:
-	}
-	close(release)
-	if got := receive(t, order, "save end"); got != "save-end" {
-		t.Fatalf("second operation = %q", got)
-	}
-	if got := receive(t, order, "queued delete"); got != "delete" {
-		t.Fatalf("third operation = %q", got)
-	}
-}
-
-func TestSignaturesAndMode(t *testing.T) {
-	ac := mc.Account{ID: "work", Email: "work@example.org", SentFolder: "Sent"}
-	identity := ac.DefaultSender()
-	accountBase := AccountSignature(ac)
-	senderBase := SenderSignature(identity)
-	if accountBase == "" || senderBase == "" {
-		t.Fatal("signatures must be non-empty")
-	}
-	altered := ac
-	altered.SentFolder = "Archive/Sent"
-	if AccountSignature(altered) == accountBase {
-		t.Fatal("account signature ignored the sent-folder change")
-	}
-	alteredID := identity
-	alteredID.Email = "alias@example.org"
-	if SenderSignature(alteredID) == senderBase {
-		t.Fatal("sender signature ignored the address change")
-	}
-	for _, mode := range []string{"写邮件", "回复", "全部回复", "转发"} {
-		if got := NormalizeMode(mode); got != mode {
-			t.Errorf("NormalizeMode(%q) = %q", mode, got)
-		}
-	}
-	if got := NormalizeMode("未知"); got != "写邮件" {
-		t.Errorf("unknown mode normalized to %q", got)
 	}
 }

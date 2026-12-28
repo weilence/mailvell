@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"net/textproto"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestOAuthMailboxStorage(t *testing.T) {
-	keys := memorySecrets{}
+	keys := testutil.Secrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "mail@example.org"
 	p, err := OAuthPreset(mailauth.Google, email)
@@ -159,7 +160,7 @@ func TestXOAUTH2Wire(t *testing.T) {
 }
 
 func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
-	keys := memorySecrets{}
+	keys := testutil.Secrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "synthetic@gmail.com"
 	p, _ := LookupPreset(email)
@@ -178,4 +179,15 @@ func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 	if err != nil || len(keys) != 1 || keys[a.Grant.Key()] != "newgrant" || cfg.Accounts[0].ID != a.ID {
 		t.Fatal("upgrade did not replace both credentials", err)
 	}
+}
+
+func listen(t *testing.T, user string) (net.Listener, Endpoint) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	host, port, _ := net.SplitHostPort(l.Addr().String())
+	return l, Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
 }

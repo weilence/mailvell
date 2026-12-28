@@ -121,16 +121,6 @@ func TestGrantRefresh(t *testing.T) {
 	}
 }
 
-func TestCancelBrowser(t *testing.T) {
-	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "test")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	_, err := New(testutil.Secrets{}).Authorize(ctx, Google, "test@example.org", func(string) error { cancel(); return nil })
-	if err == nil {
-		t.Fatal("accepted canceled grant")
-	}
-}
-
 func TestInstallPublishesOnlyCommittedTokens(t *testing.T) {
 	m := New(testutil.Secrets{})
 	g := Grant{Provider: Google, ID: "new"}

@@ -26,6 +26,12 @@ Mailvell 是 Go + MyGo 原生桌面邮件客户端。面向多邮箱、独立 SM
 - 每个邮箱账户同时具备 IMAP 收信和默认 SMTP 发信。额外的独立发件身份只属于该账户，拥有独立 SMTP 设置和凭证。不要为每个发件身份创建收件箱。凭证通过系统钥匙串管理，保存失败时回滚新凭证。
 - 邮件身份包含账户、文件夹、UIDVALIDITY 和 UID。服务器变更后不得复用旧正文。SMTP 接受与 IMAP 归档是两个结果，归档重试不得再走 SMTP。
 
+## 测试组织
+
+- 单元测试和依赖私有实现的白盒组件测试放在原包，优先与主要实现文件同名（如 `queue.go` 和 `queue_test.go`）。纯辅助代码可独立放在 `*_helpers_test.go`，跨包共用的模拟服务和夹具放在 `internal/testutil`。
+- 跨模块、协议和存储集成测试放在 `tests/integration/`，MyGo Tester 驱动的无头应用流程放在 `tests/ui/`，需要原生桌面进程的端到端流程放在 `tests/e2e/`。这些测试按业务场景命名。
+- 优先从公开接口、界面行为和只读快照验证结果。需要控制私有回调、窗口生命周期或模拟数据库内部故障时，保留包内白盒测试，避免为迁移测试暴露可写内部状态。各层运行命令见[测试分层](docs/development.md#测试分层)。
+
 ## 验证
 
 运行 `go test ./...`、`go vet ./...`、`go tool mygo vet .` 和 `git diff --check`。UI 变更补充 MyGo headless 用例，检查 Untracked 和 StaticEffects。Windows 发布入口和隔离启动方法见 [应用架构与测试](docs/development.md)。
