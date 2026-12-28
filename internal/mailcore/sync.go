@@ -14,7 +14,7 @@ type SyncState struct {
 	UIDNext       imap.UID
 	HighestModSeq uint64
 	UIDs          []imap.UID
-	ThreadUIDs    []imap.UID
+	HeaderUIDs    []imap.UID
 }
 
 // SyncChanges describes what an incremental refresh found. Full asks the
@@ -31,7 +31,7 @@ type SyncChanges struct {
 	UIDNext       imap.UID
 	HighestModSeq uint64
 	FullPage      *FolderPage
-	Thread        map[imap.UID]ThreadHeaderUpdate
+	Headers       map[imap.UID]HeaderUpdate
 }
 
 // Sync compares the cached UIDs with the mailbox without downloading
@@ -89,19 +89,19 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			changes.FullPage = &page
 			return nil
 		}
-		if len(state.ThreadUIDs) != 0 {
-			changes.Thread = make(map[imap.UID]ThreadHeaderUpdate, len(state.ThreadUIDs))
-			for batch := range slices.Chunk(state.ThreadUIDs, 100) {
+		if len(state.HeaderUIDs) != 0 {
+			changes.Headers = make(map[imap.UID]HeaderUpdate, len(state.HeaderUIDs))
+			for batch := range slices.Chunk(state.HeaderUIDs, 100) {
 				set := imap.UIDSetNum(batch...)
 				messages, err := cl.Fetch(set, &imap.FetchOptions{
-					UID: true, BodySection: []*imap.FetchItemBodySection{threadSection()},
+					UID: true, BodySection: []*imap.FetchItemBodySection{headerSection()},
 				}).Collect()
 				if err != nil {
 					return err
 				}
 				for _, message := range messages {
 					if set.Contains(message.UID) {
-						changes.Thread[message.UID] = threadHeadersFromFetch(message)
+						changes.Headers[message.UID] = headersFromFetch(message)
 					}
 				}
 			}

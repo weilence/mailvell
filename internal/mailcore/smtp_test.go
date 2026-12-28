@@ -25,3 +25,20 @@ func TestBuildMessage(t *testing.T) {
 		t.Fatal("header injection accepted")
 	}
 }
+
+func TestBuildMessagePreservesReferenceChain(t *testing.T) {
+	d := Draft{To: "reader@example.org", Subject: "Re: Topic", Body: "reply", InReplyTo: "parent@example.org",
+		References: "root@example.org earlier@example.org"}
+	raw, _, err := BuildMessage(Identity{Email: "me@example.org"}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := parseHeaders(raw)
+	if got.Parent != "parent@example.org" || got.Thread.References != "root@example.org earlier@example.org parent@example.org" {
+		t.Fatal(got)
+	}
+	d.References = "root@example.org\r\nBcc: evil@example.org"
+	if _, _, err := BuildMessage(Identity{Email: "me@example.org"}, d); err == nil {
+		t.Fatal("injected header accepted")
+	}
+}

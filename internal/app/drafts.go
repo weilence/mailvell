@@ -96,7 +96,7 @@ func (a *app) buildRecovered(rec mailcache.Draft) *composer {
 			labels[j] = recoveryAccountName(accounts[j]) + " · " + labels[j]
 		}
 	}
-	d := mc.Draft{To: rec.To, Cc: rec.Cc, Bcc: rec.Bcc, Subject: rec.Subject, Body: rec.Body, InReplyTo: rec.InReplyTo}
+	d := mc.Draft{To: rec.To, Cc: rec.Cc, Bcc: rec.Bcc, Subject: rec.Subject, Body: rec.Body, InReplyTo: rec.InReplyTo, References: rec.References}
 	c := a.newComposer(ac, senders, accounts, selected, mode, d, files, false, key{})
 	// newComposer clamps a negative selection; missing identities must stay
 	// explicitly unselected so the user cannot silently send as someone else.

@@ -27,6 +27,7 @@ type Draft struct {
 	SenderSignature  string
 	Mode             string
 	InReplyTo        string
+	References       string
 	To               string
 	Cc               string
 	Bcc              string
@@ -88,6 +89,14 @@ func (c *Cache) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
 	if d.Inline {
 		inline = 1
 	}
+	replyContext := d.InReplyTo
+	if d.References != "" {
+		encoded, err := json.Marshal(struct{ InReplyTo, References string }{d.InReplyTo, d.References})
+		if err != nil {
+			return Draft{}, err
+		}
+		replyContext = string(encoded)
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO drafts(
  id,position,account_id,sender_id,account_signature,sender_signature,mode,in_reply_to,
  to_addr,cc,bcc,subject,body,inline_origin,attachments,created,updated)
@@ -99,7 +108,7 @@ func (c *Cache) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
  cc=excluded.cc,bcc=excluded.bcc,subject=excluded.subject,body=excluded.body,
  inline_origin=excluded.inline_origin,attachments=excluded.attachments,updated=excluded.updated`,
 		d.ID, position, d.AccountID, d.SenderID, d.AccountSignature, d.SenderSignature,
-		d.Mode, d.InReplyTo, d.To, d.Cc, d.Bcc, d.Subject, d.Body, inline, attachments,
+		d.Mode, replyContext, d.To, d.Cc, d.Bcc, d.Subject, d.Body, inline, attachments,
 		d.Created, d.Updated); err != nil {
 		return Draft{}, err
 	}
@@ -117,10 +126,21 @@ func scanDraft(scan draftScanner) (Draft, error) {
 	var d Draft
 	var inline bool
 	var attachments []byte
+	var replyContext string
 	if err := scan.Scan(&d.ID, &d.AccountID, &d.SenderID, &d.AccountSignature,
-		&d.SenderSignature, &d.Mode, &d.InReplyTo, &d.To, &d.Cc, &d.Bcc,
+		&d.SenderSignature, &d.Mode, &replyContext, &d.To, &d.Cc, &d.Bcc,
 		&d.Subject, &d.Body, &inline, &attachments, &d.Created, &d.Updated); err != nil {
 		return Draft{}, err
+	}
+	// The existing in_reply_to column stores the complete reply context as
+	// JSON when References exists. Plain IDs from older drafts remain valid.
+	d.InReplyTo = replyContext
+	if len(replyContext) > 0 && replyContext[0] == '{' {
+		var context struct{ InReplyTo, References string }
+		if err := json.Unmarshal([]byte(replyContext), &context); err != nil {
+			return Draft{}, err
+		}
+		d.InReplyTo, d.References = context.InReplyTo, context.References
 	}
 	d.Inline = inline
 	if err := json.Unmarshal(attachments, &d.Attachments); err != nil {

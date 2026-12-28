@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"net/mail"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -72,15 +71,7 @@ func title(v string) string {
 	return v
 }
 
-func sender(v string) string {
-	if p, e := mail.ParseAddress(v); e == nil {
-		if p.Name != "" {
-			return p.Name
-		}
-		return p.Address
-	}
-	return v
-}
+func sender(v string) string { return mc.AddressDisplay(v, false) }
 
 // Root is the main window content passed to MyGo's ui.View.
 func (v *View) Root() {

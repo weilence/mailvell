@@ -26,8 +26,8 @@ type Attachment struct {
 }
 
 type Draft struct {
-	Attachments                           []Attachment
-	To, Cc, Bcc, Subject, Body, InReplyTo string
+	Attachments                                       []Attachment
+	To, Cc, Bcc, Subject, Body, InReplyTo, References string
 }
 
 func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
@@ -70,7 +70,32 @@ func BuildMessage(i Identity, d Draft) ([]byte, []string, error) {
 		if strings.ContainsAny(id, "<>\r\n \t") {
 			return nil, nil, errors.New("invalid reply reference")
 		}
-		fmt.Fprintf(&b, "In-Reply-To: <%s>\r\nReferences: <%s>\r\n", id, id)
+		fmt.Fprintf(&b, "In-Reply-To: <%s>\r\n", id)
+		if strings.ContainsAny(d.References, "\r\n") {
+			return nil, nil, errors.New("invalid reply references")
+		}
+		chain := strings.Fields(d.References)
+		for j, ref := range chain {
+			chain[j] = strings.Trim(ref, "<>")
+			if chain[j] == "" || strings.ContainsAny(chain[j], "<>\r\n \t") {
+				return nil, nil, errors.New("invalid reply references")
+			}
+		}
+		if len(chain) == 0 || chain[len(chain)-1] != id {
+			chain = append(chain, id)
+		}
+		b.WriteString("References:")
+		column := len("References:")
+		for _, ref := range chain {
+			token := " <" + ref + ">"
+			if column+len(token) > 78 {
+				b.WriteString("\r\n")
+				column = 0
+			}
+			b.WriteString(token)
+			column += len(token)
+		}
+		b.WriteString("\r\n")
 	}
 	b.WriteString("MIME-Version: 1.0\r\n")
 	var multi *multipart.Writer

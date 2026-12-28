@@ -25,19 +25,21 @@ type Options struct {
 }
 
 type Message struct {
-	UID        uint32
-	Flags      []string
-	Subject    string
-	From       string
-	To         string
-	Cc         string
-	ReplyTo    string
-	MessageID  string
-	InReplyTo  string
-	References string
-	Date       time.Time
-	Raw        []byte
-	ModSeq     uint64
+	UID                                       uint32
+	Flags                                     []string
+	Subject                                   string
+	From                                      string
+	To                                        string
+	Cc                                        string
+	ReplyTo                                   string
+	MessageID                                 string
+	InReplyTo                                 string
+	References                                string
+	Sender, ListID, ListPost, ListUnsubscribe string
+	EnvelopeFrom                              string
+	Date                                      time.Time
+	Raw                                       []byte
+	ModSeq                                    uint64
 }
 
 type mailbox struct {
@@ -855,6 +857,9 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 		}
 		if wantEnvelope {
 			msg := item.msg
+			if msg.EnvelopeFrom != "" {
+				msg.From = msg.EnvelopeFrom
+			}
 			if s.opts.OmitEnvelopeInReplyTo {
 				msg.InReplyTo = ""
 			}
@@ -886,18 +891,25 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 				b.WriteByte(' ')
 			}
 			var hdr strings.Builder
-			for _, field := range []struct{ name, value string }{
-				{"Message-ID", item.msg.MessageID},
-				{"In-Reply-To", item.msg.InReplyTo},
-				{"References", item.msg.References},
-			} {
-				if field.value != "" {
-					fmt.Fprintf(&hdr, "%s: %s\r\n", field.name, field.value)
+			// Mirror the requested field list in the FETCH response.
+			i := strings.Index(upper, "HEADER.FIELDS (") + len("HEADER.FIELDS (")
+			end := i + strings.Index(upper[i:], ")")
+			names := strings.Fields(upper[i:end])
+			values := map[string]string{
+				"MESSAGE-ID": item.msg.MessageID, "IN-REPLY-TO": item.msg.InReplyTo, "REFERENCES": item.msg.References,
+				"FROM": item.msg.From, "TO": item.msg.To, "CC": item.msg.Cc, "REPLY-TO": item.msg.ReplyTo,
+				"SUBJECT": item.msg.Subject, "SENDER": item.msg.Sender, "LIST-ID": item.msg.ListID,
+				"LIST-POST": item.msg.ListPost, "LIST-UNSUBSCRIBE": item.msg.ListUnsubscribe,
+			}
+			for j, name := range names {
+				names[j] = strings.Trim(name, `"`)
+				if value := values[names[j]]; value != "" {
+					fmt.Fprintf(&hdr, "%s: %s\r\n", names[j], value)
 				}
 			}
 			hdr.WriteString("\r\n")
 			raw := hdr.String()
-			fmt.Fprintf(&b, "BODY[HEADER.FIELDS (MESSAGE-ID IN-REPLY-TO REFERENCES)] {%d}\r\n%s)\r\n", len(raw), raw)
+			fmt.Fprintf(&b, "BODY[HEADER.FIELDS (%s)] {%d}\r\n%s)\r\n", strings.Join(names, " "), len(raw), raw)
 		} else {
 			b.WriteString(strings.Join(fields, " "))
 			b.WriteString(")\r\n")

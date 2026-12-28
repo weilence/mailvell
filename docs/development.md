@@ -111,7 +111,7 @@ main.go
 - UIDVALIDITY 变化或新邮件超过一页时，`Sync` 在已选中的只读会话内返回完整最新页，工作协程用 `StorePage` 原子替换；不再重复 `EXAMINE`；
 - `ApplySync` 只有在所有命令成功后才把消息变更和新的 UIDNEXT/HIGHESTMODSEQ 在同一 SQLite 事务提交。任何失败都保留旧基线，下一次从旧基线重试。采用 `EXAMINE` 时观察到的 HIGHESTMODSEQ 快照，而不是同步结束时的更高值，因此并发新增会在下一轮再次核对。
 
-摘要同步以 `BODY.PEEK[HEADER.FIELDS (Message-ID In-Reply-To References)]` 获取 RFC 5322 标准线程邮件头，优先使用原始邮件头而不是 IMAP ENVELOPE 推断结果。已有摘要尚未完整获取这三个字段时，下一次该文件夹同步会补查并保留正文缓存；使用 References，缺失时使用 In-Reply-To，按引用 ID 归组，不进行正文或服务商专属匹配。打开线程时，非选中邮件先读本地正文，缺失时共用一个只读 IMAP 会话读取，按邮件键投递结果。切换线程会取消旧读取，批量读取不写已读标记。
+摘要同步通过一次 `BODY.PEEK[HEADER.FIELDS (...)]` 获取 RFC 5322 标准地址、主题、日期、线程邮件头和 RFC 2369/2919 邮件列表头，统一在 `mailcore/headers.go` 解码，优先使用原始邮件头，IMAP ENVELOPE 作为兼容回退。已有摘要尚未完整获取标准字段时，下一次该文件夹同步会补查并保留正文缓存、更新摘要搜索索引；使用 References，缺失时使用 In-Reply-To，按引用 ID 归组，不进行正文或服务商专属匹配。打开线程时，非选中邮件先读本地正文，缺失时共用一个只读 IMAP 会话读取，按邮件键投递结果。切换线程会取消旧读取，批量读取不写已读标记。
 
 `go-imap/v2@v2.0.0-beta.10` 的 `SelectOptions` 只有 `ReadOnly` 与 `CondStore`，没有 QRESYNC 选择参数或 VANISHED 响应 API；能力常量 `QRESYNC` 仅用于测试服务器声明，客户端不启用 QRESYNC、不解析也不伪造 VANISHED，删除始终由 UID 核对。未声明 CONDSTORE、返回 `NOMODSEQ`、HIGHESTMODSEQ 为零或缺失，或服务器不再声明 CONDSTORE 时，`Sync` 回退为拉取所有已缓存 UID 的 FLAGS 并搜索新 UID，同时把基线 HIGHESTMODSEQ 清零；下一次仍走完整标记核对。
 

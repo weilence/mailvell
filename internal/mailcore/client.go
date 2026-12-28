@@ -31,6 +31,7 @@ type Summary struct {
 	Validity                                          uint32
 	Parent, To, Cc, Subject, From, ReplyTo, MessageID string
 	Thread                                            ThreadHeaders
+	Headers                                           MessageHeaders
 	Date                                              time.Time
 	Seen                                              bool
 	Size                                              int64

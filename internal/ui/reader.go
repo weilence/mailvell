@@ -73,10 +73,10 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 			ui.Column().Style(wide, s.Gap(14)).Children(func() {
 				ui.Text(title(r.Subject)).Style(v.heading(), wide).Selectable()
 				ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.Text(r.From).Style(grow, s.FontWeight(s.Bold)).Selectable()
+					ui.Text(mc.AddressDisplay(r.From, true)).Style(grow, s.FontWeight(s.Bold)).Selectable()
 					ui.Text(r.Date.Local().Format("2006-01-02 15:04")).Style(v.muted())
 				})
-				v.recipients(r)
+				v.recipients(r, v.listReply(b, r, m))
 				ui.Divider()
 				v.messageContent(k, m)
 			})
@@ -113,21 +113,39 @@ func (v *View) messageContent(k Key, m *mc.Message) {
 	ui.Text(m.Body).Style(wide, v.font(16)).Selectable()
 }
 
-func (v *View) recipients(r mc.Summary) {
-	if r.To == "" && r.Cc == "" {
+func (v *View) listReply(b *Mailbox, r mc.Summary, m *mc.Message) func() {
+	if r.Headers.ListPostAddress() == "" || m == nil || v.actions.Respond == nil {
+		return nil
+	}
+	return func() { v.actions.Respond(b.Key(r), m, "回复至邮件列表") }
+}
+
+func (v *View) recipients(r mc.Summary, listReply func()) {
+	h := r.Headers
+	replyTo := r.ReplyTo
+	if replyTo == r.From {
+		replyTo = ""
+	}
+	if r.To == "" && r.Cc == "" && h.Sender == "" && replyTo == "" && h.ListID == "" && h.ListPost == "" && h.ListUnsubscribe == "" && h.ResentFrom == "" && h.ResentSender == "" && h.ResentTo == "" {
 		return
 	}
 	expanded := ui.NewSignal(false)
-	ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
+	ui.Row().Style(wide, s.Align(s.Center), s.Gap(4)).Children(func() {
 		ui.Text(func() string {
 			if expanded.Get() {
-				return "收件详情"
+				return "邮件详情"
 			}
-			if r.To == "" {
-				return "抄送  " + r.Cc
+			if r.To != "" {
+				return "收件人  " + mc.AddressDisplay(r.To, true)
 			}
-			return "收件人  " + r.To
+			if r.Cc != "" {
+				return "抄送  " + mc.AddressDisplay(r.Cc, true)
+			}
+			return "邮件头信息"
 		}).Style(v.muted(), grow, s.MaxLines(1))
+		if listReply != nil {
+			ui.Button("回复至邮件列表").Style(flat).Disabled(v.state.Locked).OnClick(listReply)
+		}
 		ui.Button(func() string {
 			if expanded.Get() {
 				return "收起"
@@ -136,11 +154,22 @@ func (v *View) recipients(r mc.Summary) {
 		}).Style(flat, v.muted()).OnClick(func() { expanded.Set(!expanded.Peek()) })
 	})
 	ui.Show(expanded.Get, func() {
-		if r.To != "" {
-			ui.Text("收件人  "+r.To).Style(wide, v.muted()).Selectable()
+		for _, field := range []struct{ label, value string }{
+			{"收件人", r.To}, {"抄送", r.Cc}, {"代发人", h.Sender}, {"回复地址", replyTo},
+			{"重新投递发件人", h.ResentFrom}, {"重新投递发送者", h.ResentSender}, {"重新投递收件人", h.ResentTo},
+		} {
+			if field.value != "" {
+				ui.Text(field.label+"  "+mc.AddressDisplay(field.value, true)).Style(wide, v.muted()).Selectable()
+			}
 		}
-		if r.Cc != "" {
-			ui.Text("抄送  "+r.Cc).Style(wide, v.muted()).Selectable()
+		if h.ListID != "" {
+			ui.Text("邮件列表  "+h.ListID).Style(wide, v.muted()).Selectable()
+		}
+		if address := h.ListPostAddress(); address != "" {
+			ui.Text("列表发帖地址  "+address).Style(wide, v.muted()).Selectable()
+		}
+		if h.ListUnsubscribe != "" {
+			ui.Text("支持退订（尚未提供退订操作）").Style(wide, v.muted())
 		}
 	})
 }

@@ -44,7 +44,7 @@ func SenderSignature(i mc.Identity) string {
 // values to a new message.
 func NormalizeMode(mode string) string {
 	switch mode {
-	case "写邮件", "回复", "全部回复", "转发":
+	case "写邮件", "回复", "全部回复", "回复至邮件列表", "转发":
 		return mode
 	}
 	return "写邮件"

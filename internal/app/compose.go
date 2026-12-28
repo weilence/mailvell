@@ -24,15 +24,29 @@ import (
 // original message stays in the inbox view while the draft opens in its own
 // native compose window.
 func reply(s mc.Summary, body, mode string, c mc.Config) mc.Draft {
-	d := mc.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + s.From + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
+	d := mc.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + mc.AddressDisplay(s.From, true) + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
 	if mode == "转发" {
-		d.Subject = "Fwd: " + s.Subject
+		if !strings.HasPrefix(strings.ToLower(d.Subject), "fwd:") {
+			d.Subject = "Fwd: " + s.Subject
+		}
+		d.Body = "\n\n---------- 转发的邮件 ----------\n发件人: " + mc.AddressDisplay(s.From, true) + "\n日期: " + s.Date.Local().Format("2006-01-02 15:04") + "\n主题: " + s.Subject + "\n收件人: " + mc.AddressDisplay(s.To, true)
+		if s.Cc != "" {
+			d.Body += "\n抄送: " + mc.AddressDisplay(s.Cc, true)
+		}
+		d.Body += "\n\n" + body
 		return d
 	}
 	d.InReplyTo = s.MessageID
+	d.References = s.Thread.References
+	if d.References == "" && s.Parent != "" {
+		d.References = s.Parent
+	}
 	d.To = s.ReplyTo
 	if d.To == "" {
 		d.To = s.From
+	}
+	if mode == "回复至邮件列表" {
+		d.To = s.Headers.ListPostAddress()
 	}
 	if !strings.HasPrefix(strings.ToLower(d.Subject), "re:") {
 		d.Subject = "Re: " + d.Subject
@@ -137,6 +151,7 @@ type composer struct {
 	senders        []mc.Identity
 	senderAccounts []mc.Account
 	inReplyTo      string
+	references     string
 	initial        composerValues
 	initialFiles   []mc.Attachment
 	originInline   bool
@@ -180,6 +195,7 @@ func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts [
 		senders:        senders,
 		senderAccounts: append([]mc.Account(nil), senderAccounts...),
 		inReplyTo:      d.InReplyTo,
+		references:     d.References,
 		initialFiles:   initial,
 		originInline:   inline,
 	}
@@ -284,7 +300,7 @@ func (c *composer) send(win *myui.Context) {
 	}
 	draft := mc.Draft{
 		To: c.To.Peek(), Cc: c.Cc.Peek(), Bcc: c.Bcc.Peek(),
-		Subject: c.Subject.Peek(), Body: c.Body.Peek(), InReplyTo: c.inReplyTo,
+		Subject: c.Subject.Peek(), Body: c.Body.Peek(), InReplyTo: c.inReplyTo, References: c.references,
 		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	deliver := c.app.deliverMail
@@ -511,7 +527,7 @@ func (a *app) respondToMessage(k key, m *mc.Message, mode string) {
 	}
 	b := a.Box.Peek()
 	summary, ok := a.locate(k)
-	if !ok || m == nil || b.Key(m.Summary) != k {
+	if !ok || m == nil || b.Key(m.Summary) != k || (mode == "回复至邮件列表" && summary.Headers.ListPostAddress() == "") {
 		return
 	}
 	cfg := *a.Config.Peek()
@@ -608,6 +624,7 @@ func (a *app) draftRecordFor(c *composer) mailcache.Draft {
 		ID:          c.Editor.ID(),
 		Mode:        c.Mode,
 		InReplyTo:   c.inReplyTo,
+		References:  c.references,
 		To:          c.To.Peek(),
 		Cc:          c.Cc.Peek(),
 		Bcc:         c.Bcc.Peek(),

@@ -34,15 +34,15 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 	} else if err != nil {
 		return state, false, err
 	}
-	rows, err := c.db.QueryContext(ctx, "SELECT validity,uid,COALESCE(json_extract(summary,'$.Thread.Complete'),0) FROM messages WHERE scope=? AND folder=? ORDER BY uid", key, folder)
+	rows, err := c.db.QueryContext(ctx, "SELECT validity,uid,COALESCE(json_extract(summary,'$.Headers.Complete'),0) FROM messages WHERE scope=? AND folder=? ORDER BY uid", key, folder)
 	if err != nil {
 		return state, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var validity, uid uint32
-		var threadFetched bool
-		if err = rows.Scan(&validity, &uid, &threadFetched); err != nil {
+		var headersFetched bool
+		if err = rows.Scan(&validity, &uid, &headersFetched); err != nil {
 			return state, false, err
 		}
 		if len(state.UIDs) == 0 {
@@ -51,8 +51,8 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 			return mc.SyncState{}, false, nil
 		}
 		state.UIDs = append(state.UIDs, imap.UID(uid))
-		if !threadFetched {
-			state.ThreadUIDs = append(state.ThreadUIDs, imap.UID(uid))
+		if !headersFetched {
+			state.HeaderUIDs = append(state.HeaderUIDs, imap.UID(uid))
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -124,8 +124,8 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 			return err
 		}
 	}
-	for uid, thread := range changes.Thread {
-		if !thread.Thread.Complete {
+	for uid, headers := range changes.Headers {
+		if !headers.Headers.Complete {
 			continue
 		}
 		var data []byte
@@ -140,11 +140,11 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		if err = json.Unmarshal(data, &s); err != nil {
 			return err
 		}
-		s.ApplyThreadHeaders(thread)
+		s.ApplyHeaders(headers)
 		if data, err = json.Marshal(s); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, key, folder, changes.Validity, uint32(uid)); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=?,summary_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, summarySearch(s), key, folder, changes.Validity, uint32(uid)); err != nil {
 			return err
 		}
 	}

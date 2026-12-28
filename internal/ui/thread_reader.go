@@ -129,8 +129,8 @@ func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], ro
 					r := row.Get().Summary
 					b, content := folder.Get(), body.Get()
 					v.toolbar(size, b, r, content.message)
-					ui.Text(r.From).Style(wide, v.muted()).Selectable()
-					v.recipients(r)
+					ui.Text(mc.AddressDisplay(r.From, true)).Style(wide, v.muted()).Selectable()
+					v.recipients(r, v.listReply(b, r, content.message))
 					ui.Divider()
 					switch {
 					case content.message != nil:

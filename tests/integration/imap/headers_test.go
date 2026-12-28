@@ -15,13 +15,27 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 	msg.MessageID = "<reply@example.org>"
 	msg.InReplyTo = "<parent@example.org>"
 	msg.References = "<first@example.org> <parent@example.org>"
+	msg.From = `"Example via list" <list@example.org>`
+	msg.EnvelopeFrom = `"\"Example via list\"" <list@example.org>`
+	msg.ReplyTo = "author@example.org, alternate@example.org"
+	msg.Sender = "list-owner@example.org"
+	msg.ListID = "Example <dev.example.org>"
+	msg.ListPost = "<mailto:dev@example.org>"
+	msg.ListUnsubscribe = "<mailto:unsubscribe@example.org>"
 	srv.Append("INBOX", msg)
 	ctx := t.Context()
 	page, err := client.ListPage(ctx, ac, "INBOX", 0, 100)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Thread.References != "first@example.org parent@example.org" || page.Items[0].Parent != "parent@example.org" || !page.Items[0].Thread.Complete {
+	if err != nil || len(page.Items) != 1 || page.Items[0].Thread.References != "first@example.org parent@example.org" || page.Items[0].Parent != "parent@example.org" || !page.Items[0].Headers.Complete {
 		t.Fatal(page, err)
 	}
+	if mc.AddressDisplay(page.Items[0].From, true) != "Example via list <list@example.org>" ||
+		page.Items[0].Headers.ListPostAddress() != "dev@example.org" || page.Items[0].Headers.Sender == "" ||
+		mc.AddressDisplay(page.Items[0].ReplyTo, false) != "author@example.org, alternate@example.org" {
+		t.Fatal(page.Items[0])
+	}
+	page.Items[0].From = msg.EnvelopeFrom
 	page.Items[0].Thread = mc.ThreadHeaders{}
+	page.Items[0].Headers = mc.MessageHeaders{}
 	page.Items[0].Parent = ""
 	page.Items[0].MessageID = ""
 	cache, err := mailcache.Open(t.TempDir())
@@ -38,7 +52,7 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, ok, err := cache.State(ctx, ac, "INBOX")
-	if !ok || err != nil || len(state.ThreadUIDs) != 1 {
+	if !ok || err != nil || len(state.HeaderUIDs) != 1 {
 		t.Fatal(state, ok, err)
 	}
 	srv.ResetCommands()
@@ -46,7 +60,7 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes.Thread) != 1 || len(changes.Added) != 0 || srv.CommandCount("UID FETCH") != 1 {
+	if len(changes.Headers) != 1 || len(changes.Added) != 0 || srv.CommandCount("UID FETCH") != 1 {
 		t.Fatal(changes, srv.Commands())
 	}
 	if err := cache.ApplySync(ctx, ac, "INBOX", changes); err != nil {
@@ -54,11 +68,11 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 	}
 	cached, err := cache.LoadFolder(ctx, ac, "INBOX")
 	if err != nil || len(cached.Items) != 1 || !cached.Items[0].Cached || cached.Items[0].Seen ||
-		cached.Items[0].Thread.References != "first@example.org parent@example.org" || cached.Items[0].Parent != "parent@example.org" || cached.Items[0].MessageID != "reply@example.org" {
+		cached.Items[0].Thread.References != "first@example.org parent@example.org" || cached.Items[0].Parent != "parent@example.org" || cached.Items[0].MessageID != "reply@example.org" || mc.AddressDisplay(cached.Items[0].From, true) != "Example via list <list@example.org>" || cached.Items[0].Headers.ListPostAddress() != "dev@example.org" {
 		t.Fatal(cached, err)
 	}
 	state, ok, err = cache.State(ctx, ac, "INBOX")
-	if !ok || err != nil || len(state.ThreadUIDs) != 0 {
+	if !ok || err != nil || len(state.HeaderUIDs) != 0 {
 		t.Fatal(state, ok, err)
 	}
 }
@@ -77,7 +91,7 @@ func TestThreadListPageUsesInReplyToWithoutReferences(t *testing.T) {
 		t.Fatal(page, err)
 	}
 	for _, item := range page.Items {
-		if item.Parent != "missing-root@example.org" || item.Thread.References != "" || !item.Thread.Complete || item.MessageID == "" {
+		if item.Parent != "missing-root@example.org" || item.Thread.References != "" || !item.Headers.Complete || item.MessageID == "" {
 			t.Fatal(item)
 		}
 		if item.Seen {

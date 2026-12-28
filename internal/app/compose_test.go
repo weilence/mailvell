@@ -550,3 +550,51 @@ func TestReplyWindow(t *testing.T) {
 		checkClean(t, tt, ct)
 	})
 }
+
+func TestReplyToMailingListUsesStandardHeaders(t *testing.T) {
+	original := mc.Summary{From: "author@example.org", ReplyTo: "other@example.org", To: "me@example.org",
+		MessageID: "current@example.org", Parent: "parent@example.org", Subject: "Topic",
+		Thread:  mc.ThreadHeaders{References: "root@example.org parent@example.org"},
+		Headers: mc.MessageHeaders{ListPost: "<mailto:dev@example.org?bcc=hidden@example.org>"}}
+	d := reply(original, "Body", "回复至邮件列表", mc.Config{})
+	if d.To != "dev@example.org" || d.Cc != "" || d.Bcc != "" || d.InReplyTo != "current@example.org" ||
+		d.References != "root@example.org parent@example.org" || d.Subject != "Re: Topic" {
+		t.Fatal(d)
+	}
+	direct := reply(original, "Body", "回复", mc.Config{})
+	if direct.To != "other@example.org" {
+		t.Fatal(direct)
+	}
+	forward := reply(original, "Body", "转发", mc.Config{})
+	if forward.InReplyTo != "" || forward.References != "" || !strings.Contains(forward.Body, "发件人: author@example.org") {
+		t.Fatal(forward)
+	}
+}
+
+func TestListReplyFromReaderOpensDraft(t *testing.T) {
+	a, tt, h, _, first, _ := inlineReplyFixture(t)
+	b := *a.Box.Peek()
+	b.Items = append([]mc.Summary(nil), b.Items...)
+	at := b.Find(first)
+	b.Items[at].Headers = mc.MessageHeaders{Sender: "owner@example.org", ListID: "Dev <dev.example.org>", ListPost: "<mailto:dev@example.org>", ListUnsubscribe: "<mailto:dev-unsubscribe@example.org>"}
+	b.Items[at].Thread = mc.ThreadHeaders{References: "root@example.org"}
+	b.Items[at].ReplyTo = "author@example.org"
+	a.publish(&b)
+	a.Message.Set(&mc.Message{Summary: b.Items[at], Body: "A list message"})
+	tt.Frame()
+	if err := tt.Click("详情"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	if !tt.HasText("代发人  owner@example.org") || !tt.HasText("列表发帖地址  dev@example.org") {
+		t.Fatal(tt.Texts())
+	}
+	c, w, ct := openReplyForTest(t, a, tt, h, "回复至邮件列表")
+	if c.To.Peek() != "dev@example.org" || c.Cc.Peek() != "" || c.inReplyTo != "m1" || c.references != "root@example.org" || w.IsDestroyed() {
+		t.Fatal(c)
+	}
+	rec := a.draftRecordFor(c)
+	if rec.Mode != "回复至邮件列表" || rec.References != "root@example.org" {
+		t.Fatal(rec)
+	}
+	checkClean(t, tt, ct)
+}
