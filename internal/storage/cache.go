@@ -147,3 +147,33 @@ func (c *Cache) Update(ctx context.Context, a account.Account, folder string, s 
 	_, err = c.db.ExecContext(ctx, "UPDATE messages SET summary=?,summary_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, summarySearch(s), Scope(a), folder, s.Validity, s.UID)
 	return err
 }
+
+// RememberScope retains ownership of isolated caches across server and protocol edits.
+func (c *Cache) RememberScope(ctx context.Context, a account.Account) error {
+	_, err := c.db.ExecContext(ctx, "INSERT OR IGNORE INTO account_scopes(account_id,scope,sent_scope) VALUES(?,?,?)", a.ID, Scope(a), sentScope(a))
+	return err
+}
+
+// DeleteAccountCache keeps drafts and only releases bodies after their last reference.
+func (c *Cache) DeleteAccountCache(ctx context.Context, a account.Account) error {
+	c.files.Lock()
+	defer c.files.Unlock()
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// gmail_labels, gmail_pages and image_grants cascade from their parents.
+	for _, table := range []string{"messages", "folders", "mailboxes", "folder_sync", "remote_ids", "gmail_imap_pages", "gmail_history"} {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE scope=? OR scope IN (SELECT scope FROM account_scopes WHERE account_id=?)", Scope(a), a.ID); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM account_scopes WHERE account_id=?", a.ID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return c.trim(ctx)
+}

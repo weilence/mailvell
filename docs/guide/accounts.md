@@ -15,3 +15,9 @@ Select **添加邮箱**. Automatic setup recognizes 163, 126, yeah.net, QQ, Gmai
 Open **账号管理** beside **邮箱**, select the mailbox and choose **添加发件身份**. Enter the address, optional name, independent SMTP credentials and sent-copy preference. The sender shares the mailbox inbox. Replies prefer matching recipient addresses, with the default sender breaking ties.
 
 Attachments may total 18 MiB and the encoded message may reach 25 MiB. Gmail presets and new OAuth accounts default to provider-managed sent copies. If submission is uncertain, check before resending. For a missing copy after acceptance use **仅重试归档** (retry archiving only).
+
+## Remove an account
+
+In **账号管理**, select the saved mailbox, choose **删除账号**, check the address and select **确认删除**. Finish sending, resolve queued changes and archive pending sent copies first.
+
+Mailvell removes the mailbox, its sender identities, credentials, sender image permissions and cached mail from this device. Server mail stays intact. Local drafts and their attachments remain available. Choose a new sender before sending them. If you removed the last mailbox, add one first.

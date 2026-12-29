@@ -748,8 +748,8 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 		c := restored[0]
 		if c.From.Peek() != chooseSenderLabel || !strings.Contains(c.identityIssueValue(c.From.Peek()), "原邮箱账户已删除") ||
 			c.Body.Peek() != saved.Body || !sameDraftAttachments(*c.Attachments.Peek(), saved.Attachments) ||
-			len(c.Labels) != 1 || !strings.Contains(c.Labels[0], "乙邮箱") {
-			t.Fatalf("deleted account recovery offered or applied the wrong identity: labels=%v values=%+v", c.Labels, c.values())
+			len(c.Labels.Peek()) != 1 || !strings.Contains(c.Labels.Peek()[0], "乙邮箱") {
+			t.Fatalf("deleted account recovery offered or applied the wrong identity: labels=%v values=%+v", c.Labels.Peek(), c.values())
 		}
 		ct := ui.NewTester(c.windowView, 880, 720)
 		if !ct.HasText("原邮箱账户已删除，请重新选择发件身份或放弃此草稿。") || !ct.HasText("保留的正文内容") {
@@ -758,7 +758,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 		if err := ct.Click("发件人"); err != nil {
 			t.Fatal(err, ct.Texts())
 		}
-		if err := ct.Click(c.Labels[0]); err != nil {
+		if err := ct.Click(c.Labels.Peek()[0]); err != nil {
 			t.Fatal(err, ct.Texts())
 		}
 		account, identity, ok := c.senderSelection()
@@ -851,10 +851,10 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 		main := ui.NewTester(a.start, 1200, 750)
 		waitUI(t, main, "orphaned draft should still open without accounts", func() bool { return len(restored) == 1 })
 		c := restored[0]
-		if c.From.Peek() != chooseSenderLabel || len(c.Labels) != 0 ||
+		if c.From.Peek() != chooseSenderLabel || len(c.Labels.Peek()) != 0 ||
 			!strings.Contains(c.identityIssueValue(c.From.Peek()), "原邮箱账户已删除") ||
 			c.Body.Peek() != saved.Body || !sameDraftAttachments(*c.Attachments.Peek(), saved.Attachments) {
-			t.Fatalf("orphaned draft lost content or identity warning: labels=%v values=%+v", c.Labels, c.values())
+			t.Fatalf("orphaned draft lost content or identity warning: labels=%v values=%+v", c.Labels.Peek(), c.values())
 		}
 		ct := ui.NewTester(c.windowView, 880, 720)
 		if !ct.HasText("原邮箱账户已删除，请重新选择发件身份或放弃此草稿。") || !ct.HasText("保留的正文内容") {

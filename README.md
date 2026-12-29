@@ -8,6 +8,7 @@ Mailvell is a native desktop email client built with Go and MyGo. It lets you ma
 
 ## Features
 
+- Remove a mailbox and its cached mail from this device while keeping drafts and server mail.
 - Manage multiple accounts with independent SMTP sender identities. Google sign-in defaults to the Gmail API. Other providers use IMAP and SMTP.
 - Read conversations, search cached mail, and mark, move or archive messages offline. Changes sync when you reconnect.
 - Compose, reply and forward with attachments. Local drafts reopen on startup. Remote images require permission.

@@ -50,6 +50,49 @@ func recoveryAccountName(ac account.Account) string {
 	return name
 }
 
+// An orphaned draft can use any remaining mailbox, but must never silently
+// switch the sender when its original mailbox disappears.
+func (a *app) refreshDraftSenders() {
+	cfg := a.Config.Peek()
+	for _, c := range a.composers {
+		if _, exists := cfg.AccountByID(c.account.ID); exists {
+			continue
+		}
+		a.refreshDraftSender(c)
+	}
+}
+func (a *app) refreshDraftSender(c *composer) {
+	cfg := a.Config.Peek()
+	old, identity, selected := c.senderSelection()
+	if selected {
+		c.origin = drafts.Origin{AccountID: old.ID, SenderID: identity.ID, AccountSignature: drafts.AccountSignature(old), SenderSig: drafts.SenderSignature(identity)}
+	}
+	c.account = account.Account{}
+	c.senders = nil
+	c.senderAccounts = nil
+	from := chooseSenderLabel
+	c.IdentityWarning = "原邮箱账户已删除，请重新选择发件身份或放弃此草稿。"
+	for _, ac := range cfg.Accounts {
+		for _, i := range cfg.Senders(ac) {
+			c.senders = append(c.senders, i)
+			c.senderAccounts = append(c.senderAccounts, ac)
+		}
+	}
+	labels := senderLabels(c.senders)
+	for j, i := range c.senders {
+		labels[j] = recoveryAccountName(c.senderAccounts[j]) + " · " + labels[j]
+		if selected && old.ID == i.AccountID && identity.ID == i.ID {
+			from = labels[j]
+		}
+	}
+	c.Labels.Set(labels)
+	if from == chooseSenderLabel {
+		c.remoteThread = ""
+		c.initial.from = from
+	}
+	c.From.Set(from)
+}
+
 func (a *app) buildRecovered(rec storage.Draft) *composer {
 	cfg := *a.Config.Peek()
 	mode := drafts.NormalizeMode(rec.Mode)
@@ -82,20 +125,6 @@ func (a *app) buildRecovered(rec storage.Draft) *composer {
 		default:
 			selected = senderAt
 		}
-	} else {
-		warning = "原邮箱账户已删除，请重新选择发件身份或放弃此草稿。"
-		for _, item := range cfg.Accounts {
-			for _, identity := range cfg.Senders(item) {
-				senders = append(senders, identity)
-				accounts = append(accounts, item)
-			}
-		}
-	}
-	labels := senderLabels(senders)
-	if !acOK {
-		for j := range labels {
-			labels[j] = recoveryAccountName(accounts[j]) + " · " + labels[j]
-		}
 	}
 	d := mail.Draft{To: rec.To, Cc: rec.Cc, Bcc: rec.Bcc, Subject: rec.Subject, Body: rec.Body, RemoteThread: rec.RemoteThread, InReplyTo: rec.InReplyTo, References: rec.References}
 	c := a.newComposer(ac, senders, accounts, selected, mode, d, files, false, key{})
@@ -103,11 +132,6 @@ func (a *app) buildRecovered(rec storage.Draft) *composer {
 	// explicitly unselected so the user cannot silently send as someone else.
 	if selected < 0 {
 		c.From.Set(chooseSenderLabel)
-		c.initial = c.values()
-	}
-	c.Labels = labels
-	if selected >= 0 && selected < len(labels) {
-		c.From.Set(labels[selected])
 		c.initial = c.values()
 	}
 	c.Recovered = true
@@ -119,6 +143,9 @@ func (a *app) buildRecovered(rec storage.Draft) *composer {
 		AccountSignature: rec.AccountSignature, SenderSig: rec.SenderSignature,
 	}
 	c.IdentityWarning = warning
+	if !acOK {
+		a.refreshDraftSender(c)
+	}
 	if rec.Inline {
 		c.RecoveryInfo.Set("已从本机恢复未发送的内嵌回复，已作为独立写信窗口打开。")
 	} else {

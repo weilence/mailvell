@@ -147,7 +147,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	var draft *composer
 	a.openComposer = func(c *composer) { draft = c }
 	click(tt, "写邮件")
-	if draft == nil || draft.account.ID != cfg.Accounts[0].ID || len(draft.Labels) != 1 || draft.Labels[0] != "local@example.org" {
+	if draft == nil || draft.account.ID != cfg.Accounts[0].ID || len(draft.Labels.Peek()) != 1 || draft.Labels.Peek()[0] != "local@example.org" {
 		t.Fatal("new mail must open with the current account's sender", draft)
 	}
 	a.openComposer = a.showComposeWindow
@@ -588,4 +588,76 @@ func TestOAuthSavedAccountEditor(t *testing.T) {
 		t.Fatal(editor.Texts())
 	}
 	checkClean(t, main, editor)
+}
+
+func TestDeleteAccount(t *testing.T) {
+	cfg, ac, alias := draftTestConfig()
+	other := account.Account{ID: "side", Name: "副邮箱", Email: "side@example.org", Grant: oauth.Grant{Provider: oauth.Google, ID: "grant"}}
+	cfg.Accounts = append(cfg.Accounts, other)
+	cfg.ImageSenders = []mc.ImageSender{{AccountID: ac.ID, Address: "sender@example.org"}}
+	keys := testKeyring{ac.SecretKey(): "in", ac.DefaultSender().SecretKey(): "out", alias.SecretKey(): "alias", other.Grant.Key(): "oauth"}
+	store := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(store, cfg)
+	disk, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.disk = disk
+	defer closeOfflineApp(a)
+	a.stopSync()
+	h := installTestWindows(t, a)
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
+	rec := seedLocalDraft(t, disk, cfg, ac.ID, alias.ID, "写邮件")
+	draft := a.buildRecovered(rec)
+	main := ui.NewTester(a.view, 1200, 750)
+	_, tt := openAccountsWindow(t, main, h)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("删除账号")
+	capture(t, tt, "delete-account")
+	click("取消")
+	if len(a.Config.Peek().Accounts) != 2 || len(keys) != 4 {
+		t.Fatal("cancel removed account")
+	}
+	remove := func() {
+		click("删除账号")
+		click("确认删除")
+		waitUI(t, tt, "account deletion", func() bool { return !a.Locked.Peek() }, main)
+		tt.Advance(300 * time.Millisecond)
+	}
+	id, err := disk.QueueSent(t.Context(), ac, alias, []byte("copy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	if len(keys) != 4 || !tt.HasText("待归档") {
+		t.Fatal(tt.Texts())
+	}
+	if err := disk.FinishSent(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	saved, err := store.Load()
+	if err != nil || len(saved.Accounts) != 1 || saved.Accounts[0].ID != other.ID || len(saved.Identities)+len(saved.ImageSenders) != 0 || len(keys) != 1 || keys[other.Grant.Key()] != "oauth" || a.Box.Peek().Account.ID != other.ID {
+		t.Fatal(err, tt.Texts())
+	}
+	if draft.From.Peek() != chooseSenderLabel || len(draft.Labels.Peek()) != 1 || draft.Body.Peek() != rec.Body {
+		t.Fatal("draft not preserved")
+	}
+	if got, err := disk.Draft(t.Context(), rec.ID); err != nil || !sameDraftAttachments(got.Attachments, rec.Attachments) {
+		t.Fatal(err)
+	}
+	remove()
+	saved, err = store.Load()
+	if err != nil || len(saved.Accounts)+len(keys) != 0 || a.Box.Peek().Account.ID != "" || !tt.HasText("还没有邮箱账户") {
+		t.Fatal(err, tt.Texts())
+	}
+	checkClean(t, tt, main)
 }

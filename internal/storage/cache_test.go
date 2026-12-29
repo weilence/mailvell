@@ -146,3 +146,36 @@ func TestSchemaVersion(t *testing.T) {
 		t.Fatalf("schema version %d, want 6", version)
 	}
 }
+
+func TestDeleteAccountCache(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	c := openTest(t, dir)
+	a, b := quotaAccount("a"), quotaAccount("b")
+	old := a
+	old.Incoming.Host = "previous.example.org"
+	must(t, c.RememberScope(ctx, old))
+	s := mail.Summary{UID: 1, Validity: 3, Subject: "test"}
+	raw := rawMail(t, "shared")
+	for _, ac := range []account.Account{a, b, old} {
+		must(t, c.StorePage(ctx, ac, "INBOX", Page{Items: []mail.Summary{s}}, true))
+		body := raw
+		if ac.Incoming.Host == old.Incoming.Host {
+			body = rawMail(t, "previous")
+		}
+		must(t, c.PutBody(ctx, ac, "INBOX", s, body))
+	}
+	must(t, c.Close())
+	c = openTest(t, dir)
+	must(t, c.DeleteAccountCache(ctx, a))
+	for _, ac := range []account.Account{a, old} {
+		if _, err := c.LoadFolder(ctx, ac, "INBOX"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("deleted account still cached")
+		}
+	}
+	got, err := c.Body(ctx, b, "INBOX", s)
+	must(t, err)
+	if !bytes.Equal(got, raw) || objectCount(t, c) != 1 {
+		t.Fatal("shared object lost or orphan retained")
+	}
+}

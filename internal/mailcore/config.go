@@ -540,3 +540,33 @@ func (s Store) PutIdentity(c Config, i account.Identity, secret string) (Config,
 	}
 	return s.commit(c, next, credentialWrite{i.SecretKey(), old, secret})
 }
+
+func (s Store) DeleteAccount(c Config, id string) (Config, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	next := c
+	if latest, exists, err := s.loadExisting(); err != nil {
+		return c, err
+	} else if exists {
+		next = latest
+	}
+	ac, ok := next.AccountByID(id)
+	if !ok || id == "" {
+		return c, errors.New("找不到要删除的邮箱")
+	}
+	var writes []credentialWrite
+	if ac.Grant.ID != "" {
+		writes = append(writes, credentialWrite{old: ac.Grant.Key()})
+	} else {
+		writes = append(writes, credentialWrite{old: ac.SecretKey()}, credentialWrite{old: ac.DefaultSender().SecretKey()})
+	}
+	for _, i := range next.Identities {
+		if i.AccountID == id {
+			writes = append(writes, credentialWrite{old: i.SecretKey()})
+		}
+	}
+	next.Accounts = slices.DeleteFunc(slices.Clone(next.Accounts), func(a account.Account) bool { return a.ID == id })
+	next.Identities = slices.DeleteFunc(slices.Clone(next.Identities), func(i account.Identity) bool { return i.AccountID == id })
+	next.ImageSenders = slices.DeleteFunc(slices.Clone(next.ImageSenders), func(r ImageSender) bool { return r.AccountID == id })
+	return s.commit(c, next, writes...)
+}

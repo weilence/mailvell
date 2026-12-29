@@ -73,8 +73,8 @@ func TestComposeWindow(t *testing.T) {
 	if opened == nil || opened.account.ID != ac.ID {
 		t.Fatal("new-mail window did not open with the current account", opened)
 	}
-	if opened.Labels[0] != "工作邮箱 <work@example.org>" || opened.Labels[1] != "别名 <alias@example.org>" {
-		t.Fatal(opened.Labels)
+	if opened.Labels.Peek()[0] != "工作邮箱 <work@example.org>" || opened.Labels.Peek()[1] != "别名 <alias@example.org>" {
+		t.Fatal(opened.Labels.Peek())
 	}
 
 	var mu sync.Mutex
@@ -295,8 +295,8 @@ func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
 	if opened.account.ID != acA.ID {
 		t.Fatal("draft account changed with the inbox", opened.account)
 	}
-	if len(opened.Labels) != 2 || !strings.Contains(opened.Labels[0], "甲邮箱") || !strings.Contains(opened.Labels[1], "甲别名") {
-		t.Fatal("draft senders changed with the inbox", opened.Labels)
+	if len(opened.Labels.Peek()) != 2 || !strings.Contains(opened.Labels.Peek()[0], "甲邮箱") || !strings.Contains(opened.Labels.Peek()[1], "甲别名") {
+		t.Fatal("draft senders changed with the inbox", opened.Labels.Peek())
 	}
 	var mu sync.Mutex
 	var got sendCall

@@ -61,6 +61,10 @@ func Open(dir string) (*Cache, error) {
 	if err = initSchema(db); err == nil {
 		// Grants belong to a message, never to the shared MIME object.
 		_, err = db.Exec(`
+ CREATE TABLE IF NOT EXISTS account_scopes (
+ account_id TEXT NOT NULL, scope TEXT NOT NULL, sent_scope TEXT NOT NULL,
+ PRIMARY KEY(account_id,scope,sent_scope)
+ ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS by_local_id ON messages(scope,validity,uid);
  CREATE TABLE IF NOT EXISTS remote_ids (
  local INTEGER PRIMARY KEY CHECK(local BETWEEN 1 AND 4294967295),

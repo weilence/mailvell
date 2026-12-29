@@ -286,7 +286,11 @@ func (c *composer) send(win *myui.Context) {
 	}
 	account, identity, ok := c.senderSelection()
 	if account.ID != "" && c.app.switchingAccount == account.ID {
-		c.Failure.Set("正在切换邮箱连接方式，请稍后再发送")
+		c.Failure.Set("正在更新邮箱账号，请稍后再发送")
+		return
+	}
+	if _, found := c.app.Config.Peek().AccountByID(account.ID); ok && !found {
+		c.Failure.Set("邮箱已删除，请重新选择发件身份")
 		return
 	}
 	// A compose window may outlive a browser sign-in. Keep the selected

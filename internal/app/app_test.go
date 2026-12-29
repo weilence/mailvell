@@ -215,7 +215,7 @@ func TestMailbox(t *testing.T) {
 	var draft *composer
 	a.openComposer = func(c *composer) { draft = c }
 	tt.Key(ui.Ctrl, ui.KeyN)
-	if draft == nil || draft.account.ID != "x" || len(draft.Labels) != 2 {
+	if draft == nil || draft.account.ID != "x" || len(draft.Labels.Peek()) != 2 {
 		t.Fatal("Ctrl+N must open a new-mail draft", draft)
 	}
 	if err := tt.Click("账号管理"); err != nil {

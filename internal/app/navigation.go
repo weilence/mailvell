@@ -52,6 +52,9 @@ func (a *app) openNow(ac account.Account, folder string) {
 	if a.StatusKind.Peek() == statusSyncing || a.StatusKind.Peek() == statusSyncFailed {
 		a.setStatus(statusPlain, "就绪")
 	}
+	if ac.ID == "" {
+		return
+	}
 	if !hadCached {
 		// A folder not visited in this window reads SQLite off the UI thread.
 		// A frame already in memory is shown without any I/O at all.

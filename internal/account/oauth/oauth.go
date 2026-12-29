@@ -198,3 +198,21 @@ func (m *Manager) Install(ctx context.Context, old, next Grant, token *oauth2.To
 	m.slots.Store(next, &slot{busy: make(chan struct{}, 1), access: token.AccessToken, expires: token.Expiry})
 	return nil
 }
+
+// Remove serializes local grant removal with refresh token rotation.
+func (m *Manager) Remove(ctx context.Context, g Grant, save func() error) error {
+	s, err := m.acquire(ctx, g)
+	if err != nil {
+		return err
+	}
+	defer s.release()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := save(); err != nil {
+		return err
+	}
+	s.access = ""
+	m.slots.Delete(g)
+	return nil
+}

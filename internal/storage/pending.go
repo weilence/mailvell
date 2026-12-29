@@ -22,7 +22,7 @@ type Pending struct {
 func (c *Cache) HasPendingWork(ctx context.Context, a account.Account) (bool, error) {
 	var pending bool
 	err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE account_id=?)
- OR EXISTS(SELECT 1 FROM pending_sent WHERE scope=?)`, a.ID, sentScope(a)).Scan(&pending)
+ OR EXISTS(SELECT 1 FROM pending_sent WHERE scope=? OR scope IN (SELECT sent_scope FROM account_scopes WHERE account_id=?))`, a.ID, sentScope(a), a.ID).Scan(&pending)
 	return pending, err
 }
 

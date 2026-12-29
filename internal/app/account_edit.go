@@ -86,8 +86,12 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 					if pending {
 						return nil, errors.New("请先处理此邮箱的待同步、失败或待归档任务，再切换连接方式")
 					}
+					if err := disk.RememberScope(ctx, item); err != nil {
+						return nil, err
+					}
 				}
 			}
+
 			next, err := client.AuthorizeMailbox(ctx, store, cfg, item, provider, protocol, openBrowser)
 			var warning *mc.CleanupError
 			if errors.As(err, &warning) {
@@ -153,7 +157,13 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 			item.SentFolder = ""
 		}
 	}
+	disk := a.disk
 	a.runForm("保存账号", ed.Error, func(ctx context.Context) (func(), error) {
+		if old, ok := cfg.AccountByID(item.ID); ok && disk != nil && !storage.SameSentMailbox(old, item) {
+			if err := disk.RememberScope(ctx, old); err != nil {
+				return nil, err
+			}
+		}
 		next, err := a.store.PutAccount(cfg, item, sub.IMAPPassword, sub.SMTPPassword)
 		var warning *mc.CleanupError
 		if errors.As(err, &warning) {
@@ -222,6 +232,7 @@ func (a *app) applyAccountEdit(oldCfg mc.Config, item acct.Account, warning *mc.
 // selection and scroll context stay untouched; only a first-run window with
 // no account opens the newly added account.
 func (a *app) addedAccount(next mc.Config, warning *mc.CleanupError) {
+	a.refreshDraftSenders()
 	newAccount := next.Accounts[len(next.Accounts)-1]
 	a.SettingsID.Set(newAccount.ID)
 	if a.Box.Peek().Account.ID == "" {
@@ -268,4 +279,98 @@ func (a *app) cancelAuthorization() {
 	if a.Authorizing.Peek() && a.cancel != nil {
 		a.cancel()
 	}
+}
+
+func (a *app) deleteAccount(ed *view.AccountEditor) {
+	if ed == nil || a.Locked.Peek() {
+		return
+	}
+	cfg := *a.Config.Peek()
+	ac, ok := cfg.AccountByID(ed.ID)
+	if !ok {
+		return
+	}
+	for _, c := range a.composers {
+		if sender, _, ok := c.senderSelection(); ok && sender.ID == ac.ID && c.Sending.Peek() {
+			ed.Error.Set("请等待此邮箱发送完成，再删除账号")
+			return
+		}
+	}
+	a.switchingAccount = ac.ID
+	ed.Error.Set("")
+	disk, archives, store, manager, syncs := a.disk, a.delivery, a.store, a.client.OAuth, a.syncs
+	a.runForm("删除账号", ed.Error, func(ctx context.Context) (func(), error) {
+		pending := archives.HasPendingFor(ac.ID)
+		if !pending && disk != nil {
+			var err error
+			pending, err = disk.HasPendingWork(ctx, ac)
+			if err != nil {
+				return nil, errors.New("无法检查待同步和待归档任务，请稍后重试")
+			}
+		}
+		if pending {
+			return nil, errors.New("请先处理此邮箱的待同步、失败或待归档任务，再删除账号")
+		}
+		var next mc.Config
+		var warning *mc.CleanupError
+		save := func() error {
+			var err error
+			next, err = store.DeleteAccount(cfg, ac.ID)
+			if errors.As(err, &warning) {
+				return nil
+			}
+			return err
+		}
+		var err error
+		if ac.Grant.ID != "" && manager != nil {
+			err = manager.Remove(ctx, ac.Grant, save)
+		} else {
+			err = save()
+		}
+		if err != nil {
+			return nil, err
+		}
+		// Stop background writes before dropping the mailbox index.
+		syncs.UpdateConfig(next)
+		var cleanup error
+		if disk != nil {
+			cleanup = disk.DeleteAccountCache(ctx, ac)
+		}
+		return func() {
+			a.updateConfig(next)
+			a.refreshDraftSenders()
+			delete(a.AccountEditors, ac.ID)
+			for k, e := range a.IdentityEditors {
+				if e.AccountID == ac.ID {
+					delete(a.IdentityEditors, k)
+				}
+			}
+			if ac.Grant.ID != "" {
+				a.ExpiredGrants.Delete(ac.Grant.ID)
+			}
+			for k := range a.cache {
+				if k[0] == ac.ID {
+					delete(a.cache, k)
+				}
+			}
+			delete(a.directories, ac.ID)
+			delete(a.Expanded, ac.ID)
+			if a.Box.Peek().Account.ID == ac.ID {
+				if len(next.Accounts) > 0 {
+					a.open(next.Accounts[0], "INBOX")
+				} else {
+					a.open(acct.Account{}, "")
+				}
+			}
+			a.SettingsID.Set(a.Box.Peek().Account.ID)
+			msg := "账号已删除"
+			if warning != nil {
+				msg += "，旧凭证清理失败"
+			}
+			if cleanup != nil {
+				msg += "，本地邮件缓存清理失败"
+			}
+			a.setStatus(statusPlain, msg)
+		}, nil
+	})
 }

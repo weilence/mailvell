@@ -216,6 +216,16 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 					v.submitAccount(ed, isNew, !ed.Manual.Peek(), browser.Peek())
 				})
 			} else {
+				confirm := ui.NewSignal(false)
+				ui.Button("删除账号").Style(s.TextColor(s.Palette.Danger)).Disabled(v.state.Locked).OnClick(func() { confirm.Set(true) })
+				ui.AlertDialog(confirm, "从本机删除账号？", saved.Email+" 的本地邮件缓存、发件身份和登录凭证将被删除。草稿和附件会保留，发送前需重新选择发件人。服务器邮件不受影响。",
+					ui.AlertButton{Label: "取消"},
+					ui.AlertButton{Label: "确认删除", Destructive: true, OnClick: func() {
+						if v.actions.DeleteAccount != nil {
+							v.actions.DeleteAccount(ed)
+						}
+					}},
+				)
 				dirty := ui.NewMemo(func() bool { return ed.changed(saved) })
 				needsAuth := ui.NewMemo(func() bool { return ed.needsAuthorization(saved) })
 				ui.Button("重置").Disabled(func() bool { return v.state.Locked.Get() || !dirty.Get() && ed.Error.Get() == "" }).OnClick(func() { ed.reset(saved) })

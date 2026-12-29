@@ -171,6 +171,7 @@ func (a *app) actions() view.Actions {
 			return a.directories[accountID]
 		},
 		CancelAuthorization: a.cancelAuthorization,
+		DeleteAccount:       a.deleteAccount,
 		SaveAccount:         a.saveAccount,
 		SaveIdentity:        a.saveIdentity,
 		CacheAvailable: func() bool {

@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -20,7 +21,7 @@ type Form struct {
 	SaveError                        *ui.Signal[string]
 	RecoveryInfo                     *ui.Signal[string]
 
-	Labels          []string
+	Labels          *ui.Signal[[]string]
 	Mode            string
 	Inline          bool
 	Recovered       bool
@@ -47,7 +48,7 @@ func New(mode string, labels []string, d mail.Draft, files []mail.Attachment, in
 		Confirming:   ui.NewSignal(false),
 		SaveError:    ui.NewSignal(""),
 		RecoveryInfo: ui.NewSignal(""),
-		Labels:       labels,
+		Labels:       ui.NewSignalFunc(labels, slices.Equal[[]string]),
 		Mode:         mode,
 		Inline:       inline,
 	}
@@ -65,7 +66,7 @@ func (c *Form) WindowTitle() string {
 }
 
 func (c *Form) SenderIndex(label string) int {
-	for j, l := range c.Labels {
+	for j, l := range c.Labels.Peek() {
 		if l == label {
 			return j
 		}
