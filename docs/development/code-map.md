@@ -10,7 +10,7 @@
 | ui | 原生控件、阅读器、视图状态和交互 | mailauth、mailcache、mailcore、mailhtml |
 | drafts | 草稿串行保存与删除 | mailcache、mailcore |
 | mailsync | 账户调度、目录同步和预取 | mailcache、mailcore |
-| outbox | 离线标记、移动与标签重放 | mailcache、mailcore |
+| outbox | 离线操作重放、邮件提交、已发送副本归档与重试 | mailcache、mailcore |
 | mailcache | SQLite 索引、正文对象与待办持久化 | mailcore |
 | mailhtml | 邮件 HTML 清理和渲染 | mailcore |
 | mailcore | 账户模型、协议、MIME 与投递 | mailauth |
@@ -26,4 +26,5 @@ go list -f '{{.Name}} {{join .Imports " "}}' ./internal/...
 
 - ui 引用 mailauth 的服务商类型和常量，并使用 mailcache 的账户范围计算与搜索上限。这些引用本身不涉及网络或数据库访问。
 - ui 调用 mailhtml 渲染正文，涉及不受信任内容的清理。调整阅读器边界时需保留[安全约束](../architecture/security.md)。
-- 同步和离线队列由应用层装配，outbox 当前不负责邮件投递。测试辅助包与跨包测试见[测试分层](testing.md#测试分层)。
+- 应用层把 outbox 的离线重放接口交给 mailsync。写信窗口另行调用 outbox 提交邮件，实际协议操作由 mailcore 执行。归档重试只处理已接受的副本。当前没有持久化的待发送队列，详见[发送与草稿](../architecture/sending.md)和[路线图](../roadmap.md)。
+- 测试辅助包与跨包测试见[测试分层](testing.md#测试分层)。
