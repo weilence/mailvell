@@ -1,4 +1,4 @@
-package ui
+package composer
 
 import (
 	"strings"
@@ -9,21 +9,8 @@ import (
 
 const ChooseSenderLabel = "请选择发件身份"
 
-// ComposerWindow is the small native window surface a compose editor uses.
-// *mygo.Window implements it; the application adapter keeps the same shape
-// for tests and for the window lifecycle it owns.
-type ComposerWindow interface {
-	Minimize()
-	Close()
-	IsDestroyed() bool
-}
-
-// Composer holds the reactive fields and window state of one compose editor.
-// Its local-draft lifecycle belongs to internal/mail/drafts; the application keeps
-// the owning composer record through Owner.
-type Composer struct {
-	Owner any
-
+// Form holds the reactive fields of one compose editor.
+type Form struct {
 	From, To, Cc, Bcc, Subject, Body *ui.Signal[string]
 	CcOpen                           *ui.Signal[bool]
 	Attachments                      *ui.Signal[*[]mail.Attachment]
@@ -37,19 +24,16 @@ type Composer struct {
 	Mode            string
 	Inline          bool
 	Recovered       bool
-	Target          Key
 	IdentityWarning string
-	Context         *ui.Context
-	Window          ComposerWindow
 }
 
-func NewComposer(mode string, labels []string, d mail.Draft, files []mail.Attachment, inline bool) *Composer {
+func New(mode string, labels []string, d mail.Draft, files []mail.Attachment, inline bool) *Form {
 	current := append([]mail.Attachment(nil), files...)
 	from := ""
 	if len(labels) > 0 {
 		from = labels[0]
 	}
-	return &Composer{
+	return &Form{
 		From:         ui.NewSignal(from),
 		To:           ui.NewSignal(d.To),
 		Cc:           ui.NewSignal(d.Cc),
@@ -69,7 +53,7 @@ func NewComposer(mode string, labels []string, d mail.Draft, files []mail.Attach
 	}
 }
 
-func (c *Composer) WindowTitle() string {
+func (c *Form) WindowTitle() string {
 	mode := c.Mode
 	if mode == "" {
 		mode = "写邮件"
@@ -80,7 +64,7 @@ func (c *Composer) WindowTitle() string {
 	return mode
 }
 
-func (c *Composer) SenderIndex(label string) int {
+func (c *Form) SenderIndex(label string) int {
 	for j, l := range c.Labels {
 		if l == label {
 			return j
@@ -89,7 +73,7 @@ func (c *Composer) SenderIndex(label string) int {
 	return -1
 }
 
-func (c *Composer) IdentityIssueValue(from string) string {
+func (c *Form) IdentityIssueValue(from string) string {
 	if c.SenderIndex(from) >= 0 {
 		return ""
 	}
@@ -99,6 +83,6 @@ func (c *Composer) IdentityIssueValue(from string) string {
 	return "请选择有效的发件身份。"
 }
 
-func (c *Composer) IdentityIssue() string {
+func (c *Form) IdentityIssue() string {
 	return c.IdentityIssueValue(c.From.Get())
 }

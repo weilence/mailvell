@@ -594,3 +594,39 @@ func TestListReplyFromReaderOpensDraft(t *testing.T) {
 	}
 	checkClean(t, tt, ct)
 }
+
+func TestComposeWindowIsolation(t *testing.T) {
+	ac := acct.Account{ID: "local", Email: "sender@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []acct.Account{ac}})
+	open := func() (*composer, *ui.Tester) {
+		c := a.buildComposer(ac, []acct.Identity{ac.DefaultSender()}, 0, "写邮件", mail.Draft{}, nil, false, key{})
+		tt := ui.NewTester(c.windowView, 880, 720)
+		t.Cleanup(tt.Close)
+		return c, tt
+	}
+	first, left := open()
+	second, right := open()
+	if err := left.Click("主题"); err != nil {
+		t.Fatal(err)
+	}
+	left.Type("第一封")
+	if err := right.Click("正文"); err != nil {
+		t.Fatal(err)
+	}
+	right.Type("第二封")
+	first.requestClose()
+	left.Frame()
+	if err := left.Click("放弃并关闭"); err != nil {
+		t.Fatal(err)
+	}
+	right.Type("继续编辑")
+	right.Frame()
+	if !first.closed || second.closed || second.Confirming.Peek() || second.Subject.Peek() != "" || second.Body.Peek() != "第二封继续编辑" {
+		t.Fatal("closing one editor changed the other window or its input focus", right.Texts())
+	}
+	for _, tt := range []*ui.Tester{left, right} {
+		if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+			t.Fatal(tt.Untracked(), tt.StaticEffects())
+		}
+	}
+}

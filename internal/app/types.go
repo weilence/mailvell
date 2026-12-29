@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/weilence/mailvell/internal/ui"
+	composerui "github.com/weilence/mailvell/internal/ui/composer"
 )
 
 // The application orchestration uses the same view models as the native UI.
@@ -35,5 +36,5 @@ const (
 	defaultTextSize    = ui.DefaultTextSize
 	defaultSide        = ui.DefaultSide
 	defaultList        = ui.DefaultList
-	chooseSenderLabel  = ui.ChooseSenderLabel
+	chooseSenderLabel  = composerui.ChooseSenderLabel
 )

@@ -180,12 +180,6 @@ func (a *app) actions() view.Actions {
 		QueueCacheSave:             a.queueCacheSave,
 		SaveSyncSettings:           a.saveSyncSettingsFromPanel,
 		RestoreDefaultSyncSettings: a.restoreDefaultSyncSettings,
-		ComposerSend:               a.composerSend,
-		ComposerAddFiles:           a.composerAddFiles,
-		ComposerRequestClose:       a.composerRequestClose,
-		ComposerDiscard:            a.composerDiscard,
-		ComposerEdited:             a.composerEdited,
-		ComposerClosed:             a.composerClosed,
 		ApplyTheme: func(v string) {
 			if a.applyTheme != nil {
 				a.applyTheme(v)

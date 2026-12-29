@@ -1,6 +1,6 @@
 # 代码地图
 
-本页描述当前代码。后续调整见 [Go 包边界与重构顺序](package-plan.md)。
+本页描述当前代码。拆分依据与验收记录见 [Go 包边界与重构顺序](package-plan.md)。
 
 [文档导航](../README.zh-CN.md)
 
@@ -11,8 +11,9 @@
 | account | 账户、身份、服务器预设与凭证引用规则 | account/oauth |
 | mail | 邮件与目录模型、本地邮件键、邮件头和 Gmail 视图规则 | 无 |
 | mail/codec | MIME 构建、解析、地址显示与正文预览 | account、mail |
-| app | 应用装配、窗口生命周期、异步结果与用户操作 | account、account/oauth、mail、mail/codec、mail/delivery、mail/drafts、mail/html、mail/operations、mail/sync、mailcore、protocol、storage、ui |
-| ui | 原生控件、阅读器、视图状态和交互 | account、account/oauth、mail、mail/codec、mail/html、mailcore、storage |
+| app | 应用装配、窗口生命周期、异步结果与用户操作 | account、account/oauth、mail、mail/codec、mail/delivery、mail/drafts、mail/html、mail/operations、mail/sync、mailcore、protocol、storage、ui、ui/composer |
+| ui | 原生控件、阅读器、视图状态和交互 | account、account/oauth、mail、mail/codec、mail/html、mailcore、storage、ui/composer |
+| ui/composer | 单个写信窗口的表单状态、输入控件和操作回调 | mail |
 | mail/drafts | 草稿串行保存与删除 | account、mailcore、storage |
 | mail/sync | 账户调度、目录同步和预取 | account、mail、mailcore、protocol、storage |
 | mail/operations | 离线标记、移动和标签操作的重放、失败与重试 | account、mail、mailcore、protocol、storage |

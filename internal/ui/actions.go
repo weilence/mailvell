@@ -98,14 +98,6 @@ type Actions struct {
 	SaveSyncSettings           func(mc.SyncSettings)
 	RestoreDefaultSyncSettings func()
 
-	// Compose windows.
-	ComposerSend         func(*Composer, *ui.Context)
-	ComposerAddFiles     func(*Composer, *ui.Context)
-	ComposerRequestClose func(*Composer)
-	ComposerDiscard      func(*Composer)
-	ComposerEdited       func(*Composer)
-	ComposerClosed       func(*Composer)
-
 	// Theme and lifecycle.
 	ApplyTheme func(string)
 	Cleanups   []func()

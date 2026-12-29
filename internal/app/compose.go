@@ -20,7 +20,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail/drafts"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
-	view "github.com/weilence/mailvell/internal/ui"
+	composerui "github.com/weilence/mailvell/internal/ui/composer"
 )
 
 // reply builds the initial draft of a reply, reply-all or forward. The
@@ -148,7 +148,9 @@ type composerValues struct {
 // composer joins the native UI view with application-owned account, sender
 // and draft lifecycle state.
 type composer struct {
-	*view.Composer
+	*composerui.Form
+	Context        *myui.Context
+	Target         key
 	Editor         *drafts.Editor
 	app            *app
 	account        acct.Account
@@ -190,11 +192,11 @@ func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccoun
 		}
 	}
 	initial := append([]mailmodel.Attachment(nil), files...)
-	uiComposer := view.NewComposer(mode, labels, d, files, inline)
+	uiComposer := composerui.New(mode, labels, d, files, inline)
 	uiComposer.From.Set(from)
-	uiComposer.Target = target
 	c := &composer{
-		Composer:       uiComposer,
+		Form:           uiComposer,
+		Target:         target,
 		app:            a,
 		account:        ac,
 		senders:        senders,
@@ -205,7 +207,6 @@ func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccoun
 		initialFiles:   initial,
 		originInline:   inline,
 	}
-	uiComposer.Owner = c
 	c.initial = c.values()
 	c.Editor = drafts.NewEditor(drafts.EditorOptions{
 		Service: a.draftService,
@@ -230,14 +231,6 @@ func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccoun
 		Report: func(err error) { a.reportDraftProblem("草稿删除失败 · " + err.Error()) },
 	})
 	a.composers = append(a.composers, c)
-	return c
-}
-
-func (a *app) uiComposer(uiComposer *view.Composer) *composer {
-	if uiComposer == nil {
-		return nil
-	}
-	c, _ := uiComposer.Owner.(*composer)
 	return c
 }
 
@@ -282,7 +275,7 @@ func (c *composer) senderSelection() (acct.Account, acct.Identity, bool) {
 }
 
 func (c *composer) identityIssueValue(from string) string {
-	return c.Composer.IdentityIssueValue(from)
+	return c.Form.IdentityIssueValue(from)
 }
 
 // send posts one submission and ignores repeated input while it runs. A
@@ -501,14 +494,13 @@ func (a *app) showComposeWindow(c *composer) {
 	win := a.newWindow(windowSpec{
 		title: title, frameless: customTitleBar, stateKey: "compose",
 		width: 880, height: 720, minWidth: 640, minHeight: 520,
-		content: a.views.ComposerContent(c.Composer),
+		content: c.windowView,
 	})
 	if win == nil || win.IsDestroyed() {
 		c.windowClosed()
 		return
 	}
 	c.win = win
-	c.Window = win
 	win.OnClose(c.closeRequested)
 	win.OnClosed(c.windowClosed)
 	win.Focus()
@@ -561,29 +553,7 @@ func (a *app) respondToMessage(k key, m *mailmodel.Message, mode string) {
 	a.openComposer(c)
 }
 
-func (a *app) composerSend(uiComposer *view.Composer, win *myui.Context) {
-	if c := a.uiComposer(uiComposer); c != nil {
-		c.send(win)
-	}
-}
-
-func (a *app) composerAddFiles(uiComposer *view.Composer, win *myui.Context) {
-	if c := a.uiComposer(uiComposer); c != nil {
-		c.addFiles(win)
-	}
-}
-
-func (a *app) composerRequestClose(uiComposer *view.Composer) {
-	if c := a.uiComposer(uiComposer); c != nil {
-		c.requestClose()
-	}
-}
-
-func (a *app) composerDiscard(uiComposer *view.Composer) {
-	c := a.uiComposer(uiComposer)
-	if c == nil {
-		return
-	}
+func (c *composer) confirmDiscard() {
 	if c.Sending.Peek() {
 		c.Confirming.Set(false)
 		c.Failure.Set("正在发送邮件，请稍候")
@@ -593,18 +563,6 @@ func (a *app) composerDiscard(uiComposer *view.Composer) {
 	c.Editor.MarkAllowClose()
 	c.Editor.Discard()
 	c.close()
-}
-
-func (a *app) composerEdited(uiComposer *view.Composer) {
-	if c := a.uiComposer(uiComposer); c != nil {
-		c.Editor.Edited()
-	}
-}
-
-func (a *app) composerClosed(uiComposer *view.Composer) {
-	if c := a.uiComposer(uiComposer); c != nil {
-		c.windowClosed()
-	}
 }
 
 func (a *app) handleDraftEvent(c *composer, ev drafts.Event) {
@@ -669,9 +627,16 @@ func (c *composer) draftRecord() storage.Draft {
 // Discard delegates to the local-draft lifecycle owned by the editor.
 func (c *composer) Discard() { c.Editor.Discard() }
 
-// windowView keeps view construction local to the application's UI view.
 func (c *composer) windowView() {
-	c.app.views.ComposerContent(c.Composer)()
+	c.Context = myui.Current()
+	myui.OnCleanup(c.windowClosed)
+	c.app.views.ComposerWindow(c.Form, composerui.Actions{
+		Send: c.send, AddFiles: c.addFiles, Edited: c.Editor.Edited, Discard: c.confirmDiscard,
+	}, func() {
+		if c.win != nil {
+			c.win.Minimize()
+		}
+	}, c.requestClose)
 }
 
 func (a *app) retryArchive() {
