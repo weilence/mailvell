@@ -510,3 +510,40 @@ func TestFirstSelectionKeepsEmptyReaderUntilPresented(t *testing.T) {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }
+
+func TestConversationViewedRequiresCurrentLoadedOpenCard(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	first := mc.Summary{UID: 1, Validity: 7, MessageID: "a"}
+	reply := mc.Summary{UID: 2, Validity: 7, Parent: "a"}
+	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, b)
+	chosen, k := b.Key(first), b.Key(reply)
+	state.Chosen.Set(chosen)
+	var got []Key
+	v := NewView(state, Actions{ThreadSeen: func(k Key) { got = append(got, k) }})
+	c := newConversation(v)
+	c.reconcile([]Row{{Key: chosen, Summary: first}, {Key: k, Summary: reply}}, chosen, false)
+	defer c.cancel()
+	card := c.find(k)
+	if !card.open {
+		t.Fatal("unread reply must open")
+	}
+	send := func(focus int) { c.command(fmt.Sprintf("mailvell:%d:viewed:%d", card.id, focus)) }
+	send(c.focus)
+	card.message = &mc.Message{Summary: reply}
+	send(c.focus - 1)
+	card.open = false
+	send(c.focus)
+	card.open = true
+	state.Chosen.Set(k)
+	send(c.focus)
+	state.Chosen.Set(chosen)
+	if len(got) != 0 {
+		t.Fatal("accepted stale, collapsed or pending receipt", got)
+	}
+	send(c.focus)
+	send(c.focus)
+	if !slices.Equal(got, []Key{k}) || state.Chosen.Peek() != chosen {
+		t.Fatal("expected one receipt with stable selection", got)
+	}
+}

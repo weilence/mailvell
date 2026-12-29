@@ -204,6 +204,7 @@ type cardState struct {
 	row                                   Row
 	id                                    int
 	open, granted, loading, failed, plain bool
+	readReported                          bool
 	message                               *mc.Message
 }
 
@@ -328,6 +329,9 @@ func (c *conversation) reconcile(rows []Row, chosen Key, jump bool) {
 			c.nextID++
 			card = &cardState{id: c.nextID, open: !r.Seen || r.Key == chosen}
 		}
+		if card.row.Seen && !r.Seen {
+			card.readReported = true
+		} // Respect a manual mark-unread.
 		card.row = r
 		c.cards = append(c.cards, card)
 	}
@@ -487,6 +491,13 @@ func (c *conversation) command(text string) {
 			return
 		}
 		if !card.open {
+			return
+		}
+		if fields[2] == "viewed" {
+			if n == c.focus && len(c.cards) > 1 && k != c.selected && m != nil && !card.row.Seen && !card.readReported && v.actions.ThreadSeen != nil {
+				card.readReported = true
+				v.actions.ThreadSeen(k)
+			}
 			return
 		}
 		if fields[2] == "retry" && m == nil {

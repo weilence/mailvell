@@ -109,3 +109,43 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 		}
 	}()
 }
+
+// Scrolling can reveal several cards while the selected body is loading.
+// Persist each receipt without cancelling that read or locking the window.
+func (a *app) threadSeen(k key) {
+	b := a.Box.Peek()
+	i := b.Find(k)
+	if i < 0 || b.Items[i].Seen || a.Locked.Peek() || a.disk == nil || a.outbox == nil {
+		return
+	}
+	ac, folder, item := b.Account, b.Folder, b.Items[i]
+	window, queue := ui.Current(), a.outbox
+	a.warmReads.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		err := queue.Enqueue(ctx, ac, folder, item, mailcache.ActionSeen, "true")
+		if err == nil {
+			queue.Kick()
+		}
+		window.Post(func() {
+			next := *a.Box.Peek()
+			if mailcache.Scope(next.Account) != mailcache.Scope(ac) {
+				return
+			}
+			if err != nil {
+				a.setStatus(statusPlain, "已读状态保存失败 · "+err.Error())
+				return
+			}
+			if next.Folder != folder || item.IMAP != nil || ac.Protocol() == mc.Gmail {
+				for id := range a.cache {
+					if id[0] == ac.ID && (id[1] == folder || item.IMAP != nil || ac.Protocol() == mc.Gmail) {
+						delete(a.cache, id)
+					}
+				}
+			}
+			if at := next.Find(k); at >= 0 && !next.Items[at].Seen && a.applySeen(&next, k, next.Items[at], true) {
+				a.publish(&next)
+			}
+		})
+	})
+}

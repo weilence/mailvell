@@ -74,6 +74,7 @@ type Actions struct {
 	LoadThread       ThreadLoader
 	LoadCachedThread ThreadLoader
 	SetSeen          func(Key, bool)
+	ThreadSeen       func(Key)
 	SetLabel         func(Key, string, bool)
 	Move             func(k Key, dest, role string)
 	Respond          func(Key, *mc.Message, string)

@@ -154,6 +154,7 @@ func (a *app) actions() view.Actions {
 		SelectionChanged: a.selectionChanged,
 		Read:             a.read,
 		LoadThread:       a.loadThread,
+		ThreadSeen:       a.threadSeen,
 		LoadCachedThread: a.loadCachedThread,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)

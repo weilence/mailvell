@@ -60,9 +60,9 @@ func TestThreadThroughInbox(t *testing.T) {
 	click(header)
 	uitest.Wait(t, tt, "first unread opens and newer body is cached", func() bool {
 		snapshot := env.app.Snapshot()
-		return snapshot.Chosen == firstKey && readerShows("Original planning message") && readerShows("收起邮件 Planning") && readerShows("展开邮件 Re: Planning") && snapshot.Box.Items[0].Cached && snapshot.Box.Items[2].Seen
+		return snapshot.Chosen == firstKey && readerShows("Original planning message") && readerShows("收起邮件 Planning") && readerShows("收起邮件 Re: Planning") && snapshot.Box.Items[0].Cached && snapshot.Box.Items[2].Seen
 	})
-	click("展开邮件 Re: Planning")
+
 	uitest.Wait(t, tt, "newer body expands", func() bool {
 		return readerShows("收起邮件 Re: Planning") && readerShows("The planning reply")
 	})
@@ -117,7 +117,7 @@ func TestThreadChildRevealsANewerBody(t *testing.T) {
 		return ok && !header.Offscreen && header.Bounds.H > 0
 	}
 	if first, ok := tt.AccessNamed("收起邮件 Thread message 1"); !ok || first.Offscreen || visible() {
-		t.Fatal("only the first unread mail should start open")
+		t.Fatal("the first unread should be visible and the newest one below the viewport")
 	}
 	if err := tt.Click("展开线程"); err != nil {
 		t.Fatal(err, tt.Texts())
@@ -177,5 +177,60 @@ func TestCachedThreadGroupsOffline(t *testing.T) {
 		if item.Bounds.X >= reader.X && strings.Contains(item.Name, "Unrelated reply") {
 			t.Fatal("different thread was merged into the reader", tt.Texts())
 		}
+	}
+}
+
+func TestScrollThroughUnreadThread(t *testing.T) {
+	messages := make([]imapmock.Message, 4)
+	for i := range messages {
+		subject := fmt.Sprintf("Scroll mail %d", i+1)
+		messages[i] = imapmock.NewMessage(subject, strings.Repeat(subject+" content\n", 48))
+		messages[i].MessageID = fmt.Sprintf("<scroll-%d@example.org>", i)
+		messages[i].References = "<scroll-thread@example.org>"
+	}
+	env := newSyncEnv(t, []string{"IMAP4rev1"}, false, false, map[string][]imapmock.Message{"INBOX": messages}, mockPolicy())
+	tt := env.tt
+	uitest.Wait(t, tt, "thread indexed", func() bool { return tt.HasExactText("4") })
+	if err := tt.Click("Scroll mail 4"); err != nil {
+		t.Fatal(err)
+	}
+	uitest.Wait(t, tt, "expanded and cached", func() bool {
+		items := env.app.Snapshot().Box.Items
+		for _, s := range items {
+			if !s.Cached {
+				return false
+			}
+			if _, ok := tt.AccessNamed("收起邮件 " + s.Subject); !ok {
+				return false
+			}
+		}
+		return len(items) == 4 && items[3].Seen
+	})
+	initial := env.app.Snapshot()
+	for _, s := range initial.Box.Items[:3] {
+		if s.Seen {
+			t.Fatal("body preload marked mail read")
+		}
+	}
+	area, ok := tt.Find("线程邮件")
+	if !ok {
+		t.Fatal("missing reader")
+	}
+	tt.Scroll(area.Center(), 0, 10000)
+	uitest.Wait(t, tt, "scroll marks crossed and final mail read", func() bool {
+		for _, s := range env.app.Snapshot().Box.Items {
+			if !s.Seen {
+				return false
+			}
+		}
+		for _, m := range env.srv.Messages("INBOX") {
+			if !strings.Contains(strings.Join(m.Flags, " "), "\\Seen") {
+				return false
+			}
+		}
+		return true
+	})
+	if env.app.Snapshot().Chosen != initial.Chosen {
+		t.Fatal("scroll changed toolbar selection")
 	}
 }

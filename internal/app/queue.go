@@ -306,21 +306,7 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 				}
 				publishLabels()
 			case mailcache.ActionSeen:
-				s.Seen = seen
-				boxChanged = next.AdjustUnread(before, s, b.Folder)
-				if at >= 0 {
-					next.Items = append([]mc.Summary(nil), next.Items...)
-					next.Items[at].Seen = seen
-
-					boxChanged = true
-				}
-				a.searchSetSeen(k, seen)
-				a.updatePicked(k, func(p *mc.Summary) { p.Seen = seen })
-				if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
-					cp := *m
-					cp.Summary.Seen = seen
-					a.Message.Set(&cp)
-				}
+				boxChanged = a.applySeen(&next, k, before, seen)
 			case mailcache.ActionMove:
 				stays := s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == mc.Gmail && s.ApplyGmailMove(b.Folder, target)
 				boxChanged = next.AdjustUnread(before, s, target)
@@ -354,4 +340,23 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 			}
 		}, nil
 	})
+}
+
+func (a *app) applySeen(next *mailbox, k key, before mc.Summary, seen bool) bool {
+	after := before
+	after.Seen = seen
+	changed := next.AdjustUnread(before, after, next.Folder)
+	if at := next.Find(k); at >= 0 {
+		next.Items = append([]mc.Summary(nil), next.Items...)
+		next.Items[at].Seen = seen
+		changed = true
+	}
+	a.searchSetSeen(k, seen)
+	a.updatePicked(k, func(p *mc.Summary) { p.Seen = seen })
+	if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
+		cp := *m
+		cp.Summary.Seen = seen
+		a.Message.Set(&cp)
+	}
+	return changed
 }

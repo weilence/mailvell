@@ -56,6 +56,7 @@
       window.scrollTo(0, y);
     } else if (cards.size === 1) window.scrollTo(0,0);
     else target?.scrollIntoView({block:"start"});
+    lastScroll = scrollY;
   }
   function commit() {
     if (!previous) return;
@@ -76,10 +77,12 @@
 
   // Follow explicit navigation only until the reader takes control. Preserve
   // the top visible card across subsequent changes to earlier messages.
+  let lastScroll = null, didScroll = false;
   function release() {
     if (previous) return;
     target?.classList.remove("waiting");
     target = resume = null;
+    lastScroll = scrollY;
   }
   for (const event of ["wheel","pointerdown","touchstart","keydown"]) {
     window.addEventListener(event, release, { capture:true, passive:true });
@@ -90,10 +93,35 @@
     for (const el of root.children) {
       const rect = el.getBoundingClientRect();
       if (rect.bottom > 0) return () => {
-        if (el.isConnected) window.scrollBy(0, el.getBoundingClientRect().top - rect.top);
+        if (el.isConnected) {
+          window.scrollBy(0, el.getBoundingClientRect().top - rect.top);
+          lastScroll = scrollY;
+        }
       };
     }
     return () => {};
+  }
+
+  // Check the body itself, including cards swept past between scroll events.
+  // Restoring focus and preloading bodies alone never start a reading pass.
+  function readThrough(delta) {
+    if (!didScroll || locked || target || previous || resume || cards.size < 2) return;
+    for (const c of cards.values()) {
+      if (c.id === selected || c.content.hidden || c.pending || c.reported ||
+          !c.el.classList.contains("unread")) continue;
+      const frame = c.body.querySelector("iframe");
+      if (frame && frame.style.visibility !== "visible") continue;
+      const body = frame || c.body.lastElementChild;
+      if (!body) continue;
+      const r = body.getBoundingClientRect();
+      const visible = Math.min(r.bottom,innerHeight) - Math.max(r.top,0);
+      const crossed = delta > 0 ? r.bottom <= 0 && r.bottom + delta > 0 :
+                      r.top >= innerHeight && r.top + delta < innerHeight;
+      if (r.height > 0 && (visible >= Math.min(24,r.height) || crossed)) {
+        c.reported = true;
+        send(c.id,"viewed",focus);
+      }
+    }
   }
 
   // A card anchor cannot see reflow *inside* a message. Capture a visible
@@ -101,7 +129,16 @@
   let reading = null;
   window.addEventListener("scroll", () => {
     reading = null;
-    if (target || previous || resume) return;
+    if (previous) return;
+    // A scrollbar drag need not dispatch a pointer event to the page.
+    // Explicit positioning and layout compensation record their own offsets.
+    if (lastScroll !== null && scrollY !== lastScroll) {
+      const delta = scrollY - lastScroll;
+      release();
+      didScroll = true;
+      readThrough(delta);
+    }
+    if (target || resume) return;
     // Only a temporary card id and its pixel offset cross the bridge.
     for (const el of root.children) {
       const rect = el.getBoundingClientRect();
@@ -184,12 +221,14 @@
         frame.style.height = h + "px";
         slot.style.minHeight = "";
         frame.style.visibility = "visible";
+        if (didScroll && !card.reported) requestAnimationFrame(() => readThrough(0));
         card.el.classList.remove("waiting");
         restore();
         if (card.id === selected) commitIfReady();
         if (!target && reading?.frame === frame && reading.el.isConnected) {
           const top = reading.el.getBoundingClientRect().top;
           window.scrollBy(0, top-reading.top);
+          lastScroll = scrollY;
           reading.top = top;
         }
       };
@@ -477,6 +516,8 @@
       target?.classList.remove("waiting");
       reading = null;
       focus = state.Focus;
+      didScroll = false;
+      lastScroll = null;
       resume = state.Resume || null;
       // A lone message starts at the page origin. Aligning its card to
       // the viewport would scroll away the top padding as soon as a tall
@@ -484,6 +525,7 @@
       target = cards.size === 1 ? null : cards.get(state.Selected)?.el;
       position();
     } else restore();
+    if (didScroll && state.Cards?.length) requestAnimationFrame(() => readThrough(0));
     commitIfReady();
     presented();
     return true;

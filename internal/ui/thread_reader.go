@@ -125,7 +125,25 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 		}
 		v.state.BodyPosition.Set(p)
 	})
-	ui.ScrollView().TrackScroll(scroll).Label("线程邮件").Style(wide, grow).Children(func() {
+	pane := ui.ScrollView().TrackScroll(scroll).Label("线程邮件").Style(wide, grow)
+	reading := &threadViewport{pane: pane, bodies: make(map[Key]ui.Element)}
+	pane.OnScroll(func(e ui.ScrollEvent) bool {
+		if e.DY != 0 && e.Mods == 0 {
+			reading.user = true
+		}
+		return false
+	})
+	ui.Watch(v.state.Chosen.Get, func(_, _ Key) {
+		reading.user = false
+		reading.started = false
+	})
+	ui.Watch(scroll.Y, func(y, old float32) {
+		if reading.user && y != old {
+			reading.started = true
+			reading.check(v, y-old)
+		}
+	})
+	pane.Children(func() {
 		// A late target needs room below it even before its body arrives.
 		// Reserve that room at the end of a long conversation, never between messages.
 		minHeight := func() float32 {
@@ -163,7 +181,7 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 						v.threadResume[threadKey(current)] = k
 					}
 				}
-				v.threadCard(folder, row, body, jump, expansion, initial, expanded, remember, func() {
+				v.threadCard(reading, folder, row, body, jump, expansion, initial, expanded, remember, func() {
 					next := maps.Clone(bodies.Peek())
 					delete(next, k)
 					bodies.Set(next)
@@ -181,11 +199,18 @@ func absExpansion(n int) int {
 	return n
 }
 
-func (v *View) threadCard(folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], expansion *ui.Signal[int], initial map[Key]bool, expanded *ui.Set[Key], remember, retry func()) {
+func (v *View) threadCard(reading *threadViewport, folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], expansion *ui.Signal[int], initial map[Key]bool, expanded *ui.Set[Key], remember, retry func()) {
 	k := row.Peek().Key
 	value, restored := initial[k]
 	delete(initial, k)
-	open := ui.NewSignal(value || !restored && v.state.Chosen.Peek() == k)
+	open := ui.NewSignal(value || !restored && (v.state.Chosen.Peek() == k || !row.Peek().Seen))
+	reported := row.Peek().Seen
+	ui.Watch(func() bool { return row.Get().Seen }, func(seen, _ bool) {
+		if seen {
+			reported = true
+			delete(reading.bodies, k)
+		}
+	})
 	ui.Watch(open.Get, func(value, _ bool) { expanded.Set(k, value) })
 
 	details := ui.NewSignal(false)
@@ -247,7 +272,15 @@ func (v *View) threadCard(folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *u
 				ui.DynamicOnFunc(body.Get, func(content threadBody) {
 					switch {
 					case content.message != nil:
-						v.messageContent(k, content.message)
+						area := ui.Column().Style(wide, s.Gap(14))
+						if !reported {
+							reading.bodies[k] = area
+							ui.OnCleanup(func() { delete(reading.bodies, k) })
+							if reading.started {
+								reading.check(v, 0)
+							}
+						}
+						area.Children(func() { v.messageContent(k, content.message) })
 					case content.err != nil:
 						ui.Text("无法读取正文").Style(v.muted()).Tooltip(content.err.Error())
 						ui.Button("重试读取").Disabled(v.state.Locked).OnClick(retry)
@@ -277,6 +310,39 @@ func (v *View) threadCard(folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *u
 	ui.Watch(jump.Get, func(target, _ *Key) {
 		if target != nil && *target == k && v.state.Chosen.Peek() == k {
 			reveal()
+		}
+	})
+}
+
+type threadViewport struct {
+	pane          ui.Element
+	user, started bool
+	bodies        map[Key]ui.Element
+}
+
+// Bounds reflect the completed layout. Ignore automatic positioning and
+// consider both the visible portion and bodies crossed in one large step.
+func (p *threadViewport) check(v *View, delta float32) {
+	if v.actions.ThreadSeen == nil {
+		return
+	}
+	ui.Current().Post(func() {
+		if !p.started || !p.pane.Valid() || v.state.Locked.Peek() {
+			return
+		}
+		view := p.pane.Bounds()
+		for k, el := range p.bodies {
+			if k == v.state.Chosen.Peek() || !el.Valid() {
+				continue
+			}
+			r := el.Bounds()
+			top, bottom := r.Y-view.Y, r.Y-view.Y+r.H
+			visible := min(bottom, view.H) - max(top, 0)
+			crossed := bottom <= 0 && bottom+delta > 0 || top >= view.H && top+delta < view.H
+			if r.H > 0 && (visible >= min(24, r.H) || crossed) {
+				delete(p.bodies, k)
+				v.actions.ThreadSeen(k)
+			}
 		}
 	})
 }

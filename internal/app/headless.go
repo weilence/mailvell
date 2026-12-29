@@ -52,6 +52,7 @@ func (h *Headless) Close() {
 	a.stopSync()
 	a.stopQueue()
 	a.stopDrafts()
+	a.warmReads.Wait()
 	a.imageWrites.Wait()
 }
 
