@@ -15,11 +15,11 @@ import (
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
 	acct "github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/drafts"
 	mailmodel "github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/drafts"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -85,8 +85,8 @@ func readFile(path string) (mailmodel.Attachment, error) {
 		return mailmodel.Attachment{}, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, mailcache.MaxDraftAttachmentBytes+1))
-	if len(data) > mailcache.MaxDraftAttachmentBytes {
+	data, err := io.ReadAll(io.LimitReader(f, storage.MaxDraftAttachmentBytes+1))
+	if len(data) > storage.MaxDraftAttachmentBytes {
 		return mailmodel.Attachment{}, fmt.Errorf("附件超过 18 MiB")
 	}
 	return mailmodel.Attachment{Name: filepath.Base(path), Data: data}, err
@@ -216,7 +216,7 @@ func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccoun
 			}
 			return ctx.After(delay, fn)
 		},
-		Snapshot:  func() (mailcache.Draft, bool) { return c.draftRecord(), c.changed() },
+		Snapshot:  func() (storage.Draft, bool) { return c.draftRecord(), c.changed() },
 		Sending:   func() bool { return c.Sending.Peek() },
 		Available: func() bool { return a.disk != nil },
 		Post: func(fn func()) {
@@ -407,7 +407,7 @@ func (c *composer) addFiles(win *myui.Context) {
 				return
 			}
 			size += len(f.Data)
-			if size > mailcache.MaxDraftAttachmentBytes {
+			if size > storage.MaxDraftAttachmentBytes {
 				post(func() { c.Failure.Set("添加附件失败 · 附件总计超过 18 MiB") })
 				return
 			}
@@ -633,8 +633,8 @@ func (a *app) reportDraftProblem(msg string) {
 	a.Win.Post(func() { a.setStatus(statusPlain, msg) })
 }
 
-func (a *app) draftRecordFor(c *composer) mailcache.Draft {
-	d := mailcache.Draft{
+func (a *app) draftRecordFor(c *composer) storage.Draft {
+	d := storage.Draft{
 		ID:           c.Editor.ID(),
 		Mode:         c.Mode,
 		RemoteThread: c.remoteThread,
@@ -662,7 +662,7 @@ func (a *app) draftRecordFor(c *composer) mailcache.Draft {
 	return d
 }
 
-func (c *composer) draftRecord() mailcache.Draft {
+func (c *composer) draftRecord() storage.Draft {
 	return c.app.draftRecordFor(c)
 }
 

@@ -10,24 +10,24 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mail/delivery"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
-func withDelivery(t *testing.T, dir string, client mc.Client, run func(*mailcache.Cache, *delivery.Service)) {
+func withDelivery(t *testing.T, dir string, client mc.Client, run func(*storage.Cache, *delivery.Service)) {
 	t.Helper()
-	disk, err := mailcache.Open(dir)
+	disk, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer disk.Close()
-	run(disk, delivery.New(func() *mailcache.Cache { return disk }, func() mc.Client { return client }))
+	run(disk, delivery.New(func() *storage.Cache { return disk }, func() mc.Client { return client }))
 }
 
 func TestPendingArchiveStackAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	disk, err := mailcache.Open(filepath.Join(dir, "cache"))
+	disk, err := storage.Open(filepath.Join(dir, "cache"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestPendingArchiveStackAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := delivery.New(func() *mailcache.Cache { return disk }, func() mc.Client { return mc.Client{} })
+	service := delivery.New(func() *storage.Cache { return disk }, func() mc.Client { return mc.Client{} })
 	if err := service.RestorePending(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			withDelivery(t, t.TempDir(), client, func(db *mailcache.Cache, service *delivery.Service) {
+			withDelivery(t, t.TempDir(), client, func(db *storage.Cache, service *delivery.Service) {
 				var id string
 				if durable {
 					id, err = db.QueueSent(ctx, ac, sender, raw)
@@ -121,7 +121,7 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 	ctx := deadline(t)
 	var wire <-chan string
 	ac.Outgoing, wire = smtpSink(t, srv.TLS, true, "out")
-	withDelivery(t, dir, client, func(_ *mailcache.Cache, service *delivery.Service) {
+	withDelivery(t, dir, client, func(_ *storage.Cache, service *delivery.Service) {
 		result, err := service.Deliver(ctx, ac, ac.DefaultSender(), mail.Draft{To: "recipient@example.org", Subject: "Once", Body: "Archive me"})
 		if err != nil || result.ID == "" || result.ArchiveErr == nil {
 			t.Fatal("expected accepted message with durable pending copy", err, result.ArchiveErr)
@@ -135,7 +135,7 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 	if err := srv.User.Create("Sent", nil); err != nil {
 		t.Fatal(err)
 	}
-	withDelivery(t, dir, client, func(disk *mailcache.Cache, service *delivery.Service) {
+	withDelivery(t, dir, client, func(disk *storage.Cache, service *delivery.Service) {
 		cfg := mc.Config{Accounts: []account.Account{ac}}
 		if err := service.RestorePending(ctx, cfg); err != nil || !service.HasPending() {
 			t.Fatal("pending copy lost", err)

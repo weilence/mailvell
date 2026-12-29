@@ -5,7 +5,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/mail/sync"
 )
 
 func (a *app) open(ac account.Account, folder string) {

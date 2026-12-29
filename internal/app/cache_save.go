@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -80,7 +80,7 @@ func (a *app) runNextCacheSave() {
 		next, err := a.store.PutAccount(cfg, item, "", "")
 		var trimErr, usageErr, pageErr error
 		var used int64
-		var page mailcache.Page
+		var page storage.Page
 		if err == nil && disk != nil {
 			disk.SetCacheLimits(cacheLimits(next))
 			if trimErr = disk.Trim(ctx); trimErr == nil {

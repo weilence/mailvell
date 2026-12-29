@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 type FolderBranch struct{ Scope, ID string }
@@ -116,7 +116,7 @@ func (v *View) sidebarFolders(ac account.Account, current func() bool) {
 }
 
 func (v *View) folderTree(ac account.Account, fs []mail.Folder, selected func() string, unseen func(string) uint32) {
-	scope := mailcache.Scope(ac)
+	scope := storage.Scope(ac)
 	children := map[string][]mail.Folder{}
 	hasChildren := make(map[string]bool)
 	for _, f := range fs {

@@ -8,15 +8,15 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/app"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
 type inboxSession struct {
 	*app.Headless
-	disk  *mailcache.Cache
+	disk  *storage.Cache
 	close func()
 }
 
@@ -26,7 +26,7 @@ func loopbackClient(ac account.Account, roots *x509.CertPool) mc.Client {
 
 func openInbox(t *testing.T, dir string, ac account.Account, client mc.Client, offline bool) (*inboxSession, *ui.Tester) {
 	t.Helper()
-	disk, err := mailcache.Open(dir)
+	disk, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

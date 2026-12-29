@@ -3,7 +3,7 @@ package ui
 import (
 	"fmt"
 
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func (v *View) listStats() string {
@@ -36,7 +36,7 @@ func (v *View) listStats() string {
 		return "当前文件夹没有已缓存邮件 · 仅可搜索已缓存内容"
 	}
 	if sv.Truncated {
-		return fmt.Sprintf("找到 %d 封，显示最新 %d 封（已截断，最多显示 %d 封） · 当前文件夹已缓存 %d 封", sv.Total, len(sv.Items), mailcache.SearchLimit, sv.Cached)
+		return fmt.Sprintf("找到 %d 封，显示最新 %d 封（已截断，最多显示 %d 封） · 当前文件夹已缓存 %d 封", sv.Total, len(sv.Items), storage.SearchLimit, sv.Cached)
 	}
 	if sv.Total == 0 {
 		return fmt.Sprintf("没有找到匹配项 · 已搜索当前文件夹已缓存的 %d 封邮件", sv.Cached)

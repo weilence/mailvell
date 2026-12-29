@@ -7,7 +7,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func rawMail(t *testing.T, body string) []byte {
@@ -25,9 +25,9 @@ func searchUIDs(items []mail.Summary) []mail.LocalID {
 	return out
 }
 
-func expectSearch(t *testing.T, c *mailcache.Cache, a account.Account, folder, query string, want []mail.LocalID) mailcache.SearchResult {
+func expectSearch(t *testing.T, c *storage.Cache, a account.Account, folder, query string, want []mail.LocalID) storage.SearchResult {
 	t.Helper()
-	got, err := c.Search(t.Context(), a, folder, query, mailcache.SearchLimit)
+	got, err := c.Search(t.Context(), a, folder, query, storage.SearchLimit)
 	must(t, err)
 	if ids := searchUIDs(got.Items); !slices.Equal(ids, want) || got.Total != len(want) || got.Truncated {
 		t.Fatalf("query %q: items=%v total=%d truncated=%v, want %v", query, ids, got.Total, got.Truncated, want)
@@ -53,7 +53,7 @@ func TestSearchSummaryBodyUnicodeAndWildcards(t *testing.T) {
 	s5 := base(5, "折扣 1000 元")
 	s6 := base(6, "网页邮件")
 	htmlRaw := []byte("From: sender@example.org\r\nTo: b@example.org\r\nSubject: 网页邮件\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body><p>网页正文 <b>UniqueHtmlWord</b></p><script>隐藏脚本词</script></body></html>")
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s6, s5, s4, s3, s2, s1}}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", storage.Page{Items: []mail.Summary{s6, s5, s4, s3, s2, s1}}, true))
 	must(t, c.PutBody(ctx, a, "INBOX", s1, rawMail(t, "第一封正文的独特词")))
 	must(t, c.PutBody(ctx, a, "INBOX", s2, rawMail(t, "正文里的雪豹 Needle 标记")))
 	must(t, c.PutBody(ctx, a, "INBOX", s4, rawMail(t, "其他正文")))
@@ -93,8 +93,8 @@ func TestSearchSummaryBodyUnicodeAndWildcards(t *testing.T) {
 			t.Fatalf("query %q cached count %d, want 6", tc.query, got.Cached)
 		}
 	}
-	if mailcache.NormalizeSearch("  Hello\tWORLD\n ") != "hello world" {
-		t.Fatalf("normalization: %q", mailcache.NormalizeSearch("  Hello\tWORLD\n "))
+	if storage.NormalizeSearch("  Hello\tWORLD\n ") != "hello world" {
+		t.Fatalf("normalization: %q", storage.NormalizeSearch("  Hello\tWORLD\n "))
 	}
 }
 
@@ -110,8 +110,8 @@ func TestSearchAcrossOldPagesOrderLimitAndBody(t *testing.T) {
 		}
 		all = append(all, mail.Summary{UID: mail.LocalID(uid), Validity: 3, Subject: subject})
 	}
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: all[:100], More: true}, true))
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: all[100:], More: false}, false))
+	must(t, c.StorePage(ctx, a, "INBOX", storage.Page{Items: all[:100], More: true}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", storage.Page{Items: all[100:], More: false}, false))
 
 	page, err := c.Load(ctx, a, "INBOX", 0, 100)
 	must(t, err)
@@ -128,13 +128,13 @@ func TestSearchAcrossOldPagesOrderLimitAndBody(t *testing.T) {
 	if ids := searchUIDs(limited.Items); !slices.Equal(ids, []mail.LocalID{105, 104, 103}) || limited.Total != 105 || limited.Cached != 105 || !limited.Truncated {
 		t.Fatalf("limited search: %v total=%d truncated=%v", ids, limited.Total, limited.Truncated)
 	}
-	full, err := c.Search(ctx, a, "INBOX", "枢纽", mailcache.SearchLimit)
+	full, err := c.Search(ctx, a, "INBOX", "枢纽", storage.SearchLimit)
 	must(t, err)
 	if len(full.Items) != 105 || full.Items[0].UID != 105 || full.Items[104].UID != 1 || full.Total != 105 || full.Truncated {
 		t.Fatalf("full search: %d items, total %d, truncated %v", len(full.Items), full.Total, full.Truncated)
 	}
-	if mailcache.SearchLimit != 200 {
-		t.Fatalf("search limit %d, want 200", mailcache.SearchLimit)
+	if storage.SearchLimit != 200 {
+		t.Fatalf("search limit %d, want 200", storage.SearchLimit)
 	}
 	if _, err = c.Search(ctx, a, "INBOX", "枢纽", 0); err == nil {
 		t.Fatal("zero search limit accepted")

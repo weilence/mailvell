@@ -6,13 +6,13 @@ import (
 	"strings"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/protocol/gmail"
 )
 
 // AuthorizeMailbox verifies the provider account before storing its grant.
-func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a account.Account, provider mailauth.Provider, mode account.Protocol, open func(string) error) (Config, error) {
+func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a account.Account, provider oauth.Provider, mode account.Protocol, open func(string) error) (Config, error) {
 	p, err := account.OAuthPresetFor(provider, mode, a.Email)
 	if err != nil {
 		return cfg, err
@@ -44,7 +44,7 @@ func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a ac
 		a.ServerSaves = p.ServerSaves
 	}
 	old := a.Grant
-	a.Grant = mailauth.Grant{Provider: provider, Protocol: mode, ID: NewID()}
+	a.Grant = oauth.Grant{Provider: provider, Protocol: mode, ID: NewID()}
 	var next Config
 	var warning *CleanupError
 	err = c.OAuth.Install(ctx, old, a.Grant, token, func(refresh string) error {

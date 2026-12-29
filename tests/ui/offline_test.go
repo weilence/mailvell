@@ -12,8 +12,8 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
@@ -300,11 +300,11 @@ func TestOfflineQueueThroughView(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOps := []struct{ action, target, subject string }{
-		{mailcache.ActionSeen, "true", "Project"},
-		{mailcache.ActionSeen, "true", "Second"},
-		{mailcache.ActionMove, "Archive", "Project"},
-		{mailcache.ActionSeen, "true", "Third"},
-		{mailcache.ActionMove, "Trash", "Third"},
+		{storage.ActionSeen, "true", "Project"},
+		{storage.ActionSeen, "true", "Second"},
+		{storage.ActionMove, "Archive", "Project"},
+		{storage.ActionSeen, "true", "Third"},
+		{storage.ActionMove, "Trash", "Third"},
 	}
 	if len(ops) != len(wantOps) {
 		t.Fatalf("wrong queue length: %+v", ops)
@@ -312,10 +312,10 @@ func TestOfflineQueueThroughView(t *testing.T) {
 	for i, want := range wantOps {
 		op := ops[i]
 		if op.Action != want.action || op.Target != want.target || op.AccountID != ac.ID || op.Folder != "INBOX" ||
-			op.Scope != mailcache.Scope(ac) || op.Validity == 0 || op.UID == 0 || op.Failed {
+			op.Scope != storage.Scope(ac) || op.Validity == 0 || op.UID == 0 || op.Failed {
 			t.Fatalf("operation %d wrong: %+v", i, op)
 		}
-		if _, ok := findSummary(loadFolder(t, a, ac, "INBOX"), want.subject); ok && want.action == mailcache.ActionMove {
+		if _, ok := findSummary(loadFolder(t, a, ac, "INBOX"), want.subject); ok && want.action == storage.ActionMove {
 			t.Fatal("move remained in local cache")
 		}
 	}
@@ -507,7 +507,7 @@ func TestQueuePermanentFailureThroughView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(ops[0].Reason, "服务器不支持安全移动") || ops[0].Action != mailcache.ActionMove {
+	if !strings.Contains(ops[0].Reason, "服务器不支持安全移动") || ops[0].Action != storage.ActionMove {
 		t.Fatalf("failure reason missing: %+v", ops[0])
 	}
 	inbox := inspectFolder(t, roots, target, "INBOX")
@@ -554,11 +554,11 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 	}
 	actual := serverItems[0]
 	dir := t.TempDir()
-	seed, err := mailcache.Open(dir)
+	seed, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = seed.EnqueueOperation(t.Context(), ac, "INBOX", mail.Summary{UID: actual.UID, Validity: actual.Validity + 1}, mailcache.ActionSeen, "true"); err != nil {
+	if _, err = seed.EnqueueOperation(t.Context(), ac, "INBOX", mail.Summary{UID: actual.UID, Validity: actual.Validity + 1}, storage.ActionSeen, "true"); err != nil {
 		t.Fatal(err)
 	}
 	seed.Close()

@@ -6,7 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 )
 
 func setupHint(address string) string {
@@ -179,13 +179,13 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 						ed.Error.Set("")
 					}
 				})
-				browser := ui.NewMemo(func() mailauth.Provider {
+				browser := ui.NewMemo(func() oauth.Provider {
 					if ed.Manual.Get() {
 						return ""
 					}
 					p, _ := account.LookupPreset(ed.Email.Get())
-					if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
-						return mailauth.Google
+					if p.Browser == oauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
+						return oauth.Google
 					}
 					if p.BrowserOnly || strings.TrimSpace(ed.Secret.Get()) == "" {
 						return p.Browser
@@ -197,9 +197,9 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 						return "保存并添加"
 					}
 					switch browser.Get() {
-					case mailauth.Google:
+					case oauth.Google:
 						return "使用 Google 登录"
-					case mailauth.Outlook:
+					case oauth.Outlook:
 						return "使用 Outlook.com 登录"
 					}
 					return "验证并添加"
@@ -225,7 +225,7 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 					}
 					return "保存更改"
 				}).Disabled(func() bool { return v.state.Locked.Get() || !dirty.Get() || ed.validationMessage(saved) != "" }).OnClick(func() {
-					var provider mailauth.Provider
+					var provider oauth.Provider
 					if needsAuth.Peek() {
 						provider = saved.Grant.Provider
 						if provider == "" {
@@ -382,7 +382,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved account.Account) {
 			ui.Text("IMAP + SMTP · 密码 / 授权码").Style(v.muted())
 		} else {
 			preset, _ := account.OAuthPreset(provider, saved.Email)
-			if provider == mailauth.Google {
+			if provider == oauth.Google {
 				ui.Text("Google · OAuth 2.0").Style(v.muted())
 				v.googleConnection(ed)
 			} else {
@@ -443,16 +443,16 @@ func (v *View) googleConnection(ed *AccountEditor) {
 func (v *View) browserLoginOptions(ed *AccountEditor) {
 	ui.Show(func() bool {
 		p, known := account.LookupPreset(ed.Email.Get())
-		return p.Browser == mailauth.Google || (!known && strings.Contains(ed.Email.Get(), "@"))
+		return p.Browser == oauth.Google || (!known && strings.Contains(ed.Email.Get(), "@"))
 	}, func() { v.googleConnection(ed) })
 	ui.Show(func() bool { _, known := account.LookupPreset(ed.Email.Get()); return !known }, func() {
 		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text("浏览器登录").Style(v.muted(), s.Width(96))
 			for _, option := range []struct {
 				name     string
-				provider mailauth.Provider
+				provider oauth.Provider
 			}{
-				{"Google", mailauth.Google}, {"Outlook.com", mailauth.Outlook}, {"Microsoft 365", mailauth.Microsoft365},
+				{"Google", oauth.Google}, {"Outlook.com", oauth.Outlook}, {"Microsoft 365", oauth.Microsoft365},
 			} {
 				ui.Button(option.name).Disabled(func() bool {
 					return v.state.Locked.Get() || strings.TrimSpace(ed.Email.Get()) == ""
@@ -465,7 +465,7 @@ func (v *View) browserLoginOptions(ed *AccountEditor) {
 	})
 	ui.Show(func() bool {
 		p, known := account.LookupPreset(ed.Email.Get())
-		return known && !p.BrowserOnly && (p.Browser != mailauth.Google || googleProtocol(ed.GoogleConnection.Get()) == account.IMAP)
+		return known && !p.BrowserOnly && (p.Browser != oauth.Google || googleProtocol(ed.GoogleConnection.Get()) == account.IMAP)
 	}, func() {
 		v.editorField("密码 / 授权码", ed.Secret, "服务商授权码或应用专用密码", true)
 	})
@@ -486,7 +486,7 @@ func (v *View) quickPresetHint(ed *AccountEditor) {
 		}, func() {
 			ui.Text(func() string {
 				p, _ := account.LookupPreset(strings.TrimSpace(ed.Email.Get()))
-				if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
+				if p.Browser == oauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 					return "Google 登录 · 使用 Gmail API 收发邮件"
 				}
 				if p.Browser != "" && strings.TrimSpace(ed.Secret.Get()) == "" {
@@ -587,13 +587,13 @@ func (v *View) identitiesSection(ac account.Account) {
 	})
 }
 
-func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool, provider mailauth.Provider) {
+func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool, provider oauth.Provider) {
 	if v.actions.SaveAccount == nil {
 		return
 	}
 	email := strings.TrimSpace(ed.Email.Peek())
 	protocol := account.IMAP
-	if provider == mailauth.Google {
+	if provider == oauth.Google {
 		protocol = googleProtocol(ed.GoogleConnection.Peek())
 	}
 	sub := AccountSubmission{Protocol: protocol,

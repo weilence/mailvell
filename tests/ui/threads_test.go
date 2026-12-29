@@ -7,8 +7,8 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
@@ -120,7 +120,7 @@ func TestThreadChildRevealsANewerBody(t *testing.T) {
 
 func TestCachedThreadGroupsOffline(t *testing.T) {
 	dir := t.TempDir()
-	cache, err := mailcache.Open(dir)
+	cache, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestCachedThreadGroupsOffline(t *testing.T) {
 		{UID: 2, Validity: 1, Subject: subject, From: "B <list@example.org>", MessageID: "unrelated@example.org", Parent: "different-root@example.org", Seen: true},
 		{UID: 1, Validity: 1, Subject: subject, From: "C <list@example.org>", MessageID: "earlier@example.org", Parent: "missing-root@example.org", Seen: true},
 	}
-	if err := cache.StorePage(t.Context(), ac, "INBOX", mailcache.Page{Items: items, Validity: 1}, true); err != nil {
+	if err := cache.StorePage(t.Context(), ac, "INBOX", storage.Page{Items: items, Validity: 1}, true); err != nil {
 		t.Fatal(err)
 	}
 	for i, body := range []string{"Latest reply", "Unrelated reply", "Earlier reply"} {

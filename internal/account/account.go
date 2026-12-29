@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 )
 
 type Endpoint struct {
@@ -34,7 +34,7 @@ func (e Endpoint) Validate() error {
 }
 
 type Account struct {
-	Grant                          mailauth.Grant `json:",omitzero"`
+	Grant                          oauth.Grant `json:",omitzero"`
 	ID, Name, Email                string
 	Incoming, Outgoing             Endpoint
 	IMAPCredential, SMTPCredential string
@@ -59,11 +59,11 @@ const (
 )
 
 // Protocol identifies a mailbox backend. OAuth alone does not imply a REST API.
-type Protocol = mailauth.Protocol
+type Protocol = oauth.Protocol
 
 const (
-	IMAP  = mailauth.IMAP
-	Gmail = mailauth.Gmail
+	IMAP  = oauth.IMAP
+	Gmail = oauth.Gmail
 )
 
 func (a Account) Protocol() Protocol {
@@ -112,7 +112,7 @@ func (a Account) CacheLimitBytes() int64 {
 }
 
 type Identity struct {
-	Grant                      mailauth.Grant `json:",omitzero"`
+	Grant                      oauth.Grant `json:",omitzero"`
 	Credential                 string
 	SentFolder                 string
 	ServerSaves                bool

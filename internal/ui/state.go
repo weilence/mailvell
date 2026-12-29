@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 const (
@@ -343,7 +343,7 @@ type SyncStatus struct {
 }
 
 func (s *State) AccountStatus(ac account.Account) *ui.Signal[SyncStatus] {
-	key := mailcache.Scope(ac)
+	key := storage.Scope(ac)
 	if s.accountStatus == nil {
 		s.accountStatus = make(map[string]*ui.Signal[SyncStatus])
 	}

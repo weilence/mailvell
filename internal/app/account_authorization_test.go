@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/oauthmock"
 )
@@ -39,11 +39,11 @@ func TestSaveProtocolAndRefreshCredentials(t *testing.T) {
 	transport := http.DefaultTransport
 	http.DefaultTransport = accountTransport{transport}
 	defer func() { http.DefaultTransport = transport }()
-	p, err := account.OAuthPresetFor(mailauth.Google, account.IMAP, "test@example.org")
+	p, err := account.OAuthPresetFor(oauth.Google, account.IMAP, "test@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := account.Account{ID: "one", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true, Grant: mailauth.Grant{ID: "old", Provider: mailauth.Google, Protocol: account.IMAP}}
+	ac := account.Account{ID: "one", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true, Grant: oauth.Grant{ID: "old", Provider: oauth.Google, Protocol: account.IMAP}}
 	keys := testKeyring{ac.Grant.Key(): "old"}
 	store := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	cfg := mc.Config{Accounts: []account.Account{ac}}
@@ -98,7 +98,7 @@ func TestSaveProtocolAndRefreshCredentials(t *testing.T) {
 		t.Fatal(err, editor.Texts())
 	}
 	current := saved.Accounts[0]
-	a.noteGrantFailure(current, current, mailauth.ErrReauthorize)
+	a.noteGrantFailure(current, current, oauth.ErrReauthorize)
 	editor.Frame()
 	if !editor.HasText("授权失效") {
 		t.Fatal(editor.Texts())

@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
@@ -23,13 +23,13 @@ func TestCopyOriginalMIME(t *testing.T) {
 			selected = mail.Summary{UID: 2, Validity: 3, Subject: "Re: Original", Parent: "root", MessageID: "reply", Seen: true, Cached: true}
 			items = []mail.Summary{selected, item}
 		}
-		disk, err := mailcache.Open(t.TempDir())
+		disk, err := storage.Open(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer disk.Close()
 		ctx := t.Context()
-		if err = disk.StorePage(ctx, ac, "INBOX", mailcache.Page{Items: items}, true); err != nil {
+		if err = disk.StorePage(ctx, ac, "INBOX", storage.Page{Items: items}, true); err != nil {
 			t.Fatal(err)
 		}
 		if err = disk.PutBody(ctx, ac, "INBOX", item, []byte(original)); err != nil {

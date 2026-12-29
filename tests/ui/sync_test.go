@@ -12,9 +12,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/app"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
@@ -26,7 +26,7 @@ type syncEnv struct {
 	opts app.HeadlessOptions
 	tt   *ui.Tester
 	ac   account.Account
-	disk *mailcache.Cache
+	disk *storage.Cache
 }
 
 func mockPolicy() mailsync.Policy {
@@ -70,7 +70,7 @@ func newSyncEnvWithOptions(t *testing.T, options imapmock.Options, prefetch bool
 		Outgoing:    account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"},
 		OfflineDays: &days,
 	}
-	disk, err := mailcache.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

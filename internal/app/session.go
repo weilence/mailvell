@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -42,7 +42,7 @@ func (a *app) prepareSession() {
 	}
 	scopes := map[string]bool{}
 	for _, ac := range a.Config.Peek().Accounts {
-		scopes[mailcache.Scope(ac)] = true
+		scopes[storage.Scope(ac)] = true
 	}
 	a.FolderOrders.Set(saved.Orders)
 	for _, branch := range saved.Branches {
@@ -54,7 +54,7 @@ func (a *app) prepareSession() {
 		if expanded, ok := saved.Sidebar[ac.ID]; ok {
 			a.Expanded[ac.ID] = ui.NewSignal(expanded)
 		}
-		if a.Startup.Peek() == view.OpenInbox || a.disk == nil || saved.Scope != mailcache.Scope(ac) {
+		if a.Startup.Peek() == view.OpenInbox || a.disk == nil || saved.Scope != storage.Scope(ac) {
 			continue
 		}
 		folders := a.directories[ac.ID]
@@ -97,7 +97,7 @@ func (a *app) restoreReading(host *ui.Context, finish func()) {
 		}
 		host.Post(func() {
 			current := a.Box.Peek()
-			sameFolder := current.Folder == b.Folder && mailcache.Scope(current.Account) == mailcache.Scope(b.Account)
+			sameFolder := current.Folder == b.Folder && storage.Scope(current.Account) == storage.Scope(b.Account)
 			unchanged := a.serial == id && a.folderRevision[[2]string{b.Account.ID, b.Folder}] == revision
 			if a.Restoring.Peek() && sameFolder && unchanged && a.Search.Peek() == nil && a.Chosen.Peek().UID == 0 {
 				b.Account, b.Folders = current.Account, current.Folders
@@ -131,7 +131,7 @@ func (a *app) sessionSnapshot() sessionState {
 	if b.Account.ID == "" {
 		return saved
 	}
-	saved.Scope, saved.Folder = mailcache.Scope(b.Account), b.Folder
+	saved.Scope, saved.Folder = storage.Scope(b.Account), b.Folder
 	r := &saved.Reading
 	belongs := func(k key) bool { return k.Box == b.Account.ID && k.Folder == b.Folder && k.UID != 0 }
 	if p := a.ListPosition.Get(); belongs(p.Key) {

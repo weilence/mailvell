@@ -12,10 +12,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	acct "github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/drafts"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/drafts"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func draftTestConfig() (mc.Config, acct.Account, acct.Identity) {
@@ -31,9 +31,9 @@ func draftTestConfig() (mc.Config, acct.Account, acct.Identity) {
 	return mc.Config{Accounts: []acct.Account{ac}, Identities: []acct.Identity{alias}}, ac, alias
 }
 
-func openDraftTestApp(t *testing.T, dir string, cfg mc.Config) (*app, *mailcache.Cache) {
+func openDraftTestApp(t *testing.T, dir string, cfg mc.Config) (*app, *storage.Cache) {
 	t.Helper()
-	disk, err := mailcache.Open(dir)
+	disk, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestDraftAutosaveRestartAndDiscard(t *testing.T) {
 	attachments := []mail.Attachment{{Name: "预算表.txt", Data: []byte("synthetic attachment bytes")}}
 	c1.Attachments.Set(&attachments)
 	advanceDraftSave(ct1)
-	var saved mailcache.Draft
+	var saved storage.Draft
 	waitUI(t, ct1, "autosave should persist the draft", func() bool {
 		drafts, err := disk1.Drafts(context.Background(), "")
 		if err != nil || len(drafts) != 1 {
@@ -202,7 +202,7 @@ func TestDraftSendFailureKeepsAndSuccessDeletes(t *testing.T) {
 	attachments := []mail.Attachment{{Name: "resume.bin", Data: []byte{0, 1, 2, 3}}}
 	c1.Attachments.Set(&attachments)
 	advanceDraftSave(ct1)
-	var saved mailcache.Draft
+	var saved storage.Draft
 	waitUI(t, ct1, "draft should be saved before send", func() bool {
 		drafts, err := disk1.Drafts(context.Background(), "")
 		if err != nil || len(drafts) != 1 {
@@ -421,7 +421,7 @@ func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 	var once sync.Once
 	var blocked atomic.Bool
 	release := make(chan struct{})
-	a.saveDraft = func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+	a.saveDraft = func(ctx context.Context, d storage.Draft) (storage.Draft, error) {
 		once.Do(func() {
 			blocked.Store(true)
 			<-release
@@ -450,7 +450,7 @@ func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 	var once2 sync.Once
 	var blocked2 atomic.Bool
 	release2 := make(chan struct{})
-	a.saveDraft = func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+	a.saveDraft = func(ctx context.Context, d storage.Draft) (storage.Draft, error) {
 		once2.Do(func() {
 			blocked2.Store(true)
 			<-release2
@@ -484,7 +484,7 @@ func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 func TestReplyDraftRestoresStandalone(t *testing.T) {
 	dir := t.TempDir()
 	a1, tt1, h, _, _, _ := inlineReplyFixture(t)
-	disk1, err := mailcache.Open(dir)
+	disk1, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 	click(ct1, "正文")
 	ct1.Type("独立回复草稿正文")
 	advanceDraftSave(ct1)
-	var saved mailcache.Draft
+	var saved storage.Draft
 	waitUI(t, ct1, "reply should autosave as a local draft", func() bool {
 		drafts, err := disk1.Drafts(context.Background(), "")
 		if err != nil || len(drafts) != 1 {
@@ -532,7 +532,7 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 
 	cfg := *a1.Config.Peek()
 	a2 := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	disk2, err := mailcache.Open(dir)
+	disk2, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +583,7 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 	}
 }
 
-func seedLocalDraft(t *testing.T, disk *mailcache.Cache, cfg mc.Config, accountID, senderID, mode string) mailcache.Draft {
+func seedLocalDraft(t *testing.T, disk *storage.Cache, cfg mc.Config, accountID, senderID, mode string) storage.Draft {
 	t.Helper()
 	ac, ok := cfg.AccountByID(accountID)
 	if !ok {
@@ -600,7 +600,7 @@ func seedLocalDraft(t *testing.T, disk *mailcache.Cache, cfg mc.Config, accountI
 	if !found {
 		t.Fatalf("missing seed sender %s", senderID)
 	}
-	saved, err := disk.SaveDraft(context.Background(), mailcache.Draft{
+	saved, err := disk.SaveDraft(context.Background(), storage.Draft{
 		AccountID: ac.ID, SenderID: sender.ID,
 		AccountSignature: drafts.AccountSignature(ac), SenderSignature: drafts.SenderSignature(sender),
 		Mode: mode, To: "friend@example.org", Cc: "team@example.org", Bcc: "hidden@example.org",
@@ -617,7 +617,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("deleted sender requires a new choice", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := mailcache.Open(dir)
+		seedDisk, err := storage.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -679,7 +679,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("modified sender requires a new choice", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := mailcache.Open(dir)
+		seedDisk, err := storage.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -724,7 +724,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("deleted account can reselect another account", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := mailcache.Open(dir)
+		seedDisk, err := storage.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -790,7 +790,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("modified account requires a new choice", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := mailcache.Open(dir)
+		seedDisk, err := storage.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -835,7 +835,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("deleted account with no accounts left", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := mailcache.Open(dir)
+		seedDisk, err := storage.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

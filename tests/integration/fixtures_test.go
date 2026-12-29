@@ -9,8 +9,8 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/smtpmock"
@@ -18,15 +18,15 @@ import (
 
 // withOperations recreates the queue and disk handles on each call. Only the
 // loopback server and the test's temporary directory survive a restart.
-func withOperations(t *testing.T, dir string, ac account.Account, client mc.Client, run func(*mailcache.Cache, *operations.Service)) {
+func withOperations(t *testing.T, dir string, ac account.Account, client mc.Client, run func(*storage.Cache, *operations.Service)) {
 	t.Helper()
-	disk, err := mailcache.Open(dir)
+	disk, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := operations.New(operations.Options{
 		Config: mc.Config{Accounts: []account.Account{ac}},
-		Cache:  func() *mailcache.Cache { return disk },
+		Cache:  func() *storage.Cache { return disk },
 		Client: func() mc.Client { return client },
 	})
 	defer func() {

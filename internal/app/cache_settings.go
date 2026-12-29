@@ -1,8 +1,8 @@
 package app
 
 import (
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 // cacheLimits maps each configured account's cache scope to its effective
@@ -10,7 +10,7 @@ import (
 func cacheLimits(cfg mc.Config) map[string]int64 {
 	limits := make(map[string]int64, len(cfg.Accounts))
 	for _, ac := range cfg.Accounts {
-		limits[mailcache.Scope(ac)] = ac.CacheLimitBytes()
+		limits[storage.Scope(ac)] = ac.CacheLimitBytes()
 	}
 	return limits
 }

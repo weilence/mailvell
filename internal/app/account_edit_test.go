@@ -10,10 +10,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailauth"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func TestQuickSetupDuplicate(t *testing.T) {
@@ -467,13 +467,13 @@ func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 
 			t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "")
-			ac := account.Account{ID: "saved", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: account.Gmail, ID: "grant"}}
+			ac := account.Account{ID: "saved", Email: "test@example.org", Grant: oauth.Grant{Provider: oauth.Google, Protocol: account.Gmail, ID: "grant"}}
 			a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []account.Account{ac}})
 			defer a.stopSync()
 			if kind == "memory archive" {
 				a.delivery.RecordArchiveFailure("", ac, ac.DefaultSender(), []byte("synthetic"))
 			} else {
-				disk, err := mailcache.Open(t.TempDir())
+				disk, err := storage.Open(t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -484,7 +484,7 @@ func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					op, err := disk.EnqueueOperation(t.Context(), ac, "INBOX", mail.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
+					op, err := disk.EnqueueOperation(t.Context(), ac, "INBOX", mail.Summary{UID: 1, Validity: 1}, storage.ActionSeen, "true")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -574,11 +574,11 @@ func TestUpgradeAndRetainedAccountEdits(t *testing.T) {
 }
 
 func TestOAuthSavedAccountEditor(t *testing.T) {
-	p, err := account.OAuthPreset(mailauth.Outlook, "user@example.org")
+	p, err := account.OAuthPreset(oauth.Outlook, "user@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := account.Account{ID: "saved", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: mailauth.Grant{Provider: mailauth.Outlook, ID: "test"}}
+	ac := account.Account{ID: "saved", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: oauth.Grant{Provider: oauth.Outlook, ID: "test"}}
 	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []account.Account{ac}})
 	defer a.stopSync()
 	h := installTestWindows(t, a)

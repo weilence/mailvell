@@ -15,15 +15,15 @@ import (
 
 	_ "github.com/egoist/mygo/plugins/automation"
 	"github.com/weilence/mailvell/internal/app"
-	"github.com/weilence/mailvell/internal/mailcache"
 	"github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "--mailvell-test-desktop" {
 		root := os.Args[2]
 		store, err := mailcore.DefaultStore()
-		cache, cacheErr := mailcache.DefaultDir()
+		cache, cacheErr := storage.DefaultDir()
 		// Fail closed if the OS ignored the isolated profile. Never launch with
 		// existing accounts or use the desktop user's system keyring.
 		for _, path := range []string{store.Path, cache} {

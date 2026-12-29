@@ -17,8 +17,8 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	view "github.com/weilence/mailvell/internal/ui"
 )
@@ -31,9 +31,9 @@ func cacheTestAccount() account.Account {
 	}
 }
 
-func seedCachedBody(t *testing.T, disk *mailcache.Cache, ac account.Account, folder string, s mail.Summary, raw []byte) {
+func seedCachedBody(t *testing.T, disk *storage.Cache, ac account.Account, folder string, s mail.Summary, raw []byte) {
 	t.Helper()
-	if err := disk.StorePage(t.Context(), ac, folder, mailcache.Page{Items: []mail.Summary{s}}, true); err != nil {
+	if err := disk.StorePage(t.Context(), ac, folder, storage.Page{Items: []mail.Summary{s}}, true); err != nil {
 		t.Fatal(err)
 	}
 	if raw != nil {
@@ -97,7 +97,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 		t.Fatalf("default cache fields serialized: %s", initial)
 	}
 
-	disk, err := mailcache.Open(filepath.Join(dir, "cache"))
+	disk, err := storage.Open(filepath.Join(dir, "cache"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	disk, err := mailcache.Open(dir)
+	disk, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := mailcache.Open(filepath.Join(dir, "cache"))
+	disk, err := storage.Open(filepath.Join(dir, "cache"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 		items = append([]mail.Summary{{UID: uid, Validity: 9, Subject: subject}}, items...)
 		rawByUID[uid] = largeCacheBody(t, int64(j+1), subject, "CommonNeedle")
 	}
-	if err := disk.StorePage(ctx, work, "INBOX", mailcache.Page{Items: items}, true); err != nil {
+	if err := disk.StorePage(ctx, work, "INBOX", storage.Page{Items: items}, true); err != nil {
 		t.Fatal(err)
 	}
 	for j := len(items) - 1; j >= 0; j-- {
@@ -594,7 +594,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		if err := st.Save(cfg); err != nil {
 			t.Fatal(err)
 		}
-		disk, err := mailcache.Open(filepath.Join(dir, "cache"))
+		disk, err := storage.Open(filepath.Join(dir, "cache"))
 		if err != nil {
 			t.Fatal(err)
 		}

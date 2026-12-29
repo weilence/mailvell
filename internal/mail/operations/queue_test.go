@@ -4,12 +4,12 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/weilence/mailvell/internal/mailcache"
 	"github.com/weilence/mailvell/internal/protocol"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func TestOperationTargetAcrossFolders(t *testing.T) {
-	first := mailcache.Operation{Scope: "a", Folder: "INBOX", Validity: 1, UID: 2}
+	first := storage.Operation{Scope: "a", Folder: "INBOX", Validity: 1, UID: 2}
 	second := first
 	second.Folder = "Archive"
 	if operationTarget(first, false) == operationTarget(second, false) {
@@ -30,7 +30,7 @@ func TestOperationTargetAcrossFolders(t *testing.T) {
 }
 
 func TestQueueFailureReasons(t *testing.T) {
-	op := mailcache.Operation{Folder: "INBOX", Target: "Archive"}
+	op := storage.Operation{Folder: "INBOX", Target: "Archive"}
 	cases := []struct {
 		err  error
 		want string

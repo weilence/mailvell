@@ -7,8 +7,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -147,7 +147,7 @@ func TestUnreadCountsFollowGmailViews(t *testing.T) {
 		b := Mailbox{Folder: "INBOX", Folders: fs}
 		s := mail.Summary{Labels: "INBOX STARRED UNREAD"}
 		if api {
-			b.Account.Grant = mailauth.Grant{ID: "grant", Provider: mailauth.Google}
+			b.Account.Grant = oauth.Grant{ID: "grant", Provider: oauth.Google}
 		} else {
 			s.IMAP = &mail.IMAPLocation{Views: []string{"INBOX", "ALL", "STARRED"}}
 		}

@@ -9,8 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailsync"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 

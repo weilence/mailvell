@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/weilence/mailvell/internal/mailhtml"
+	"github.com/weilence/mailvell/internal/mail/html"
 )
 
 type plainBlock struct {

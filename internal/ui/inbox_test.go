@@ -6,17 +6,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
-	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
-
 	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailauth"
-
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
 )
 
 func TestNativeThreadsAndExplicitSearch(t *testing.T) {
-	ac := acct.Account{ID: "one", Grant: mailauth.Grant{ID: "test", Provider: mailauth.Google}}
+	ac := acct.Account{ID: "one", Grant: oauth.Grant{ID: "test", Provider: oauth.Google}}
 	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{
 		{UID: 1, Validity: 1, RemoteThread: "a", Subject: "First"},
 		{UID: 2, Validity: 1, RemoteThread: "a", Subject: "Second", MessageID: "parent"},
@@ -323,7 +321,7 @@ func TestCompactSidebarRowsKeepTheirBackgroundOnHover(t *testing.T) {
 
 func TestSidebarOnlyCallsAttentionToFailures(t *testing.T) {
 	active := acct.Account{ID: "one", Name: "工作"}
-	other := acct.Account{ID: "two", Name: "个人", Grant: mailauth.Grant{ID: "grant", Provider: mailauth.Google}}
+	other := acct.Account{ID: "two", Name: "个人", Grant: oauth.Grant{ID: "grant", Provider: oauth.Google}}
 	state := NewState(&mc.Config{Accounts: []acct.Account{active, other}}, &Mailbox{Account: active, Folder: "INBOX"})
 	var opened string
 	v := NewView(state, Actions{OpenAccounts: func(id string) { opened = id }})

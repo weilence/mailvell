@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/protocol"
 	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
 	"github.com/weilence/mailvell/internal/testutil"
@@ -26,11 +26,11 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	keys := testutil.Secrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "mail@example.org"
-	p, err := account.OAuthPreset(mailauth.Google, email)
+	p, err := account.OAuthPreset(oauth.Google, email)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := account.Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: mailauth.Grant{Provider: mailauth.Google, ID: NewID()}}
+	ac := account.Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: oauth.Grant{Provider: oauth.Google, ID: NewID()}}
 	cfg, err := st.putAccount(Config{}, ac, "", "", "synthetic-refresh")
 	if err != nil {
 		t.Fatal(err)
@@ -81,14 +81,14 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 	a := account.Account{Email: "test@example.org"}
 	cfg := Config{}
 	for _, mode := range []account.Protocol{account.Gmail, account.IMAP, account.Gmail} {
-		p, err := account.OAuthPresetFor(mailauth.Google, mode, a.Email)
+		p, err := account.OAuthPresetFor(oauth.Google, mode, a.Email)
 		if err != nil {
 			t.Fatal(err)
 		}
 		oldID := a.ID
 		previous := a.Grant
 		a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
-		a.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: mode, ID: NewID()}
+		a.Grant = oauth.Grant{Provider: oauth.Google, Protocol: mode, ID: NewID()}
 		if oldID != "" {
 			if _, err := st.PutAccount(cfg, a, "", ""); err == nil {
 				t.Fatal("changed protocol without authorization")
@@ -115,7 +115,7 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 			}
 		}
 	}
-	if _, err := account.OAuthPresetFor(mailauth.Outlook, account.Gmail, a.Email); err == nil {
+	if _, err := account.OAuthPresetFor(oauth.Outlook, account.Gmail, a.Email); err == nil {
 		t.Fatal("incompatible provider")
 	}
 }
@@ -206,12 +206,12 @@ func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := cfg.Accounts[0]
-	if a.UpgradeProvider() != mailauth.Google {
+	if a.UpgradeProvider() != oauth.Google {
 		t.Fatal("missing upgrade")
 	}
-	p, _ = account.OAuthPreset(mailauth.Google, email)
+	p, _ = account.OAuthPreset(oauth.Google, email)
 	a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
-	a.Grant = mailauth.Grant{Provider: mailauth.Google, ID: NewID()}
+	a.Grant = oauth.Grant{Provider: oauth.Google, ID: NewID()}
 	cfg, err = st.putAccount(cfg, a, "", "", "newgrant")
 	if err != nil || len(keys) != 1 || keys[a.Grant.Key()] != "newgrant" || cfg.Accounts[0].ID != a.ID {
 		t.Fatal("upgrade did not replace both credentials", err)

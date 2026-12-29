@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 )
 
 func TestPresets(t *testing.T) {
@@ -39,13 +39,13 @@ func TestPresets(t *testing.T) {
 }
 
 func TestOAuthPresets(t *testing.T) {
-	google, err := OAuthPreset(mailauth.Google, "user@example.org")
+	google, err := OAuthPreset(oauth.Google, "user@example.org")
 	if err != nil || google.Incoming != (Endpoint{}) || google.Outgoing != (Endpoint{}) || !google.ServerSaves {
 		t.Fatal("Google should default to the API", err)
 	}
-	for provider, hosts := range map[mailauth.Provider][2]string{
-		mailauth.Outlook:      {"outlook.office365.com:993", "smtp-mail.outlook.com:587"},
-		mailauth.Microsoft365: {"outlook.office365.com:993", "smtp.office365.com:587"},
+	for provider, hosts := range map[oauth.Provider][2]string{
+		oauth.Outlook:      {"outlook.office365.com:993", "smtp-mail.outlook.com:587"},
+		oauth.Microsoft365: {"outlook.office365.com:993", "smtp.office365.com:587"},
 	} {
 		p, err := OAuthPreset(provider, "user@example.org")
 		if err != nil || p.Incoming.Address() != hosts[0] || p.Outgoing.Address() != hosts[1] || p.Incoming.Security != "TLS" || p.Outgoing.Security != "STARTTLS" {

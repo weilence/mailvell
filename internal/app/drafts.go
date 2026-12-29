@@ -7,9 +7,9 @@ import (
 
 	myui "github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/drafts"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/drafts"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func (a *app) flushOpenDrafts() {
@@ -50,7 +50,7 @@ func recoveryAccountName(ac account.Account) string {
 	return name
 }
 
-func (a *app) buildRecovered(rec mailcache.Draft) *composer {
+func (a *app) buildRecovered(rec storage.Draft) *composer {
 	cfg := *a.Config.Peek()
 	mode := drafts.NormalizeMode(rec.Mode)
 	files := append([]mail.Attachment(nil), rec.Attachments...)

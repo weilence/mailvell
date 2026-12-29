@@ -15,8 +15,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
@@ -238,7 +238,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := mailcache.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

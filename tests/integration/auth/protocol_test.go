@@ -6,25 +6,25 @@ import (
 	"testing"
 
 	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailauth"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	cache, err := mailcache.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cache.Close()
-	api := account.Account{ID: "same", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: account.Gmail, ID: "first"}}
+	api := account.Account{ID: "same", Email: "user@example.org", Grant: oauth.Grant{Provider: oauth.Google, Protocol: account.Gmail, ID: "first"}}
 	standard := api
-	standard.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: account.IMAP, ID: "second"}
+	standard.Grant = oauth.Grant{Provider: oauth.Google, Protocol: account.IMAP, ID: "second"}
 	standard.Incoming = account.Endpoint{Host: "imap.gmail.com", Port: "993", Username: api.Email, Security: "TLS"}
 	store := func(ac account.Account, subject string) {
 		t.Helper()
-		p := mailcache.Page{Validity: 1, Items: []mail.Summary{{UID: 1, Validity: 1, Subject: subject}}}
+		p := storage.Page{Validity: 1, Items: []mail.Summary{{UID: 1, Validity: 1, Subject: subject}}}
 		if ac.Protocol() == account.Gmail {
 			p.Cursor = "1"
 			p.Items[0].RemoteID = "a1"
@@ -54,7 +54,7 @@ func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 
 func TestSwitchRequiresEmptyMailboxQueue(t *testing.T) {
 	ctx := t.Context()
-	cache, err := mailcache.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestSwitchRequiresEmptyMailboxQueue(t *testing.T) {
 		}
 	}
 	check(false)
-	op, err := cache.EnqueueOperation(ctx, a, "INBOX", mail.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
+	op, err := cache.EnqueueOperation(ctx, a, "INBOX", mail.Summary{UID: 1, Validity: 1}, storage.ActionSeen, "true")
 	if err != nil {
 		t.Fatal(err)
 	}

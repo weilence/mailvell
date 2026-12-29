@@ -5,9 +5,9 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailhtml"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -26,9 +26,9 @@ func Run() {
 	a := newApplication(st, cfg, mailhtml.NewView)
 	a.loadLayout()
 	mygo.Theme.SetSource(view.ThemeSource(a.Appearance.Peek()))
-	dir, cacheErr := mailcache.DefaultDir()
+	dir, cacheErr := storage.DefaultDir()
 	if cacheErr == nil {
-		a.disk, cacheErr = mailcache.OpenCurrent(dir)
+		a.disk, cacheErr = storage.OpenCurrent(dir)
 	}
 	if cacheErr != nil {
 		a.diskFailure = true

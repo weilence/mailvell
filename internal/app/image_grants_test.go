@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func TestLoadImagesSurvivesRestart(t *testing.T) {
@@ -15,7 +15,7 @@ func TestLoadImagesSurvivesRestart(t *testing.T) {
 	ac := cacheTestAccount()
 	item := mail.Summary{UID: 1, Validity: 3, Subject: "Pictures", From: "sender@example.org", Seen: true, Cached: true}
 	for _, restart := range []bool{false, true} {
-		disk, err := mailcache.OpenCurrent(dir)
+		disk, err := storage.OpenCurrent(dir)
 		if err != nil {
 			t.Fatal(err)
 		}

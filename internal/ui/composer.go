@@ -19,7 +19,7 @@ type ComposerWindow interface {
 }
 
 // Composer holds the reactive fields and window state of one compose editor.
-// Its local-draft lifecycle belongs to internal/drafts; the application keeps
+// Its local-draft lifecycle belongs to internal/mail/drafts; the application keeps
 // the owning composer record through Owner.
 type Composer struct {
 	Owner any

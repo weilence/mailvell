@@ -5,15 +5,14 @@ import (
 	"strings"
 
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	"github.com/weilence/mailvell/internal/protocol"
-
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func matchesSummaryText(s mail.Summary, query string) bool {
 	for _, field := range []string{s.Subject, s.From, s.To, s.Cc} {
-		if strings.Contains(mailcache.NormalizeSearch(field), query) {
+		if strings.Contains(storage.NormalizeSearch(field), query) {
 			return true
 		}
 	}
@@ -52,7 +51,7 @@ func (a *app) clearSearch() {
 func (a *app) searchChanged(raw string) {
 	a.stopSearch()
 	id := a.searchSerial
-	query := mailcache.NormalizeSearch(raw)
+	query := storage.NormalizeSearch(raw)
 	b := *a.Box.Peek()
 	if query == "" {
 		if a.Search.Peek() != nil {
@@ -84,12 +83,12 @@ func (a *app) searchChanged(raw string) {
 	}
 	ac, folder := b.Account, b.Folder
 	loaded := append([]mail.Summary(nil), b.Items...)
-	scope := mailcache.Scope(ac)
+	scope := storage.Scope(ac)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.searchCancel = cancel
 	a.Search.Set(&searchView{Query: query, Loading: true})
 	go func() {
-		result, err := run(ctx, ac, folder, raw, mailcache.SearchLimit)
+		result, err := run(ctx, ac, folder, raw, storage.SearchLimit)
 		win.Post(func() {
 			if a.searchSerial != id {
 				return
@@ -97,7 +96,7 @@ func (a *app) searchChanged(raw string) {
 			a.searchCancel = nil
 			cancel()
 			cur := a.Box.Peek()
-			if cur.Account.ID != ac.ID || cur.Folder != folder || mailcache.Scope(cur.Account) != scope {
+			if cur.Account.ID != ac.ID || cur.Folder != folder || storage.Scope(cur.Account) != scope {
 				a.Search.Set(nil)
 				return
 			}
@@ -137,7 +136,7 @@ func (a *app) searchRemote(raw string) {
 			}
 			a.searchCancel = nil
 			current := a.Box.Peek()
-			if current.Folder != b.Folder || mailcache.Scope(current.Account) != mailcache.Scope(b.Account) {
+			if current.Folder != b.Folder || storage.Scope(current.Account) != storage.Scope(b.Account) {
 				return
 			}
 			result := &searchView{Query: raw, Remote: true, Items: page.Items, Total: len(page.Items), Truncated: page.More}

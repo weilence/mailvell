@@ -7,19 +7,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/weilence/mailvell/internal/protocol"
-
 	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailauth"
-	"github.com/weilence/mailvell/internal/mailcache"
-	"github.com/weilence/mailvell/internal/mailsync"
-
+	"github.com/weilence/mailvell/internal/mail/sync"
+	"github.com/weilence/mailvell/internal/protocol"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func (a *app) noteGrantFailure(current, source acct.Account, err error) {
-	if current.Grant.ID == "" || current.Grant != source.Grant || (!errors.Is(err, mailauth.ErrReauthorize) && !errors.Is(err, protocol.ErrAuthFailed)) {
+	if current.Grant.ID == "" || current.Grant != source.Grant || (!errors.Is(err, oauth.ErrReauthorize) && !errors.Is(err, protocol.ErrAuthFailed)) {
 		return
 	}
 	a.ExpiredGrants.Add(current.Grant.ID)
@@ -30,7 +28,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 	case mailsync.AccountStatusEvent:
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(e.Account.ID)
-			if !ok || current.Grant != e.Account.Grant || mailcache.Scope(current) != mailcache.Scope(e.Account) {
+			if !ok || current.Grant != e.Account.Grant || storage.Scope(current) != storage.Scope(e.Account) {
 				return
 			}
 			mode := "IMAP 轮询"
@@ -49,7 +47,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		folders := e.Folders
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(ac.ID)
-			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+			if !ok || storage.Scope(current) != storage.Scope(ac) {
 				return
 			}
 			a.applyFolders(current, retainUnread(a.directories[current.ID], folders))
@@ -57,7 +55,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 	case mailsync.UnreadEvent:
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(e.Account.ID)
-			if !ok || mailcache.Scope(current) != mailcache.Scope(e.Account) {
+			if !ok || storage.Scope(current) != storage.Scope(e.Account) {
 				return
 			}
 			a.applyUnread(current, e.Counts)
@@ -69,7 +67,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		}
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(ac.ID)
-			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+			if !ok || storage.Scope(current) != storage.Scope(ac) {
 				return
 			}
 			a.noteGrantFailure(current, ac, err)
@@ -92,7 +90,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		}
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(ac.ID)
-			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+			if !ok || storage.Scope(current) != storage.Scope(ac) {
 				return
 			}
 			a.noteGrantFailure(current, ac, folderListErr)
@@ -129,7 +127,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		}
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(ac.ID)
-			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+			if !ok || storage.Scope(current) != storage.Scope(ac) {
 				return
 			}
 			a.noteGrantFailure(current, ac, err)
@@ -165,7 +163,7 @@ func (a *app) finishRefresh(id uint64) {
 
 func (a *app) applyPrefetch(e mailsync.PrefetchEvent) {
 	current, ok := a.currentAccount(e.Account.ID)
-	if !ok || mailcache.Scope(current) != mailcache.Scope(e.Account) {
+	if !ok || storage.Scope(current) != storage.Scope(e.Account) {
 		return
 	}
 	done := make(map[key]bool, len(e.Done))
@@ -372,7 +370,7 @@ func (a *app) loadLocalFolder(ac acct.Account, folder string) {
 				return
 			}
 			current, ok := application.currentAccount(ac.ID)
-			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
+			if !ok || storage.Scope(current) != storage.Scope(ac) {
 				return
 			}
 			folders := application.directories[ac.ID]

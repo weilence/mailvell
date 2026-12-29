@@ -14,8 +14,8 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
@@ -267,13 +267,13 @@ func TestIncrementalRefresh(t *testing.T) {
 func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 	dir := t.TempDir()
 	ac := account.Account{ID: "local", Email: "user@example.org"}
-	disk, err := mailcache.Open(dir)
+	disk, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for folder, count := range map[string]int{"INBOX": 150, "Archive": 211} {
 		for end := count; end > 0; end -= 100 {
-			page := mailcache.Page{Folders: []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}, More: end > 100 || folder == "Archive"}
+			page := storage.Page{Folders: []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}, More: end > 100 || folder == "Archive"}
 			for i := end; i > max(0, end-100); i-- {
 				page.Items = append(page.Items, mail.Summary{UID: mail.LocalID(i), Validity: 3, Subject: fmt.Sprintf("%s %d", folder, i)})
 			}

@@ -11,10 +11,9 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
-	"github.com/weilence/mailvell/internal/protocol"
-
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 // Options supplies the dynamic dependencies of the offline queue. Cache and Client
@@ -22,7 +21,7 @@ import (
 // authenticated client configuration changes. Events are plain typed values;
 // consumers marshal them to whatever UI or logging thread they use.
 type Options struct {
-	Cache  func() *mailcache.Cache
+	Cache  func() *storage.Cache
 	Client func() mc.Client
 	Config mc.Config
 	Events func(QueueStateEvent)
@@ -30,7 +29,7 @@ type Options struct {
 
 // Service serializes offline operation replay with folder synchronization.
 type Service struct {
-	cache  func() *mailcache.Cache
+	cache  func() *storage.Cache
 	client func() mc.Client
 	events func(QueueStateEvent)
 	cfg    atomic.Pointer[mc.Config]
@@ -64,7 +63,7 @@ func (s *Service) configNow() *mc.Config {
 	return s.cfg.Load()
 }
 
-func (s *Service) cacheNow() *mailcache.Cache {
+func (s *Service) cacheNow() *storage.Cache {
 	if s == nil || s.cache == nil {
 		return nil
 	}
@@ -229,7 +228,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			blocked[target] = "账户已被删除，无法同步此操作"
 			continue
 		}
-		if mailcache.Scope(ac) != op.Scope {
+		if storage.Scope(ac) != op.Scope {
 			if err := cache.FailOperation(ctx, op, "邮箱服务器或登录名已变更，无法确认原邮件"); err != nil {
 				result.accountID, result.err = op.AccountID, err
 				return result
@@ -281,29 +280,29 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 	return result
 }
 
-func (s *Service) applyOperation(ctx context.Context, ac account.Account, op mailcache.Operation) error {
+func (s *Service) applyOperation(ctx context.Context, ac account.Account, op storage.Operation) error {
 	x := mail.Summary{UID: op.UID, Validity: op.Validity, RemoteID: op.IMAPRemote}
 	switch op.Action {
-	case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
+	case storage.ActionAddLabel, storage.ActionRemoveLabel:
 		editor, ok := s.clientNow().Backend(ac).(protocol.LabelEditor)
 		if !ok {
 			return &protocol.PermanentError{Err: protocol.ErrInvalidTarget}
 		}
-		return editor.SetLabel(ctx, x, op.Target, op.Action == mailcache.ActionAddLabel)
-	case mailcache.ActionSeen:
+		return editor.SetLabel(ctx, x, op.Target, op.Action == storage.ActionAddLabel)
+	case storage.ActionSeen:
 		seen, err := strconv.ParseBool(op.Target)
 		if err != nil {
 			return &protocol.PermanentError{Err: fmt.Errorf("已读状态目标无效：%q", op.Target)}
 		}
 		return s.clientNow().SetSeen(ctx, ac, op.Folder, x, seen)
-	case mailcache.ActionMove:
+	case storage.ActionMove:
 		return s.clientNow().Move(ctx, ac, op.Folder, x, op.Target)
 	default:
 		return &protocol.PermanentError{Err: fmt.Errorf("无法识别的待同步操作：%s", op.Action)}
 	}
 }
 
-func queueFailureReason(err error, op mailcache.Operation) string {
+func queueFailureReason(err error, op storage.Operation) string {
 	switch {
 	case errors.Is(err, protocol.ErrMailboxChanged):
 		return fmt.Sprintf("文件夹「%s」已更新（UIDVALIDITY 已变化），请刷新后重试", op.Folder)
@@ -330,7 +329,7 @@ type queueTarget struct {
 	remote   string
 }
 
-func operationTarget(op mailcache.Operation, gmailAPI bool) queueTarget {
+func operationTarget(op storage.Operation, gmailAPI bool) queueTarget {
 	// A Gmail message may be edited through several labels. The IMAP
 	// extension stores its provider ID; the API uses a shared local key.
 	if op.IMAPRemote != "" {

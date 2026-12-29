@@ -7,7 +7,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func (a *app) read(k key) {
@@ -64,7 +64,7 @@ func (a *app) read(k key) {
 				var snapshot operations.Snapshot
 				queued := false
 				if !s.Seen {
-					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
+					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, storage.ActionSeen, "true"); err != nil {
 						status = "已从本地读取，已读状态保存失败 · " + err.Error()
 					} else {
 						m.Summary.Seen = true
@@ -101,7 +101,7 @@ func (a *app) read(k key) {
 			if err = save(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
 				m.Summary.Cached = true
 				if !s.Seen {
-					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
+					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, storage.ActionSeen, "true"); err != nil {
 						status = "邮件已打开，已读状态保存失败 · " + err.Error()
 					} else {
 						m.Summary.Seen = true

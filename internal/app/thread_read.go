@@ -10,7 +10,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 // loadThread reads the other bodies for a thread without marking
@@ -44,7 +44,7 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 			k := key{Box: account.ID, Folder: folder, Validity: item.Validity, UID: uint32(item.UID)}
 			window.Post(func() {
 				current := a.Box.Peek()
-				if parent.Err() != nil || current.Folder != folder || mailcache.Scope(current.Account) != mailcache.Scope(account) {
+				if parent.Err() != nil || current.Folder != folder || storage.Scope(current.Account) != storage.Scope(account) {
 					return
 				}
 				i := current.Find(k)
@@ -125,13 +125,13 @@ func (a *app) threadSeen(k key) {
 	a.warmReads.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		err := queue.Enqueue(ctx, ac, folder, item, mailcache.ActionSeen, "true")
+		err := queue.Enqueue(ctx, ac, folder, item, storage.ActionSeen, "true")
 		if err == nil {
 			queue.Kick()
 		}
 		window.Post(func() {
 			next := *a.Box.Peek()
-			if mailcache.Scope(next.Account) != mailcache.Scope(ac) {
+			if storage.Scope(next.Account) != storage.Scope(ac) {
 				return
 			}
 			if err != nil {

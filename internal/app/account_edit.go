@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	acct "github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -183,7 +183,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 // longer belong to it.
 func (a *app) applyAccountEdit(oldCfg mc.Config, item acct.Account, warning *mc.CleanupError) {
 	old, had := oldCfg.AccountByID(item.ID)
-	scopeChanged := !had || mailcache.Scope(old) != mailcache.Scope(item)
+	scopeChanged := !had || storage.Scope(old) != storage.Scope(item)
 	a.SettingsID.Set(item.ID)
 	if scopeChanged {
 		for key := range a.cache {

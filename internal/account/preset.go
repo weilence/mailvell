@@ -4,11 +4,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 )
 
 type Preset struct {
-	Browser            mailauth.Provider
+	Browser            oauth.Provider
 	BrowserOnly        bool
 	Provider, Hint     string
 	Incoming, Outgoing Endpoint
@@ -35,11 +35,11 @@ func LookupPreset(address string) (Preset, bool) {
 		p.Provider = "QQ 邮箱"
 		p.Hint = "在 QQ 邮箱网页版的账户与安全设置中开启 IMAP/SMTP 服务，使用生成的授权码。"
 	case "outlook.com", "hotmail.com", "live.com", "msn.com":
-		oauth, err := OAuthPreset(mailauth.Outlook, email)
+		oauth, err := OAuthPreset(oauth.Outlook, email)
 		oauth.Hint = "请使用 Outlook.com 登录，并在网页版设置中开启 IMAP。"
 		return oauth, err == nil
 	case "gmail.com", "googlemail.com":
-		p.Browser = mailauth.Google
+		p.Browser = oauth.Google
 		p.Provider = "Gmail"
 		host = "gmail.com"
 		p.ServerSaves = true
@@ -65,11 +65,11 @@ func LookupPreset(address string) (Preset, bool) {
 
 // OAuthPreset also supports custom domains when the user explicitly chooses
 // Google Workspace or Microsoft 365. Never derive a token destination from MX.
-func OAuthPreset(p mailauth.Provider, email string) (Preset, error) {
+func OAuthPreset(p oauth.Provider, email string) (Preset, error) {
 	return OAuthPresetFor(p, p.DefaultProtocol(), email)
 }
 
-func OAuthPresetFor(p mailauth.Provider, protocol Protocol, email string) (Preset, error) {
+func OAuthPresetFor(p oauth.Provider, protocol Protocol, email string) (Preset, error) {
 	if !p.Supports(protocol) {
 		return Preset{}, errors.New("服务商不支持此连接方式")
 	}
@@ -83,7 +83,7 @@ func OAuthPresetFor(p mailauth.Provider, protocol Protocol, email string) (Prese
 		ServerSaves: true,
 	}
 	switch p {
-	case mailauth.Google:
+	case oauth.Google:
 		if protocol == IMAP {
 			preset.Provider = "Google"
 			preset.Incoming.Host = "imap.gmail.com"
@@ -91,10 +91,10 @@ func OAuthPresetFor(p mailauth.Provider, protocol Protocol, email string) (Prese
 			return preset, nil
 		}
 		return Preset{Provider: "Google", Browser: p, BrowserOnly: true, ServerSaves: true}, nil
-	case mailauth.Outlook:
+	case oauth.Outlook:
 		preset.Provider = "Outlook.com"
 		preset.Outgoing.Host = "smtp-mail.outlook.com"
-	case mailauth.Microsoft365:
+	case oauth.Microsoft365:
 		preset.Provider = "Microsoft 365"
 	default:
 		return Preset{}, errors.New("不支持的邮箱授权服务")
@@ -104,16 +104,16 @@ func OAuthPresetFor(p mailauth.Provider, protocol Protocol, email string) (Prese
 
 // UpgradeProvider only offers password replacement for matching default
 // servers. A custom SMTP relay must not be silently replaced.
-func (a Account) UpgradeProvider() mailauth.Provider {
+func (a Account) UpgradeProvider() oauth.Provider {
 	if a.ID == "" || a.Grant.ID != "" {
 		return ""
 	}
-	for _, provider := range []mailauth.Provider{mailauth.Google, mailauth.Outlook, mailauth.Microsoft365} {
+	for _, provider := range []oauth.Provider{oauth.Google, oauth.Outlook, oauth.Microsoft365} {
 		p, err := OAuthPresetFor(provider, IMAP, a.Email)
 		if err != nil || a.Incoming != p.Incoming {
 			continue
 		}
-		if provider == mailauth.Google && a.Outgoing.Security == "TLS" {
+		if provider == oauth.Google && a.Outgoing.Security == "TLS" {
 			p.Outgoing.Security = "TLS"
 			p.Outgoing.Port = "465"
 		}

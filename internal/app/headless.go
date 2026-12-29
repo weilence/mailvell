@@ -5,9 +5,9 @@ import (
 	"slices"
 
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -19,7 +19,7 @@ func newApp(st mc.Store, c mc.Config) *app { return newApplication(st, c, nil) }
 type HeadlessOptions struct {
 	Store       mc.Store
 	Config      mc.Config
-	Cache       *mailcache.Cache
+	Cache       *storage.Cache
 	Roots       *x509.CertPool
 	Policy      *mailsync.Policy
 	DisableSync bool

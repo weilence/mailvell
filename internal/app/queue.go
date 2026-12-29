@@ -8,10 +8,9 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mailcache"
-	"github.com/weilence/mailvell/internal/protocol"
-
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func (a *app) updateConfig(next mc.Config) {
@@ -22,7 +21,7 @@ func (a *app) updateConfig(next mc.Config) {
 	if a.RefreshRequest.Peek() != 0 {
 		current := a.Box.Peek().Account
 		if updated, ok := next.AccountByID(current.ID); !ok ||
-			current.Grant != updated.Grant || mailcache.Scope(current) != mailcache.Scope(updated) {
+			current.Grant != updated.Grant || storage.Scope(current) != storage.Scope(updated) {
 			a.RefreshRequest.Set(0)
 		}
 	}
@@ -144,7 +143,7 @@ func (a *app) setSeen(target key, seen bool) {
 	if !ok || s.Seen == seen {
 		return
 	}
-	a.queueMutation(b, s, mailcache.ActionSeen, strconv.FormatBool(seen), seen)
+	a.queueMutation(b, s, storage.ActionSeen, strconv.FormatBool(seen), seen)
 }
 
 func (a *app) toggleSeen(target key) {
@@ -167,9 +166,9 @@ func (a *app) setLabel(k key, label string, enabled bool) {
 	if !ok || s.HasLabel(label) == enabled {
 		return
 	}
-	action := mailcache.ActionAddLabel
+	action := storage.ActionAddLabel
 	if !enabled {
-		action = mailcache.ActionRemoveLabel
+		action = storage.ActionRemoveLabel
 	}
 	a.queueMutation(b, s, action, label, false)
 }
@@ -218,7 +217,7 @@ func (a *app) queueMove(target key, dest string) {
 	if !ok {
 		return
 	}
-	a.queueMutation(b, s, mailcache.ActionMove, dest, false)
+	a.queueMutation(b, s, storage.ActionMove, dest, false)
 }
 
 func (a *app) queueMutation(b mailbox, s mail.Summary, action, target string, seen bool) {
@@ -265,10 +264,10 @@ func (a *app) queueMutation(b mailbox, s mail.Summary, action, target string, se
 				before = next.Items[at]
 			}
 			switch action {
-			case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
-				s.SetLabel(target, action == mailcache.ActionAddLabel)
+			case storage.ActionAddLabel, storage.ActionRemoveLabel:
+				s.SetLabel(target, action == storage.ActionAddLabel)
 				boxChanged = next.AdjustUnread(before, s, b.Folder)
-				if action == mailcache.ActionRemoveLabel && target == b.Folder {
+				if action == storage.ActionRemoveLabel && target == b.Folder {
 					if at >= 0 {
 						next.Items = append([]mail.Summary(nil), next.Items...)
 						next.Items = append(next.Items[:at], next.Items[at+1:]...)
@@ -283,9 +282,9 @@ func (a *app) queueMutation(b mailbox, s mail.Summary, action, target string, se
 					break
 				}
 				publishLabels()
-			case mailcache.ActionSeen:
+			case storage.ActionSeen:
 				boxChanged = a.applySeen(&next, k, before, seen)
-			case mailcache.ActionMove:
+			case storage.ActionMove:
 				stays := s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == account.Gmail && s.ApplyGmailMove(b.Folder, target)
 				boxChanged = next.AdjustUnread(before, s, target)
 				if stays {

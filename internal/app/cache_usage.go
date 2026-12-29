@@ -6,7 +6,7 @@ import (
 
 	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -108,9 +108,9 @@ func (a *app) refreshCachedAccount(ac acct.Account) {
 
 // mergeCachedFlags applies the cached markers read after trimming to the
 // currently displayed folder, leaving everything else in place.
-func (a *app) mergeCachedFlags(account acct.Account, folder string, page mailcache.Page) {
+func (a *app) mergeCachedFlags(account acct.Account, folder string, page storage.Page) {
 	cur := a.Box.Peek()
-	if cur == nil || cur.Account.ID != account.ID || cur.Folder != folder || mailcache.Scope(cur.Account) != mailcache.Scope(account) {
+	if cur == nil || cur.Account.ID != account.ID || cur.Folder != folder || storage.Scope(cur.Account) != storage.Scope(account) {
 		return
 	}
 	cached := make(map[key]mail.Summary, len(page.Items))

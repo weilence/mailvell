@@ -7,20 +7,20 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 // Service coordinates submission and sent-copy archival. The application
 // supplies the current cache and client after startup.
 type Service struct {
-	cache     func() *mailcache.Cache
+	cache     func() *storage.Cache
 	client    func() mc.Client
 	pendingMu sync.Mutex
 	pending   []*PendingArchive
 }
 
-func New(cache func() *mailcache.Cache, client func() mc.Client) *Service {
+func New(cache func() *storage.Cache, client func() mc.Client) *Service {
 	return &Service{cache: cache, client: client}
 }
 
@@ -174,7 +174,7 @@ func (s *Service) RetryArchive(ctx context.Context, cfg mc.Config) error {
 		return nil
 	}
 	ac, ok := cfg.AccountByID(target.Account.ID)
-	if !ok || !mailcache.SameSentMailbox(target.Account, ac) {
+	if !ok || !storage.SameSentMailbox(target.Account, ac) {
 		return errors.New("原邮箱已删除或变更，请恢复原邮箱设置后重试归档")
 	}
 	i, ok := cfg.SenderByID(ac, target.Identity.ID)

@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 )
 
 // Connection holds the dependencies shared by the mailbox transports.
 type Connection struct {
 	IDs     RemoteIDs
-	OAuth   *mailauth.Manager
+	OAuth   *oauth.Manager
 	Secrets account.SecretStore
 	Roots   *x509.CertPool
 }
@@ -24,11 +24,11 @@ type Login struct {
 	OAuth  bool
 }
 
-func (c Connection) Credentials(ctx context.Context, g mailauth.Grant, ep account.Endpoint, incoming bool, key string) (Login, error) {
+func (c Connection) Credentials(ctx context.Context, g oauth.Grant, ep account.Endpoint, incoming bool, key string) (Login, error) {
 	if g.Backend() != account.IMAP {
 		return Login{}, errors.New("Google 授权仅用于 Gmail API")
 	}
-	if g == (mailauth.Grant{}) {
+	if g == (oauth.Grant{}) {
 		secret, err := c.Secrets.Get(key)
 		return Login{Secret: secret}, err
 	}

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -18,7 +18,7 @@ func TestFolderHierarchySurvivesCacheRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	cache, err := mailcache.Open(dir)
+	cache, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestFolderHierarchySurvivesCacheRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache, err = mailcache.Open(dir)
+	cache, err = storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

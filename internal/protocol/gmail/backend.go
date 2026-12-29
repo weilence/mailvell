@@ -15,11 +15,10 @@ import (
 	"sync"
 	"time"
 
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
-	"github.com/weilence/mailvell/internal/mailauth"
-
-	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/protocol"
 )
 
@@ -53,7 +52,7 @@ func Verify(ctx context.Context, email, token string) error {
 }
 
 func (g *gmailBackend) request(ctx context.Context, path string, q url.Values, in, out any) error {
-	if g.account.Grant.Provider != mailauth.Google || g.account.Protocol() != acct.Gmail {
+	if g.account.Grant.Provider != oauth.Google || g.account.Protocol() != acct.Gmail {
 		return errors.New("Gmail API 需要对应的 Google 授权")
 	}
 	token, err := g.client.OAuth.Access(ctx, g.account.Grant)
@@ -99,7 +98,7 @@ func gmailRequest(ctx context.Context, token, path string, q url.Values, in, out
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case 401:
-		return mailauth.ErrReauthorize
+		return oauth.ErrReauthorize
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		return gmailAccessError(resp.StatusCode, resp.Body)
 	case 404:

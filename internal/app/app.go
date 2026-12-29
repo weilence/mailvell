@@ -9,14 +9,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/delivery"
+	"github.com/weilence/mailvell/internal/mail/drafts"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mailauth"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -26,7 +26,7 @@ type app struct {
 	resumeKey key
 
 	directories      map[string][]mail.Folder
-	disk             *mailcache.Cache
+	disk             *storage.Cache
 	diskFailure      bool
 	imageWrites      sync.WaitGroup
 	warmCancel       context.CancelFunc
@@ -36,7 +36,7 @@ type app struct {
 	client           mc.Client
 	searchSerial     int
 	searchCancel     context.CancelFunc
-	searchCache      func(context.Context, account.Account, string, string, int) (mailcache.SearchResult, error)
+	searchCache      func(context.Context, account.Account, string, string, int) (storage.SearchResult, error)
 	cancel           context.CancelFunc
 	serial           int
 	cache            map[[2]string]*mailbox
@@ -55,7 +55,7 @@ type app struct {
 	switchingAccount string
 	draftService     *drafts.Service
 	draftsLoaded     bool
-	saveDraft        func(context.Context, mailcache.Draft) (mailcache.Draft, error)
+	saveDraft        func(context.Context, storage.Draft) (storage.Draft, error)
 	deleteDraft      func(context.Context, string) error
 	operations       *operations.Service
 	delivery         *delivery.Service
@@ -75,7 +75,7 @@ func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 		State:          view.NewState(&c, b),
 		directories:    make(map[string][]mail.Folder),
 		store:          st,
-		client:         mc.Client{IDs: &mailcache.TransientIDs{}, Secrets: st.Secrets, OAuth: mailauth.New(st.Secrets)},
+		client:         mc.Client{IDs: &storage.TransientIDs{}, Secrets: st.Secrets, OAuth: oauth.New(st.Secrets)},
 		cache:          map[[2]string]*mailbox{},
 		folderRevision: map[[2]string]uint64{},
 	}
@@ -84,9 +84,9 @@ func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 			mygo.Theme.SetSource(view.ThemeSource(v))
 		}
 	}
-	a.saveDraft = func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+	a.saveDraft = func(ctx context.Context, d storage.Draft) (storage.Draft, error) {
 		if a.disk == nil {
-			return mailcache.Draft{}, errors.New("本地缓存不可用")
+			return storage.Draft{}, errors.New("本地缓存不可用")
 		}
 		return a.disk.SaveDraft(ctx, d)
 	}
@@ -100,29 +100,29 @@ func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 	a.openComposer = a.showComposeWindow
 	a.openBrowser = mygo.Shell.OpenExternal
 	a.draftService = drafts.NewService(drafts.Backend{
-		Save: func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
+		Save: func(ctx context.Context, d storage.Draft) (storage.Draft, error) {
 			return a.saveDraft(ctx, d)
 		},
 		Delete: func(ctx context.Context, id string) error {
 			return a.deleteDraft(ctx, id)
 		},
-		Load: func(ctx context.Context, after string) ([]mailcache.Draft, error) {
+		Load: func(ctx context.Context, after string) ([]storage.Draft, error) {
 			if a.disk == nil {
 				return nil, errors.New("本地缓存不可用")
 			}
 			return a.disk.Drafts(ctx, after)
 		},
 	}, a.draftDebounce)
-	a.delivery = delivery.New(func() *mailcache.Cache { return a.disk }, func() mc.Client { return a.client })
+	a.delivery = delivery.New(func() *storage.Cache { return a.disk }, func() mc.Client { return a.client })
 	a.operations = operations.New(operations.Options{
-		Cache:  func() *mailcache.Cache { return a.disk },
+		Cache:  func() *storage.Cache { return a.disk },
 		Client: func() mc.Client { return a.client },
 		Config: c,
 		Events: a.postQueueState,
 	})
 	a.newWindow = a.createNativeWindow
 	a.syncs = mailsync.New(mailsync.Options{
-		Cache:  func() *mailcache.Cache { return a.disk },
+		Cache:  func() *storage.Cache { return a.disk },
 		Client: func() mc.Client { return a.client },
 		Config: c,
 		Queue:  a.operations,

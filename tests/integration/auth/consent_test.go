@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/oauthmock"
@@ -19,13 +19,13 @@ import (
 
 func TestGoogleProtocolSwitchDenied(t *testing.T) {
 	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "synthetic")
-	old := account.Account{ID: "one", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: account.Gmail, ID: "old"}}
+	old := account.Account{ID: "one", Email: "user@example.org", Grant: oauth.Grant{Provider: oauth.Google, Protocol: account.Gmail, ID: "old"}}
 	keys := testutil.Secrets{old.Grant.Key(): "original"}
-	client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
+	client := mc.Client{Secrets: keys, OAuth: oauth.New(keys)}
 	cfg := mc.Config{Accounts: []account.Account{old}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	next, err := client.AuthorizeMailbox(ctx, mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, mailauth.Google, account.IMAP, func(raw string) error {
+	next, err := client.AuthorizeMailbox(ctx, mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, oauth.Google, account.IMAP, func(raw string) error {
 		u, err := url.Parse(raw)
 		if err != nil {
 			return err
@@ -48,11 +48,11 @@ func TestDeniedConsent(t *testing.T) {
 	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "synthetic")
 	t.Setenv("MAILVELL_GOOGLE_CLIENT_SECRET", "synthetic")
 	t.Setenv("MAILVELL_MICROSOFT_CLIENT_ID", "synthetic")
-	for _, provider := range []mailauth.Provider{mailauth.Google, mailauth.Outlook, mailauth.Microsoft365} {
+	for _, provider := range []oauth.Provider{oauth.Google, oauth.Outlook, oauth.Microsoft365} {
 		t.Run(string(provider), func(t *testing.T) {
 			keys := testutil.Secrets{}
 			store := mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
-			client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
+			client := mc.Client{Secrets: keys, OAuth: oauth.New(keys)}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, account.Account{Email: "test@example.org"}, provider, provider.DefaultProtocol(), func(raw string) error {

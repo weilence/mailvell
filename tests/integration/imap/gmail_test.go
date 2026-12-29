@@ -9,9 +9,9 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -30,7 +30,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	off := 0
 	ac.OfflineDays = &off
 	dir := t.TempDir()
-	db, err := mailcache.Open(dir)
+	db, err := storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	c.IDs = db
 	events := make(chan mailsync.Event, 32)
 	cfg := mc.Config{Accounts: []account.Account{ac}}
-	worker := mailsync.New(mailsync.Options{Client: func() mc.Client { return c }, Cache: func() *mailcache.Cache { return db }, Config: cfg, Events: func(e mailsync.Event) { events <- e }})
+	worker := mailsync.New(mailsync.Options{Client: func() mc.Client { return c }, Cache: func() *storage.Cache { return db }, Config: cfg, Events: func(e mailsync.Event) { events <- e }})
 	defer worker.Stop()
 	wait := func(folder string) {
 		t.Helper()
@@ -102,13 +102,13 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 		}
 	}
 	load("Everything", 1)
-	if _, err = db.EnqueueOperation(ctx, ac, "INBOX", hit, mailcache.ActionSeen, "true"); err != nil {
+	if _, err = db.EnqueueOperation(ctx, ac, "INBOX", hit, storage.ActionSeen, "true"); err != nil {
 		t.Fatal(err)
 	}
 	if !load("Out", 1)[0].Seen {
 		t.Fatal("seen not shared")
 	}
-	service := operations.New(operations.Options{Client: func() mc.Client { return c }, Cache: func() *mailcache.Cache { return db }, Config: cfg})
+	service := operations.New(operations.Options{Client: func() mc.Client { return c }, Cache: func() *storage.Cache { return db }, Config: cfg})
 	service.Flush(ctx)
 	inbox := srv.Messages("INBOX")
 	if slices.Contains(inbox[0].Flags, "\\Seen") || !slices.Contains(inbox[1].Flags, "\\Seen") {
@@ -122,7 +122,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	load("Out", 1)
 	worker.Stop()
 	db.Close()
-	db, err = mailcache.Open(dir)
+	db, err = storage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestGmailIMAPSentOutsideRecentWindow(t *testing.T) {
 	if _, err = session.Folders(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cache, err := mailcache.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

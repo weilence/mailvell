@@ -11,10 +11,9 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
-	"github.com/weilence/mailvell/internal/protocol"
-
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
@@ -37,12 +36,12 @@ func TestIncrementalSync(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatal(items, err)
 	}
-	disk, err := mailcache.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer disk.Close()
-	if err = disk.StorePage(ctx, a, "INBOX", mailcache.Page{Items: items, Validity: items[0].Validity}, true); err != nil {
+	if err = disk.StorePage(ctx, a, "INBOX", storage.Page{Items: items, Validity: items[0].Validity}, true); err != nil {
 		t.Fatal(err)
 	}
 	state, ok, err := disk.State(ctx, a, "INBOX")

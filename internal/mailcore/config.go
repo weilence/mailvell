@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/zalando/go-keyring"
 )
 
@@ -381,7 +381,7 @@ func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refr
 	}
 	next := c
 	next.Accounts = slices.Clone(c.Accounts)
-	if a.Grant != (mailauth.Grant{}) {
+	if a.Grant != (oauth.Grant{}) {
 		p, err := account.OAuthPresetFor(a.Grant.Provider, a.Protocol(), a.Email)
 		if err != nil || a.Grant.ID == "" || a.Incoming != p.Incoming || a.Outgoing != p.Outgoing || inSecret != "" || outSecret != "" {
 			return c, errors.New("OAuth 账号不能修改登录地址或使用密码")
@@ -389,7 +389,7 @@ func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refr
 		var oldKey, oldSMTP string
 		if a.ID == "" {
 			if refresh == "" {
-				return c, mailauth.ErrReauthorize
+				return c, oauth.ErrReauthorize
 			}
 			a.ID = NewID()
 			next.Accounts = append(next.Accounts, a)
@@ -506,7 +506,7 @@ func (s Store) PutIdentity(c Config, i account.Identity, secret string) (Config,
 		c.ImageSenders = latest.ImageSenders
 		c.ImageProxy = latest.ImageProxy
 	}
-	if i.Grant != (mailauth.Grant{}) {
+	if i.Grant != (oauth.Grant{}) {
 		return c, errors.New("独立发件身份需要单独的 SMTP 凭证")
 	}
 	if err := account.ValidateEmail(i.Email); err != nil {

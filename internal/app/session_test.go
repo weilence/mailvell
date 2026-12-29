@@ -10,13 +10,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func TestReadingSessionRestart(t *testing.T) {
-	disk, err := mailcache.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestReadingSessionRestart(t *testing.T) {
 	for i := 45; i > 0; i-- {
 		items = append(items, mail.Summary{UID: mail.LocalID(i), Validity: 23, Subject: "private subject"})
 	}
-	if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: items}, true); err != nil {
+	if err = disk.StorePage(ctx, ac, folder, storage.Page{Items: items}, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = disk.PutBody(ctx, ac, folder, items[20], []byte("Subject: private subject\r\n\r\nprivate text")); err != nil {
@@ -43,8 +43,8 @@ func TestReadingSessionRestart(t *testing.T) {
 	box := mailbox{Account: ac, Folder: folder}
 	k := box.Key(items[20])
 	pos := view.Position{Key: box.Key(items[17]), Offset: 11}
-	branch := view.FolderBranch{Scope: mailcache.Scope(ac), ID: folder}
-	saved := sessionState{Branches: []view.FolderBranch{branch}, Scope: mailcache.Scope(ac), Folder: folder, Sidebar: map[string]bool{"other": false}, Reading: view.ReadingSession{Selected: k, List: pos}}
+	branch := view.FolderBranch{Scope: storage.Scope(ac), ID: folder}
+	saved := sessionState{Branches: []view.FolderBranch{branch}, Scope: storage.Scope(ac), Folder: folder, Sidebar: map[string]bool{"other": false}, Reading: view.ReadingSession{Selected: k, List: pos}}
 	if err = writeSession(path, saved); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestReadingSessionRestart(t *testing.T) {
 	for pass := range 2 {
 		if pass == 1 {
 			items = append([]mail.Summary{{UID: 46, Validity: 23}}, items...)
-			if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: items}, true); err != nil {
+			if err = disk.StorePage(ctx, ac, folder, storage.Page{Items: items}, true); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -76,7 +76,7 @@ func TestReadingSessionRestart(t *testing.T) {
 			if !a.ExpandedFolders.PeekHas(branch) || a.Chosen.Peek() != k || a.Message.Peek() == nil || a.Expanded["other"].Peek() || a.Box.Peek().Items[a.Box.Peek().Find(k)].Seen {
 				t.Fatal("lost selection, body, sidebar or unread flag", pass, a.Chosen.Peek())
 			}
-			order := view.FolderOrder{Parent: view.FolderBranch{Scope: mailcache.Scope(ac)}, IDs: []string{folder, "INBOX"}}
+			order := view.FolderOrder{Parent: view.FolderBranch{Scope: storage.Scope(ac)}, IDs: []string{folder, "INBOX"}}
 			if pass == 0 {
 				a.FolderOrders.Set([]view.FolderOrder{order})
 				tt.Frame()
@@ -108,7 +108,7 @@ func TestReadingSessionRestart(t *testing.T) {
 			t.Fatal("inbox preference")
 		}
 	}
-	if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: []mail.Summary{{UID: mail.LocalID(k.UID), Validity: 24}}}, true); err != nil {
+	if err = disk.StorePage(ctx, ac, folder, storage.Page{Items: []mail.Summary{{UID: mail.LocalID(k.UID), Validity: 24}}}, true); err != nil {
 		t.Fatal(err)
 	}
 	func() {
@@ -135,7 +135,7 @@ func TestStartupWithoutReadingSession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
-			disk, err := mailcache.Open(t.TempDir())
+			disk, err := storage.Open(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}

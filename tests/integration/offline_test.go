@@ -6,9 +6,9 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailsync"
+	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -22,8 +22,8 @@ func TestFailedOperationBlocksLaterIntentAcrossRestart(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatal("list fixtures", err)
 	}
-	withOperations(t, dir, ac, client, func(db *mailcache.Cache, _ *operations.Service) {
-		op, err := db.EnqueueOperation(ctx, ac, "INBOX", items[0], mailcache.ActionSeen, "false")
+	withOperations(t, dir, ac, client, func(db *storage.Cache, _ *operations.Service) {
+		op, err := db.EnqueueOperation(ctx, ac, "INBOX", items[0], storage.ActionSeen, "false")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,9 +31,9 @@ func TestFailedOperationBlocksLaterIntentAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	withOperations(t, dir, ac, client, func(db *mailcache.Cache, queue *operations.Service) {
+	withOperations(t, dir, ac, client, func(db *storage.Cache, queue *operations.Service) {
 		for _, item := range items {
-			if err := queue.Enqueue(ctx, ac, "INBOX", item, mailcache.ActionSeen, "true"); err != nil {
+			if err := queue.Enqueue(ctx, ac, "INBOX", item, storage.ActionSeen, "true"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -66,15 +66,15 @@ func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 	ac, client := mailbox(t, srv)
 	dir := t.TempDir()
 	ctx := deadline(t)
-	withOperations(t, dir, ac, client, func(disk *mailcache.Cache, queue *operations.Service) {
+	withOperations(t, dir, ac, client, func(disk *storage.Cache, queue *operations.Service) {
 		page, err := client.ListPage(ctx, ac, "INBOX", 0, 100)
 		if err != nil || len(page.Items) != 1 {
 			t.Fatal(page, err)
 		}
-		if err = disk.StorePage(ctx, ac, "INBOX", mailcache.Page{Items: page.Items, Validity: page.Validity}, true); err != nil {
+		if err = disk.StorePage(ctx, ac, "INBOX", storage.Page{Items: page.Items, Validity: page.Validity}, true); err != nil {
 			t.Fatal(err)
 		}
-		if err = queue.Enqueue(ctx, ac, "INBOX", page.Items[0], mailcache.ActionSeen, "true"); err != nil {
+		if err = queue.Enqueue(ctx, ac, "INBOX", page.Items[0], storage.ActionSeen, "true"); err != nil {
 			t.Fatal(err)
 		}
 		remote, err := client.List(ctx, ac, "INBOX", 0, 100)
@@ -82,7 +82,7 @@ func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 			t.Fatal("offline write reached server", err)
 		}
 	})
-	withOperations(t, dir, ac, client, func(disk *mailcache.Cache, queue *operations.Service) {
+	withOperations(t, dir, ac, client, func(disk *storage.Cache, queue *operations.Service) {
 		cached, err := disk.LoadFolder(ctx, ac, "INBOX")
 		if err != nil || len(cached.Items) != 1 || !cached.Items[0].Seen {
 			t.Fatal("optimistic update lost on restart", err)
@@ -91,7 +91,7 @@ func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 		syncer := mailsync.New(mailsync.Options{
 			Config: mc.Config{Accounts: []account.Account{ac}},
 			Client: func() mc.Client { return client },
-			Cache:  func() *mailcache.Cache { return disk },
+			Cache:  func() *storage.Cache { return disk },
 			Queue:  queue,
 			Events: func(e mailsync.Event) {
 				switch e.(type) {

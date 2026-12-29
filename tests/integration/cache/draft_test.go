@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func sameAttachments(got, want []mail.Attachment) bool {
@@ -27,7 +27,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 	dir := t.TempDir()
 	c := openTest(t, dir)
 
-	first, err := c.SaveDraft(ctx, mailcache.Draft{
+	first, err := c.SaveDraft(ctx, storage.Draft{
 		AccountID: "a", SenderID: "sender-a", AccountSignature: "account-sig-a", SenderSignature: "sender-sig-a",
 		Mode: "回复", InReplyTo: "<first@example.org>", References: "root@example.org parent@example.org", RemoteThread: "native", To: "friend@example.org", Cc: "team@example.org",
 		Bcc: "private@example.org", Subject: "第一份草稿", Body: "第一行\n第二行", Inline: true,
@@ -40,7 +40,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 	if first.ID == "" || first.Created == 0 || first.Updated == 0 {
 		t.Fatalf("draft identity missing: %+v", first)
 	}
-	second, err := c.SaveDraft(ctx, mailcache.Draft{
+	second, err := c.SaveDraft(ctx, storage.Draft{
 		AccountID: "b", SenderID: "sender-b", AccountSignature: "account-sig-b", SenderSignature: "sender-sig-b",
 		Mode: "写邮件", Subject: "第二份草稿", Body: "账户 B",
 	})

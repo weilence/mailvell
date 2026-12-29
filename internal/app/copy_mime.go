@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 // Text clipboards cannot represent arbitrary 8-bit MIME or embedded NULs.
@@ -43,7 +43,7 @@ func (a *app) copyMIME(k key) {
 		window.Post(func() {
 			// A thread menu can target a collapsed sibling. Only a change of
 			// selection or a newer copy request supersedes this operation.
-			if id != a.copySerial || a.Chosen.Peek() != selected || mailcache.Scope(a.Box.Peek().Account) != mailcache.Scope(account) {
+			if id != a.copySerial || a.Chosen.Peek() != selected || storage.Scope(a.Box.Peek().Account) != storage.Scope(account) {
 				return
 			}
 			if _, ok := a.locate(k); !ok {

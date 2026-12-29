@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
-	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -17,7 +17,7 @@ type ReaderFactory func(mc.ImageProxySettings) (*mygo.WebView, error)
 // application layer. Editor reports failures back into the same form.
 type AccountSubmission struct {
 	RefreshOnly  bool
-	Provider     mailauth.Provider
+	Provider     oauth.Provider
 	Protocol     account.Protocol
 	Editor       *AccountEditor
 	ID           string
