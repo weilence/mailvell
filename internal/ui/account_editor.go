@@ -55,36 +55,45 @@ func (f ServerDraft) currentEndpoint(email string) account.Endpoint {
 // keep one editor by account ID, so switching the left selection does not
 // discard unfinished edits; the new-account draft uses a single editor.
 type AccountEditor struct {
-	GoogleConnection *ui.Signal[string]
-	Upgrade          *ui.Signal[bool]
-	ID               string
-	Name             *ui.Signal[string]
-	Email            *ui.Signal[string]
-	Secret           *ui.Signal[string]
-	Incoming         ServerDraft
-	Outgoing         ServerDraft
-	SentFolder       *ui.Signal[string]
-	ServerSaves      *ui.Signal[bool]
-	Manual           *ui.Signal[bool]
-	ServersOpen      *ui.Signal[bool]
-	DeliveryOpen     *ui.Signal[bool]
-	Error            *ui.Signal[string]
+	MicrosoftConnection *ui.Signal[string]
+	GoogleConnection    *ui.Signal[string]
+	Upgrade             *ui.Signal[bool]
+	ID                  string
+	Name                *ui.Signal[string]
+	Email               *ui.Signal[string]
+	Secret              *ui.Signal[string]
+	Incoming            ServerDraft
+	Outgoing            ServerDraft
+	SentFolder          *ui.Signal[string]
+	ServerSaves         *ui.Signal[bool]
+	Manual              *ui.Signal[bool]
+	ServersOpen         *ui.Signal[bool]
+	DeliveryOpen        *ui.Signal[bool]
+	Error               *ui.Signal[string]
 }
 
 const (
-	gmailAPIOption   = "Gmail API（推荐）"
-	googleIMAPOption = "IMAP + SMTP"
+	graphOption    = "Microsoft Graph（推荐）"
+	gmailAPIOption = "Gmail API（推荐）"
+	imapOption     = "IMAP + SMTP"
 )
 
+func microsoftOption(ac account.Account) string {
+	if ac.ID != "" && ac.Protocol() != account.Graph {
+		return imapOption
+	}
+	return graphOption
+}
+
 func googleOption(ac account.Account) string {
-	if ac.ID != "" && ac.Protocol() == account.IMAP {
-		return googleIMAPOption
+	if ac.ID != "" && ac.Protocol() != account.Gmail {
+		return imapOption
 	}
 	return gmailAPIOption
 }
 
 func googleProtocol(option string) account.Protocol {
-	if option == googleIMAPOption {
+	if option == imapOption {
 		return account.IMAP
 	}
 	return account.Gmail
@@ -92,7 +101,7 @@ func googleProtocol(option string) account.Protocol {
 
 func newAccountEditor(ac account.Account) *AccountEditor {
 	return &AccountEditor{
-		ID: ac.ID, Upgrade: ui.NewSignal(false), GoogleConnection: ui.NewSignal(googleOption(ac)),
+		ID: ac.ID, Upgrade: ui.NewSignal(false), MicrosoftConnection: ui.NewSignal(microsoftOption(ac)), GoogleConnection: ui.NewSignal(googleOption(ac)),
 		Name: ui.NewSignal(ac.Name), Email: ui.NewSignal(ac.Email), Secret: ui.NewSignal(""),
 		Incoming: newServerDraft(ac.Incoming), Outgoing: newServerDraft(ac.Outgoing),
 		SentFolder: ui.NewSignal(ac.SentFolder), ServerSaves: ui.NewSignal(ac.ServerSaves),
@@ -114,6 +123,7 @@ func newAccountDefaults() account.Account {
 
 func (e *AccountEditor) reset(ac account.Account) {
 	e.Upgrade.Set(false)
+	e.MicrosoftConnection.Set(microsoftOption(ac))
 	e.GoogleConnection.Set(googleOption(ac))
 	e.Name.Set(ac.Name)
 	e.Email.Set(ac.Email)
@@ -141,7 +151,11 @@ func (e *AccountEditor) serverChanged(ac account.Account) bool {
 }
 
 func (e *AccountEditor) needsAuthorization(ac account.Account) bool {
-	return e.Upgrade.Get() || e.GoogleConnection.Get() != googleOption(ac)
+	return e.Upgrade.Get() || e.connectionChanged(ac)
+}
+
+func (e *AccountEditor) connectionChanged(ac account.Account) bool {
+	return e.MicrosoftConnection.Get() != microsoftOption(ac) || e.GoogleConnection.Get() != googleOption(ac)
 }
 
 func (e *AccountEditor) validationMessage(saved account.Account) string {

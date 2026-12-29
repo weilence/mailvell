@@ -73,6 +73,7 @@ func IsCacheError(err error) bool {
 }
 
 type folderUpdate struct {
+	quiet   bool
 	account acct.Account
 	folder  string
 	items   []mail.Summary
@@ -151,9 +152,18 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 		// The complete folder snapshot supplies its own unread total.
 		w.unreadPending = slices.DeleteFunc(w.unreadPending, func(f string) bool { return f == folder })
 	}
-	if !req.more {
+	if !req.more || ac.Protocol() == acct.Graph {
 		w.lastCheck = at
 		w.recordSuccess(folder, at)
+	}
+	if ac.Protocol() == acct.Graph {
+		continuing := update.more && w.cache() != nil
+		w.mu.Lock()
+		w.states[folder].continuing = continuing
+		w.mu.Unlock()
+		if update.quiet {
+			return
+		}
 	}
 	w.setLoaded(folder, len(update.items))
 	w.coord.emit(FolderUpdateEvent{
@@ -215,7 +225,14 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac acct.Account)
 		return err
 	}
 	w.mu.Lock()
-	if mail.SharedViews(folders) {
+	if ac.Protocol() == acct.Graph {
+		clear(w.watched)
+		for _, f := range folders {
+			if f.Selectable {
+				w.watched[f.Name] = true
+			}
+		}
+	} else if mail.SharedViews(folders) {
 		w.sharedFolders = folders
 		w.trackLocked(w.selected)
 	} else if len(w.sharedFolders) > 0 {
@@ -402,6 +419,28 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, fol
 			}
 			if err = cache.StoreGmailIMAP(ctx, ac, folder, page, known); err != nil {
 				return cacheError(err)
+			}
+		} else if ac.Protocol() == acct.Graph {
+			state, _, err := cache.State(ctx, ac, folder)
+			if err != nil {
+				return cacheError(err)
+			}
+			d, err := w.session.Sync(ctx, folder, state, 100)
+			if err != nil {
+				return err
+			}
+			if err = cache.ApplySync(ctx, ac, folder, d); err != nil {
+				return cacheError(err)
+			}
+			// Avoid decoding the entire growing folder for every continuation.
+			if req.continuation && d.More {
+				update.quiet = true
+				update.more = true
+				return nil
+			}
+			if !req.force && !req.more && req.refreshID == 0 && state.Cursor != "" && !d.More && !d.ResetFolder && len(d.Added) == 0 && len(d.Removed) == 0 {
+				update.quiet = true
+				return nil
 			}
 		} else if ac.Protocol() == acct.Gmail {
 			if err := w.syncGmail(ctx, cache, ac, folder, req.more); err != nil {

@@ -27,8 +27,9 @@ Mailvell 使用系统浏览器登录，开发者需要先注册桌面应用。�
 ## Microsoft
 
 1. 在 Microsoft Entra 注册支持组织目录和个人 Microsoft 账号的应用。按[桌面应用注册说明](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration)添加移动和桌面平台，系统浏览器的重定向 URI 填 `http://localhost`。回调端口运行时选择，无需客户端密钥。
-2. 按 [Exchange Online 的 OAuth 指南](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) 配置委托权限。Mailvell 请求 `offline_access`、`https://outlook.office.com/IMAP.AccessAsUser.All` 和 `https://outlook.office.com/SMTP.Send`。仅有 Microsoft Graph 的 Mail 权限无法用于这两个协议。
-3. 个人 Outlook、Hotmail、Live、MSN 邮箱选「Outlook.com」，并在[网页版设置](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com)中开启 IMAP。工作或学校邮箱选「Microsoft 365」。组织需要允许 IMAP、[SMTP AUTH](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission) 和应用授权。策略不允许时请联系管理员，客户端不会回退为密码认证。
+2. 个人邮箱选择「Outlook.com」，工作或学校邮箱选择「Microsoft 365」。默认的 Microsoft Graph 需要委托权限 [User.Read、Mail.ReadWrite、Mail.Send](https://learn.microsoft.com/zh-cn/graph/permissions-reference) 和 offline_access。登录时核对主邮箱地址并检查收件箱访问，无需开启 IMAP 或 SMTP。
+3. 仅在选择「IMAP + SMTP」时，按 [Exchange Online 的 OAuth 指南](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) 配置委托权限。Mailvell 请求 `offline_access`、`https://outlook.office.com/IMAP.AccessAsUser.All` 和 `https://outlook.office.com/SMTP.Send`。仅有 Microsoft Graph 的 Mail 权限无法用于这两个协议。
+此模式下，个人 Outlook、Hotmail、Live、MSN 邮箱选「Outlook.com」，并在[网页版设置](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com)中开启 IMAP。工作或学校邮箱选「Microsoft 365」。组织需要允许 IMAP、[SMTP AUTH](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission) 和应用授权。策略不允许时请联系管理员，客户端不会回退为密码认证。
 
 ## 验证与维护
 
@@ -38,6 +39,6 @@ Mailvell 使用系统浏览器登录，开发者需要先注册桌面应用。�
 | Outlook.com | outlook.office365.com | smtp-mail.outlook.com |
 | Microsoft 365 | outlook.office365.com | smtp.office365.com |
 
-浏览器中选择与填写地址一致的账号。Gmail API 模式通过 `users.getProfile` 核对邮箱主地址，不连接 IMAP 或 SMTP。上表中的 IMAP 连接只读打开 INBOX 并验证 SMTP 登录。两种流程均不发送测试邮件。授权可在账号管理窗口取消，等待上限为三分钟。Gmail 默认发件人由 Google 保存已发送副本。Microsoft 账号可在「发信与已发送」中调整。
+浏览器中选择与填写地址一致的账号。Gmail API 模式通过 `users.getProfile` 核对邮箱主地址，不连接 IMAP 或 SMTP。上表中的 IMAP 连接只读打开 INBOX 并验证 SMTP 登录。验证不会发送测试邮件。授权可在账号管理窗口取消，等待上限为三分钟。Gmail 默认发件人由 Google 保存已发送副本。使用 IMAP 的 Microsoft 账号可在「发信与已发送」中调整。
 
-授权过期或被撤销时，在账号管理中选择对应邮箱，点击「重新授权」。需要撤销授权时，在 Google 或 Microsoft 账号的应用权限页面操作。同一后端重新授权保留缓存。Google 账号更改「Google 连接方式」后点击「重新授权并保存」。仅修改下拉选项不会生效。验证成功后一起保存当前账号的所有修改。单独点击「重新授权」只更新当前连接的凭证，保留尚未保存的表单内容。切换账号会保留各自的修改。重置会恢复当前账号的已保存配置，关闭账号管理时可以选择继续编辑或放弃全部未保存修改。取消、验证失败或配置写入失败会保留原配置。切换前先处理待同步、失败和待归档任务，切换后保留账户 ID 和独立 SMTP 身份，旧协议的缓存和离线操作不会迁移。仅在新配置写入成功后清理原凭证。
+授权过期或被撤销时，在账号管理中选择对应邮箱，点击「重新授权」。需要撤销授权时，在 Google 或 Microsoft 账号的应用权限页面操作。同一后端重新授权保留缓存。更改「Google 连接方式」或「微软连接方式」后点击「重新授权并保存」。仅修改下拉选项不会生效。验证成功后一起保存当前账号的所有修改。单独点击「重新授权」只更新当前连接的凭证，保留尚未保存的表单内容。切换账号会保留各自的修改。重置会恢复当前账号的已保存配置，关闭账号管理时可以选择继续编辑或放弃全部未保存修改。取消、验证失败或配置写入失败会保留原配置。切换前先处理待同步、失败和待归档任务，切换后保留账户 ID 和独立 SMTP 身份，旧协议的缓存和离线操作不会迁移。仅在新配置写入成功后清理原凭证。

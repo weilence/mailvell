@@ -26,7 +26,7 @@ type Login struct {
 
 func (c Connection) Credentials(ctx context.Context, g oauth.Grant, ep account.Endpoint, incoming bool, key string) (Login, error) {
 	if g.Backend() != account.IMAP {
-		return Login{}, errors.New("Google 授权仅用于 Gmail API")
+		return Login{}, errors.New("原生 API 授权不能用于 IMAP 或 SMTP")
 	}
 	if g == (oauth.Grant{}) {
 		secret, err := c.Secrets.Get(key)

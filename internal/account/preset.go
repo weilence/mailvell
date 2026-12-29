@@ -36,7 +36,7 @@ func LookupPreset(address string) (Preset, bool) {
 		p.Hint = "在 QQ 邮箱网页版的账户与安全设置中开启 IMAP/SMTP 服务，使用生成的授权码。"
 	case "outlook.com", "hotmail.com", "live.com", "msn.com":
 		oauth, err := OAuthPreset(oauth.Outlook, email)
-		oauth.Hint = "请使用 Outlook.com 登录，并在网页版设置中开启 IMAP。"
+		oauth.Hint = "请使用 Outlook.com 登录。"
 		return oauth, err == nil
 	case "gmail.com", "googlemail.com":
 		p.Browser = oauth.Google
@@ -98,6 +98,9 @@ func OAuthPresetFor(p oauth.Provider, protocol Protocol, email string) (Preset, 
 		preset.Provider = "Microsoft 365"
 	default:
 		return Preset{}, errors.New("不支持的邮箱授权服务")
+	}
+	if protocol == Graph {
+		preset.Incoming, preset.Outgoing = Endpoint{}, Endpoint{}
 	}
 	return preset, nil
 }

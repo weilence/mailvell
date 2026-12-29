@@ -10,6 +10,7 @@ const MaxMessageSize = 25 << 20
 type Summary struct {
 	IMAP                                              *IMAPLocation `json:",omitempty"`
 	Labels                                            string        // space-separated opaque label IDs, never display names
+	GraphFolder                                       string        `json:",omitempty"` // Exactly one parent for Microsoft Graph.
 	RemoteID, RemoteThread                            string
 	ReceivedAt                                        int64
 	Cached                                            bool   `json:"-"`

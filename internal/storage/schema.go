@@ -78,6 +78,15 @@ func Open(dir string) (*Cache, error) {
  CREATE TABLE IF NOT EXISTS gmail_imap_operations (
  seq INTEGER PRIMARY KEY REFERENCES operations(seq) ON DELETE CASCADE, remote TEXT NOT NULL
  );
+ CREATE TABLE IF NOT EXISTS graph_sync (
+ scope TEXT NOT NULL, folder TEXT NOT NULL, cursor TEXT NOT NULL, next_page TEXT NOT NULL,
+ PRIMARY KEY(scope,folder)
+ ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS graph_pending (
+ scope TEXT NOT NULL, folder TEXT NOT NULL, uid INTEGER NOT NULL,
+ PRIMARY KEY(scope,folder,uid),
+ FOREIGN KEY(scope,folder) REFERENCES graph_sync(scope,folder) ON DELETE CASCADE
+ ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS gmail_history (
  scope TEXT PRIMARY KEY, cursor TEXT NOT NULL, validity INTEGER NOT NULL
  ) WITHOUT ROWID;

@@ -165,6 +165,11 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 					return "新邮箱"
 				}).Style(v.heading(), wide, s.MaxLines(1))
 			})
+			ui.Watch(ed.MicrosoftConnection.Get, func(next, prev string) {
+				if next != prev {
+					ed.Error.Set("")
+				}
+			})
 			ui.Watch(ed.GoogleConnection.Get, func(next, prev string) {
 				if prev != "" && next != prev {
 					ed.Secret.Set("")
@@ -320,7 +325,9 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 							})
 						}
 						ui.Dynamic(func() {
-							if googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
+							if ed.MicrosoftConnection.Get() == graphOption {
+								ui.Text("已发送副本由 Microsoft 自动保存。").Style(v.muted(), wide)
+							} else if googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 								ui.Text("已发送副本由 Google 自动保存。").Style(v.muted(), wide)
 							} else {
 								ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
@@ -379,6 +386,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved account.Account) {
 			ui.Checkbox(ed.Upgrade, "改用 "+preset.Provider+" 登录").Disabled(func() bool { return ed.serverChanged(saved) }).Tooltip("请先保存或重置邮箱地址及服务器修改。授权后将替换收发密码。")
 			ui.Watch(ed.Upgrade.Get, func(next, prev bool) {
 				if !next && prev {
+					ed.MicrosoftConnection.Set(microsoftOption(saved))
 					ed.GoogleConnection.Set(googleOption(saved))
 				}
 			})
@@ -396,7 +404,8 @@ func (v *View) savedConnection(ed *AccountEditor, saved account.Account) {
 				ui.Text("Google · OAuth 2.0").Style(v.muted())
 				v.googleConnection(ed)
 			} else {
-				ui.Text(preset.Provider + " · IMAP + SMTP · OAuth 2.0").Style(v.muted())
+				ui.Text(preset.Provider + " · OAuth 2.0").Style(v.muted())
+				v.microsoftConnection(ed)
 			}
 			ui.Dynamic(func() {
 				if v.state.Authorizing.Get() {
@@ -406,7 +415,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved account.Account) {
 				if ed.needsAuthorization(saved) {
 					ui.Text("需要重新授权").Style(s.TextColor(s.Palette.Accent))
 					hint := "验证成功后将保存全部更改。"
-					if ed.GoogleConnection.Get() != googleOption(saved) {
+					if ed.connectionChanged(saved) {
 						hint = "验证成功后将保存全部更改并重新同步邮件。原协议缓存会保留，请先处理待同步和待归档任务。"
 					}
 					ui.Text(hint).Style(wide, v.muted(), v.font(12))
@@ -440,7 +449,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved account.Account) {
 func (v *View) googleConnection(ed *AccountEditor) {
 	ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
 		ui.Text("Google 连接方式").Style(v.muted(), s.Width(120))
-		ui.Select(ed.GoogleConnection, []string{gmailAPIOption, googleIMAPOption}).Label("Google 连接方式").Style(grow)
+		ui.Select(ed.GoogleConnection, []string{gmailAPIOption, imapOption}).Label("Google 连接方式").Style(grow)
 	})
 	ui.Text(func() string {
 		if googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
@@ -450,7 +459,24 @@ func (v *View) googleConnection(ed *AccountEditor) {
 	}).Style(v.muted(), wide, v.font(12))
 }
 
+func (v *View) microsoftConnection(ed *AccountEditor) {
+	ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
+		ui.Text("微软连接方式").Style(v.muted(), s.Width(120))
+		ui.Select(ed.MicrosoftConnection, []string{graphOption, imapOption}).Label("微软连接方式").Style(grow)
+	})
+	ui.Text(func() string {
+		if ed.MicrosoftConnection.Get() == graphOption {
+			return "通过 Microsoft Graph 收发邮件，无需开启 IMAP 和 SMTP。"
+		}
+		return "请在邮箱设置中启用 IMAP，并允许 SMTP 登录。"
+	}).Style(v.muted(), wide, v.font(12))
+}
+
 func (v *View) browserLoginOptions(ed *AccountEditor) {
+	ui.Show(func() bool {
+		p, known := account.LookupPreset(ed.Email.Get())
+		return p.Browser.Supports(account.Graph) || (!known && strings.Contains(ed.Email.Get(), "@"))
+	}, func() { v.microsoftConnection(ed) })
 	ui.Show(func() bool {
 		p, known := account.LookupPreset(ed.Email.Get())
 		return p.Browser == oauth.Google || (!known && strings.Contains(ed.Email.Get(), "@"))
@@ -498,6 +524,9 @@ func (v *View) quickPresetHint(ed *AccountEditor) {
 				p, _ := account.LookupPreset(strings.TrimSpace(ed.Email.Get()))
 				if p.Browser == oauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 					return "Google 登录 · 使用 Gmail API 收发邮件"
+				}
+				if p.Browser.Supports(account.Graph) && ed.MicrosoftConnection.Get() == graphOption {
+					return "Microsoft 登录 · 使用 Microsoft Graph 收发邮件"
 				}
 				if p.Browser != "" && strings.TrimSpace(ed.Secret.Get()) == "" {
 					p, _ = account.OAuthPresetFor(p.Browser, account.IMAP, strings.TrimSpace(ed.Email.Get()))
@@ -603,6 +632,9 @@ func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool, provider oaut
 	}
 	email := strings.TrimSpace(ed.Email.Peek())
 	protocol := account.IMAP
+	if provider.Supports(account.Graph) && ed.MicrosoftConnection.Peek() == graphOption {
+		protocol = account.Graph
+	}
 	if provider == oauth.Google {
 		protocol = googleProtocol(ed.GoogleConnection.Peek())
 	}
@@ -709,7 +741,10 @@ func (v *View) identityEditor(ed *IdentityEditor, ac account.Account) {
 				})
 				ui.Column().Style(wide, s.Gap(10)).Children(func() {
 					ui.Text("发信与已发送").Style(v.font(14), s.FontWeight(s.Bold))
-					if ac.Protocol() == account.Gmail {
+					if ac.Protocol() == account.Graph {
+						ui.Checkbox(ed.ServerSaves, "由 SMTP 服务商保存已发送副本")
+						ui.Text("Graph 无法导入独立 SMTP 副本，发信前请确认此选项。").Style(v.muted(), wide)
+					} else if ac.Protocol() == account.Gmail {
 						v.editorField("归档标签", ed.SentFolder, "留空保存到所有邮件，或输入自定义标签名称", false)
 						ui.Checkbox(ed.ServerSaves, "SMTP 服务商已保存副本，跳过 Gmail 归档")
 					} else {

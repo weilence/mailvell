@@ -81,6 +81,8 @@ func (c *Cache) Load(ctx context.Context, a account.Account, folder string, offs
 	}
 	if shared && a.Protocol() == account.IMAP {
 		err = c.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT more FROM gmail_imap_pages WHERE scope=? AND folder=?),0)", key, folder).Scan(&p.More)
+	} else if a.Protocol() == account.Graph {
+		err = c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM graph_sync WHERE scope=? AND folder=? AND next_page<>'')", key, folder).Scan(&p.More)
 	} else if a.Protocol() == account.Gmail {
 		err = c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gmail_pages WHERE scope=? AND folder=? AND next_page<>'')", key, folder).Scan(&p.More)
 	} else {
@@ -121,17 +123,21 @@ func (c *Cache) Load(ctx context.Context, a account.Account, folder string, offs
 }
 
 func (c *Cache) Update(ctx context.Context, a account.Account, folder string, s mail.Summary, removed bool) error {
-	if a.Protocol() == account.Gmail {
+	if a.Protocol() != account.IMAP {
 		tx, err := c.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if removed {
+		if removed && a.Protocol() == account.Graph {
+			if err = removeGraphRow(ctx, tx, Scope(a), folder, s.UID); err != nil {
+				return err
+			}
+		} else if removed {
 			if err = applyOperationTx(ctx, tx, Operation{Scope: Scope(a), Folder: folder, Validity: s.Validity, UID: s.UID, Action: ActionRemoveLabel, Target: folder}); err != nil {
 				return err
 			}
-		} else if err = putGmailSummary(ctx, tx, Scope(a), s); err != nil {
+		} else if err = putSharedSummary(ctx, tx, Scope(a), s); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -164,7 +170,7 @@ func (c *Cache) DeleteAccountCache(ctx context.Context, a account.Account) error
 	}
 	defer tx.Rollback()
 	// gmail_labels, gmail_pages and image_grants cascade from their parents.
-	for _, table := range []string{"messages", "folders", "mailboxes", "folder_sync", "remote_ids", "gmail_imap_pages", "gmail_history"} {
+	for _, table := range []string{"messages", "folders", "mailboxes", "folder_sync", "remote_ids", "gmail_imap_pages", "gmail_history", "graph_sync"} {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE scope=? OR scope IN (SELECT scope FROM account_scopes WHERE account_id=?)", Scope(a), a.ID); err != nil {
 			return err
 		}

@@ -13,6 +13,7 @@ import (
 )
 
 type folderSyncState struct {
+	continuing  bool
 	lastAttempt time.Time
 	lastSuccess time.Time
 	lastError   error
@@ -99,7 +100,14 @@ func (w *accountSyncWorker) intervalForLocked(folder string, p Policy) time.Dura
 func (w *accountSyncWorker) trackLocked(folder string) {
 	// A single history poll covers all Gmail labels. Explicit requests
 	// still load the requested label, even if it isn't currently selected.
-	if ac, ok := w.currentAccount(); ok && ac.Protocol() == account.Gmail {
+	ac, ok := w.currentAccount()
+	if ok && ac.Protocol() == account.Graph {
+		if folder != "" {
+			w.watched[folder] = true
+		}
+		return
+	}
+	if ok && ac.Protocol() == account.Gmail {
 		clear(w.watched)
 		folder = w.selected
 		if folder == "" {
@@ -374,6 +382,9 @@ func (w *accountSyncWorker) nextTask(now time.Time) (syncTask, bool) {
 	if hasFolder {
 		return syncTask{kind: taskFolder, folder: dueFolder, req: req}, true
 	}
+	if folder := w.takeContinuation(); folder != "" {
+		return syncTask{kind: taskFolder, folder: folder, req: folderSyncRequest{force: true, continuation: true}}, true
+	}
 	if w.session != nil && len(w.unreadPending) > 0 {
 		return syncTask{kind: taskUnread}, true
 	}
@@ -381,6 +392,27 @@ func (w *accountSyncWorker) nextTask(now time.Time) (syncTask, bool) {
 		return syncTask{kind: taskPrefetch, folder: folder, items: items}, true
 	}
 	return syncTask{}, false
+}
+
+// Resume paged deltas after user requests and due polls. Among incomplete
+// folders, prioritize the one that has waited longest.
+func (w *accountSyncWorker) takeContinuation() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var chosen string
+	for folder := range w.watched {
+		st := w.states[folder]
+		if st == nil || !st.continuing || st.lastError != nil {
+			continue
+		}
+		if chosen == "" || st.lastSuccess.Before(w.states[chosen].lastSuccess) {
+			chosen = folder
+		}
+	}
+	if chosen != "" {
+		w.inflight = chosen
+	}
+	return chosen
 }
 
 func (w *accountSyncWorker) takeRequest() (string, folderSyncRequest, bool) {
@@ -558,6 +590,7 @@ func (w *accountSyncWorker) executeTask(task syncTask) {
 
 // folderSyncRequest is the worker-internal form of Request.
 type folderSyncRequest struct {
+	continuation bool
 	reconnect    bool
 	force        bool
 	foldersForce bool

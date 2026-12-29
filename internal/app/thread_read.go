@@ -138,9 +138,9 @@ func (a *app) threadSeen(k key) {
 				a.setStatus(statusPlain, "已读状态保存失败 · "+err.Error())
 				return
 			}
-			if next.Folder != folder || item.IMAP != nil || ac.Protocol() == account.Gmail {
+			if next.Folder != folder || item.IMAP != nil || ac.Protocol() != account.IMAP {
 				for id := range a.cache {
-					if id[0] == ac.ID && (id[1] == folder || item.IMAP != nil || ac.Protocol() == account.Gmail) {
+					if id[0] == ac.ID && (id[1] == folder || item.IMAP != nil || ac.Protocol() != account.IMAP) {
 						delete(a.cache, id)
 					}
 				}

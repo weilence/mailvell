@@ -227,37 +227,11 @@ func (g *gmailBackend) Raw(ctx context.Context, _ string, s mail.Summary) ([]byt
 }
 
 func (g *gmailBackend) ReadMessages(ctx context.Context, folder string, items []mail.Summary, deliver func(mail.Summary, mail.Message, error)) error {
-	for _, s := range items {
-		raw, err := g.Raw(ctx, folder, s)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			deliver(s, mail.Message{}, err)
-			continue
-		}
-		m, err := codec.DecodeMessage(s, raw)
-		m.Raw = raw
-		deliver(s, m, err)
-	}
-	return nil
+	return protocol.ReadMessages(ctx, g, folder, items, deliver)
 }
 func (g *gmailBackend) PrefetchWithYield(ctx context.Context, folder string, items []mail.Summary, save func(mail.Summary, []byte) error, yield func() bool) error {
-	for _, s := range items {
-		if yield != nil && yield() {
-			return protocol.ErrPrefetchYield
-		}
-		raw, err := g.Raw(ctx, folder, s)
-		if err != nil {
-			return err
-		}
-		if err = save(s, raw); err != nil {
-			return err
-		}
-	}
-	return nil
+	return protocol.PrefetchWithYield(ctx, g, folder, items, save, yield)
 }
-
 func (g *gmailBackend) modify(ctx context.Context, s mail.Summary, add, remove []string) error {
 	id, err := g.id(ctx, s)
 	if err != nil {

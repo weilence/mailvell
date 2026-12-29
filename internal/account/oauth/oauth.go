@@ -28,6 +28,7 @@ type Protocol string
 const (
 	IMAP  Protocol = "imap"
 	Gmail Protocol = "gmail"
+	Graph Protocol = "graph"
 )
 
 func (p Provider) DefaultProtocol() Protocol {
@@ -42,7 +43,7 @@ func (p Provider) Supports(protocol Protocol) bool {
 	case Google:
 		return protocol == Gmail || protocol == IMAP
 	case Outlook, Microsoft365:
-		return protocol == IMAP
+		return protocol == IMAP || protocol == Graph
 	}
 	return false
 }
@@ -84,6 +85,9 @@ func config(p Provider, protocol Protocol) (oauth2.Config, error) {
 		const base = "https://login.microsoftonline.com/common/oauth2/v2.0/"
 		c.Endpoint = oauth2.Endpoint{AuthURL: base + "authorize", TokenURL: base + "token"}
 		c.Scopes = []string{"offline_access", "https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send"}
+		if protocol == Graph {
+			c.Scopes = []string{"offline_access", "https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/Mail.ReadWrite", "https://graph.microsoft.com/Mail.Send"}
+		}
 	default:
 		return c, errors.New("不支持的授权服务")
 	}

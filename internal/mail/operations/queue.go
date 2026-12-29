@@ -204,7 +204,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			break
 		}
 		ac, found := cfg.AccountByID(op.AccountID)
-		target := operationTarget(op, found && ac.Protocol() == account.Gmail)
+		target := operationTarget(op, found && ac.Protocol() != account.IMAP)
 		if op.Failed {
 			// Preserve the first failure, including across restarts. Later
 			// blocked rows already include its reason.
@@ -329,14 +329,14 @@ type queueTarget struct {
 	remote   string
 }
 
-func operationTarget(op storage.Operation, gmailAPI bool) queueTarget {
+func operationTarget(op storage.Operation, sharedAPI bool) queueTarget {
 	// A Gmail message may be edited through several labels. The IMAP
 	// extension stores its provider ID; the API uses a shared local key.
 	if op.IMAPRemote != "" {
 		return queueTarget{scope: op.Scope, remote: op.IMAPRemote}
 	}
 	target := queueTarget{scope: op.Scope, validity: op.Validity, uid: uint32(op.UID)}
-	if !gmailAPI {
+	if !sharedAPI {
 		target.folder = op.Folder
 	}
 	return target

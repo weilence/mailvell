@@ -17,7 +17,7 @@ type rowReader interface {
 }
 
 func usesLabels(ctx context.Context, q rowReader, a account.Account) (bool, error) {
-	if a.Protocol() == account.Gmail {
+	if a.Protocol() != account.IMAP {
 		return true, nil
 	}
 	var active bool
@@ -104,7 +104,7 @@ func (c *Cache) StoreGmailIMAP(ctx context.Context, a account.Account, folder st
 		if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder='' AND uid=? AND validity<>?", key, id, page.Validity); err != nil {
 			return err
 		}
-		if err = putGmailSummary(ctx, tx, key, s); err != nil {
+		if err = putSharedSummary(ctx, tx, key, s); err != nil {
 			return err
 		}
 	}

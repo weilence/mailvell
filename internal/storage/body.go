@@ -122,7 +122,7 @@ func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s
 	source := folder
 	folder = messageFolder(a, folder, s)
 	// A remote search can open a message outside the synchronized pages.
-	if search && s.RemoteID != "" && a.Protocol() != account.IMAP {
+	if search && s.RemoteID != "" && a.Protocol() == account.Gmail {
 		data, e := json.Marshal(s)
 		if e != nil {
 			return e
@@ -137,7 +137,7 @@ func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s
 		if n, e := inserted.RowsAffected(); e != nil {
 			return e
 		} else if n == 1 {
-			if e = indexGmailLabels(ctx, tx, Scope(a), s); e != nil {
+			if e = indexViews(ctx, tx, Scope(a), s); e != nil {
 				return e
 			}
 		}

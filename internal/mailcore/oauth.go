@@ -9,6 +9,7 @@ import (
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/protocol/gmail"
+	"github.com/weilence/mailvell/internal/protocol/graph"
 )
 
 // AuthorizeMailbox verifies the provider account before storing its grant.
@@ -29,7 +30,9 @@ func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a ac
 	if err != nil {
 		return cfg, err
 	}
-	if mode == account.Gmail {
+	if mode == account.Graph {
+		err = graph.Verify(ctx, a.Email, token.AccessToken)
+	} else if mode == account.Gmail {
 		err = gmail.Verify(ctx, a.Email, token.AccessToken)
 		a.ServerSaves = true
 		a.SentFolder = ""

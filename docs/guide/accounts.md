@@ -8,7 +8,9 @@ Select **添加邮箱**. Automatic setup recognizes 163, 126, yeah.net, QQ, Gmai
 
 ## Browser sign-in
 
-[Configure OAuth](oauth.md) for Google, Outlook.com or Microsoft 365. Under **Google 连接方式** choose Gmail API (default) or IMAP + SMTP. Standard Gmail password accounts can use **改用 Google 登录**. Resolve pending or failed changes and sent copies first. **重新授权并保存** saves all edits after verification. **重新授权** alone only refreshes credentials. Each protocol has a separate cache. Switching back can reuse an existing cache.
+[Configure OAuth](oauth.md) for Google, Outlook.com or Microsoft 365. For Outlook.com and Microsoft 365, select **微软连接方式 → Microsoft Graph（推荐）**. Existing IMAP accounts keep their settings until you choose **重新授权并保存**. Graph indexes the folders in your primary mailbox, including Junk Email and Deleted Items. Each folder syncs independently. Moving a message preserves its cached body. The separate Exchange Online Archive mailbox is unavailable. Graph saves sent mail automatically for the default sender. For independent SMTP senders, confirm that the SMTP provider saves copies before sending.
+
+Under **Google 连接方式** choose Gmail API (default) or IMAP + SMTP. Standard Gmail password accounts can use **改用 Google 登录**. Resolve pending or failed changes and sent copies first. **重新授权并保存** saves all edits after verification. **重新授权** alone only refreshes credentials. Each protocol has a separate cache. Switching back can reuse an existing cache.
 
 ## Add a sender
 

@@ -2,12 +2,14 @@ package mailcore
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/protocol/gmail"
+	"github.com/weilence/mailvell/internal/protocol/graph"
 	"github.com/weilence/mailvell/internal/protocol/imap"
 	"github.com/weilence/mailvell/internal/protocol/smtp"
 )
@@ -19,6 +21,9 @@ func (c Client) NewSession(ctx context.Context, a account.Account) (*imap.Sessio
 }
 
 func (c Client) Backend(a account.Account) protocol.Backend {
+	if a.Protocol() == account.Graph {
+		return graph.New(protocol.Connection(c), a)
+	}
 	if a.Protocol() == account.Gmail {
 		return gmail.New(protocol.Connection(c), a)
 	}
@@ -63,6 +68,9 @@ func (c Client) Deliver(ctx context.Context, a account.Account, i account.Identi
 		return protocol.Delivery{}, protocol.ErrInvalidTarget
 	}
 	if i.ID != a.ID {
+		if a.Protocol() == account.Graph && !i.ServerSaves {
+			return protocol.Delivery{}, fmt.Errorf("Graph 无法导入已发送副本，请先在独立发件身份中确认由 SMTP 服务商保存副本")
+		}
 		return smtp.Client(c).Deliver(ctx, a, i, d)
 	}
 	return c.Backend(a).Submit(ctx, i, d)

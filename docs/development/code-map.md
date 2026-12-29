@@ -24,6 +24,7 @@
 | protocol | 会话与可选能力契约、连接依赖、协议错误 | account、account/oauth、mail |
 | protocol/imap | IMAP 会话、Gmail 扩展、同步和归档 | account、mail、mail/codec、protocol |
 | protocol/smtp | SMTP 登录与提交 | account、mail、mail/codec、protocol |
+| protocol/graph | Microsoft Graph 目录、同步、原信与发送 | account、account/oauth、mail、mail/codec、protocol |
 | protocol/gmail | Gmail API 会话、标签、同步与发送 | account、account/oauth、mail、mail/codec、protocol |
 | account/oauth | OAuth 授权、回调与刷新 | 无 |
 

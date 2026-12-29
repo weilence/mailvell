@@ -68,7 +68,7 @@ func (c *Cache) RemoteID(ctx context.Context, a account.Account, local uint32) (
 }
 
 func (c *Cache) PageToken(ctx context.Context, a account.Account, folder string) (string, error) {
-	if a.Protocol() == account.IMAP {
+	if a.Protocol() != account.Gmail {
 		return "", nil
 	}
 	var token string

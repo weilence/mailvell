@@ -87,6 +87,7 @@ type SyncState struct {
 // cached UID still present; Removed lists cached UIDs that vanished.
 type SyncChanges struct {
 	Validity         uint32
+	ResetFolder      bool // Rebuild a single folder after its delta token expires.
 	Full             bool
 	More             bool
 	Added            []mail.Summary

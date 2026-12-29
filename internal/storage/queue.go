@@ -47,7 +47,7 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder 
 	}
 	switch action {
 	case ActionAddLabel, ActionRemoveLabel:
-		if a.Protocol() == account.IMAP || target == "" || strings.ContainsAny(target, " \r\n\t") {
+		if a.Protocol() != account.Gmail || target == "" || strings.ContainsAny(target, " \r\n\t") {
 			return Operation{}, protocol.ErrInvalidTarget
 		}
 	case ActionSeen:
@@ -95,7 +95,7 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder 
 }
 
 func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
-	// The empty storage folder identifies an account-wide Gmail row. An
+	// The empty storage folder identifies an account-wide row. An
 	// IMAP scope can only match the exact source folder.
 	var folder string
 	var data []byte
@@ -106,11 +106,11 @@ func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 	if err != nil {
 		return err
 	}
-	gmail := folder == ""
-	if op.IMAPRemote != "" && !gmail {
+	shared := folder == ""
+	if op.IMAPRemote != "" && !shared {
 		return nil
 	}
-	if !gmail && op.Action == ActionMove {
+	if !shared && op.Action == ActionMove {
 		_, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, folder, op.Validity, op.UID)
 		return err
 	}
@@ -127,13 +127,15 @@ func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 		if err != nil {
 			return err
 		}
-		if gmail && s.IMAP == nil {
+		if shared && s.IMAP == nil && s.GraphFolder == "" {
 			s.SetLabel("UNREAD", !s.Seen)
 		}
 	case ActionAddLabel, ActionRemoveLabel:
 		s.SetLabel(op.Target, op.Action == ActionAddLabel)
 	case ActionMove:
-		if s.IMAP != nil {
+		if s.GraphFolder != "" {
+			s.GraphFolder = op.Target
+		} else if s.IMAP != nil {
 			if err = projectIMAPMove(ctx, tx, op, &s); err != nil {
 				return err
 			}
@@ -143,8 +145,8 @@ func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 	default:
 		return fmt.Errorf("未知的待同步操作 %q", op.Action)
 	}
-	if gmail {
-		return putGmailSummary(ctx, tx, op.Scope, s)
+	if shared {
+		return putSharedSummary(ctx, tx, op.Scope, s)
 	}
 	data, err = json.Marshal(s)
 	if err != nil {

@@ -58,6 +58,9 @@ func (m *Manager) Authorize(ctx context.Context, p Provider, protocol Protocol, 
 	go func() { defer close(done); _ = server.Serve(ln) }()
 	defer server.Close()
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("login_hint", email)}
+	if protocol == Graph {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "select_account"))
+	}
 	if p == Google {
 		opts = append(opts, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))
 	}
@@ -84,6 +87,16 @@ func (m *Manager) Authorize(ctx context.Context, p Provider, protocol Protocol, 
 	}
 	if scope, _ := t.Extra("scope").(string); p == Google && scope != "" && !slices.Contains(strings.Fields(scope), c.Scopes[0]) {
 		return nil, errors.New("未获得所选连接方式需要的 Google 邮件权限，请重新授权")
+	}
+	if protocol == Graph {
+		scope, _ := t.Extra("scope").(string)
+		granted := map[string]bool{}
+		for _, s := range strings.Fields(scope) {
+			granted[strings.TrimPrefix(strings.ToLower(s), "https://graph.microsoft.com/")] = true
+		}
+		if !granted["mail.readwrite"] || !granted["mail.send"] || !granted["user.read"] {
+			return nil, errors.New("请允许 Microsoft Graph 读取个人资料、读写邮件和发送邮件")
+		}
 	}
 	return t, nil
 }

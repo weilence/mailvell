@@ -23,8 +23,9 @@ For HTTP 403 during `users.getProfile`, check the reason. For `SERVICE_DISABLED`
 ## Microsoft
 
 1. [Register a desktop app](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration) for organizational and personal accounts. Set the redirect to `http://localhost` with a runtime port and no secret.
-2. Grant [delegated Exchange permissions](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) for `offline_access`, `https://outlook.office.com/IMAP.AccessAsUser.All` and `https://outlook.office.com/SMTP.Send`. Graph mail permissions alone do not cover these protocols.
-3. Choose Outlook.com for personal Outlook, Hotmail, Live or MSN and [enable IMAP](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com). Choose Microsoft 365 for work or school. Ask the administrator to allow IMAP, [SMTP AUTH](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission) and consent. There is no password fallback.
+2. Choose Outlook.com for personal accounts or Microsoft 365 for work or school. For **Microsoft Graph** (default), grant delegated [User.Read, Mail.ReadWrite and Mail.Send](https://learn.microsoft.com/en-us/graph/permissions-reference) and request offline_access. Mailvell checks the primary address and inbox through Graph. IMAP and SMTP are optional.
+3. Only for **IMAP + SMTP**, grant [delegated Exchange permissions](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) for `offline_access`, `https://outlook.office.com/IMAP.AccessAsUser.All` and `https://outlook.office.com/SMTP.Send`. Graph mail permissions alone do not cover these protocols.
+For this option, personal Outlook, Hotmail, Live and MSN users should [enable IMAP](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com). Choose Microsoft 365 for work or school. Ask the administrator to allow IMAP, [SMTP AUTH](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission) and consent. There is no password fallback.
 
 ## Verification and renewal
 
@@ -34,6 +35,6 @@ For HTTP 403 during `users.getProfile`, check the reason. For `SERVICE_DISABLED`
 | Outlook.com | outlook.office365.com | smtp-mail.outlook.com |
 | Microsoft 365 | outlook.office365.com | smtp.office365.com |
 
-Choose the same address in the browser. Gmail API checks the primary address via users.getProfile. Other options open INBOX read-only and verify SMTP login. No test message is sent. Cancel in **账号管理** or wait up to three minutes. Microsoft sent-copy preferences are under **发信与已发送**.
+Choose the same address in the browser. Gmail API checks the primary address via users.getProfile. IMAP accounts open INBOX read-only and verify SMTP login. No test message is sent. Cancel in **账号管理** or wait up to three minutes. IMAP sent-copy preferences are under **发信与已发送**.
 
 Use **重新授权** to renew credentials. To revoke access, visit the provider’s permissions page. See [account setup](accounts.md) before changing protocols. Switching retains the account ID and senders. Pending operations do not transfer. Cancelled or failed changes leave the previous configuration intact.

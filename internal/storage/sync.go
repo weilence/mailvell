@@ -21,6 +21,9 @@ func (c *Cache) State(ctx context.Context, a account.Account, folder string) (pr
 	if a.Protocol() == account.Gmail {
 		return c.gmailState(ctx, key, folder)
 	}
+	if a.Protocol() == account.Graph {
+		return c.graphState(ctx, key, folder)
+	}
 	var one int
 	err := c.db.QueryRowContext(ctx, "SELECT 1 FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -91,6 +94,12 @@ func (c *Cache) ApplySync(ctx context.Context, a account.Account, folder string,
 	defer tx.Rollback()
 	if a.Protocol() == account.Gmail {
 		if err = applyGmailHistory(ctx, tx, key, changes); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if a.Protocol() == account.Graph {
+		if err = applyGraphDelta(ctx, tx, key, folder, changes); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -206,6 +215,15 @@ func (c *Cache) StorePage(ctx context.Context, a account.Account, folder string,
 	if a.Protocol() == account.Gmail {
 		if err = storeGmailPage(ctx, tx, key, folder, p, first); err != nil {
 			return err
+		}
+		return tx.Commit()
+	}
+	if a.Protocol() == account.Graph {
+		for _, s := range p.Items {
+			s.GraphFolder = folder
+			if err = putSharedSummary(ctx, tx, key, s); err != nil {
+				return err
+			}
 		}
 		return tx.Commit()
 	}

@@ -64,6 +64,7 @@ type Protocol = oauth.Protocol
 const (
 	IMAP  = oauth.IMAP
 	Gmail = oauth.Gmail
+	Graph = oauth.Graph
 )
 
 func (a Account) Protocol() Protocol {

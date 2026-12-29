@@ -8,7 +8,9 @@
 
 ## 浏览器登录
 
-Google、Outlook.com 和 Microsoft 365 需要先[配置 OAuth](oauth.zh-CN.md)。「Google 连接方式」可选 Gmail API（默认）或 IMAP + SMTP。标准 Gmail 密码账号可选择「改用 Google 登录」。切换前先处理待同步、失败和待归档任务。「重新授权并保存」在验证后保存当前账户全部修改，「重新授权」只更新凭证。两种协议的缓存独立，切回时可复用。
+Google、Outlook.com 和 Microsoft 365 需要先[配置 OAuth](oauth.zh-CN.md)。Outlook.com 和 Microsoft 365 新账号默认使用 Microsoft Graph。已有账号在「微软连接方式」选择「Microsoft Graph（推荐）」并点击「重新授权并保存」。Graph 为主邮箱中的可见邮件目录分别同步，包括垃圾邮件和已删除邮件。移动邮件后可复用原缓存正文。独立的 Exchange Online 存档邮箱不在同步范围内。默认身份发出的邮件由微软保存副本。独立 SMTP 身份需要先确认由 SMTP 服务商保存副本。
+
+「Google 连接方式」可选 Gmail API（默认）或 IMAP + SMTP。标准 Gmail 密码账号可选择「改用 Google 登录」。切换前先处理待同步、失败和待归档任务。「重新授权并保存」在验证后保存当前账户全部修改，「重新授权」只更新凭证。两种协议的缓存独立，切回时可复用。
 
 ## 增加发件身份
 

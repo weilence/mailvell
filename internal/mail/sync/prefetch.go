@@ -68,7 +68,7 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mail.Summary)
 	if ac.OfflineWindow() <= 0 {
 		return
 	}
-	if ac.Protocol() == account.Gmail || items[0].IMAP != nil {
+	if ac.Protocol() != account.IMAP || items[0].IMAP != nil {
 		items = slices.DeleteFunc(items, func(s mail.Summary) bool { return cache.HasBody(w.ctx, ac, folder, s) })
 		if len(items) == 0 {
 			return

@@ -362,7 +362,9 @@ func (c *composer) finish(serial int, account acct.Account, identity acct.Identi
 		}
 		c.app.setStatus(statusPlain, note+" · "+archiveErr.Error())
 	} else {
-		if account.Protocol() == acct.Gmail && identity.ID == account.ID {
+		if account.Protocol() == acct.Graph && identity.ID == account.ID {
+			c.app.setStatus(statusPlain, "Microsoft Graph 已接受邮件")
+		} else if account.Protocol() == acct.Gmail && identity.ID == account.ID {
 			c.app.setStatus(statusPlain, "Gmail 已接受邮件")
 		} else {
 			c.app.setStatus(statusPlain, "SMTP 已接受邮件")

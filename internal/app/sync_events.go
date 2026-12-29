@@ -33,6 +33,8 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			}
 			mode := "IMAP 轮询"
 			switch {
+			case current.Protocol() == acct.Graph:
+				mode = "Microsoft Graph 轮询"
 			case current.Protocol() == acct.Gmail:
 				mode = "Gmail API 轮询"
 			case e.Idle:
@@ -99,7 +101,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			}
 			// A completed history pass can change the visible label even
 			// if the user switched labels while the request was in flight.
-			if box := a.Box.Peek(); (current.Protocol() == acct.Gmail || mail.SharedViews(a.directories[ac.ID])) && box.Account.ID == ac.ID && box.Folder != "" && box.Folder != folder {
+			if box := a.Box.Peek(); (current.Protocol() != acct.IMAP || mail.SharedViews(a.directories[ac.ID])) && box.Account.ID == ac.ID && box.Folder != "" && box.Folder != folder {
 				a.folderRevision[[2]string{ac.ID, box.Folder}]++
 				a.loadLocalFolder(current, box.Folder)
 			}

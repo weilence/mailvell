@@ -11,10 +11,10 @@ import (
 	"github.com/weilence/mailvell/internal/protocol"
 )
 
-// Gmail IDs identify a message across the account. The empty folder is
+// Native API IDs identify a message across the account. The empty folder is
 // reserved for its single stored row. Ordinary IMAP keys include the mailbox.
 func messageFolder(a account.Account, folder string, s mail.Summary) string {
-	if a.Protocol() == account.Gmail || s.IMAP != nil {
+	if a.Protocol() != account.IMAP || s.IMAP != nil {
 		return ""
 	}
 	return folder
@@ -83,7 +83,7 @@ func storeGmailPage(ctx context.Context, tx *sql.Tx, key, folder string, p Page,
 		if p.Validity != 0 && s.Validity != p.Validity {
 			return protocol.ErrInvalidTarget
 		}
-		if err := putGmailSummary(ctx, tx, key, s); err != nil {
+		if err := putSharedSummary(ctx, tx, key, s); err != nil {
 			return err
 		}
 	}
@@ -115,7 +115,7 @@ func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d protocol.S
 		if s.Validity != d.Validity {
 			return protocol.ErrInvalidTarget
 		}
-		if err := putGmailSummary(ctx, tx, key, s); err != nil {
+		if err := putSharedSummary(ctx, tx, key, s); err != nil {
 			return err
 		}
 	}
@@ -130,7 +130,7 @@ func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d protocol.S
 	return err
 }
 
-func putGmailSummary(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
+func putSharedSummary(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
 	if s.UID == 0 || s.Validity == 0 || s.RemoteID == "" {
 		return protocol.ErrInvalidTarget
 	}
@@ -138,19 +138,21 @@ func putGmailSummary(ctx context.Context, tx *sql.Tx, key string, s mail.Summary
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary,summary_search) VALUES(?,'',?,?,?,?)
- ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary,summary_search=excluded.summary_search`, key, s.Validity, s.UID, data, summarySearch(s)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO messages(scope,folder,validity,uid,summary,summary_search,has_attachments) VALUES(?,'',?,?,?,?,?)
+ ON CONFLICT(scope,folder,validity,uid) DO UPDATE SET summary=excluded.summary,summary_search=excluded.summary_search,has_attachments=MAX(messages.has_attachments,excluded.has_attachments)`, key, s.Validity, s.UID, data, summarySearch(s), s.HasAttachments); err != nil {
 		return err
 	}
-	return indexGmailLabels(ctx, tx, key, s)
+	return indexViews(ctx, tx, key, s)
 }
 
-func indexGmailLabels(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
+func indexViews(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM gmail_labels WHERE scope=? AND uid=?", key, s.UID); err != nil {
 		return err
 	}
 	labels := s.GmailFolders()
-	if s.IMAP != nil {
+	if s.GraphFolder != "" {
+		labels = []string{s.GraphFolder}
+	} else if s.IMAP != nil {
 		labels = s.IMAP.Views
 	}
 	for _, label := range labels {

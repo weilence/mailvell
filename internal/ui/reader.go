@@ -16,7 +16,7 @@ func (v *View) welcome() {
 	ui.Column().Style(wide, grow, s.Align(s.Center), s.Justify(s.Center), s.Gap(14)).Children(func() {
 		ui.Icon(folderIcons["收件箱"]).Style(v.font(56), s.TextColor(s.Palette.Accent))
 		ui.Text("欢迎使用 Mailvell").Style(v.heading())
-		ui.Text("添加邮箱，开始收发邮件。支持 Gmail API、IMAP 和 SMTP。").Style(v.muted())
+		ui.Text("添加邮箱，开始收发邮件。支持 Microsoft Graph、Gmail API、IMAP 和 SMTP。").Style(v.muted())
 		ui.PrimaryButton("添加邮箱").Style(s.MarginTop(10), s.PaddingX(32), s.Height(38)).Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.AddAccount != nil {
 				v.actions.AddAccount()

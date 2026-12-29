@@ -4,7 +4,7 @@
 
 ## 凭证与目标服务器
 
-Gmail API 令牌只用于固定的 API 域名。Google 与 Microsoft 的 IMAP 和 SMTP 使用 XOAUTH2，令牌仅发往所选服务商预设的服务器。当前只请求邮箱访问权限。
+Gmail API 令牌只用于固定的 API 域名。Google 与 Microsoft 的 IMAP 和 SMTP 使用 XOAUTH2，令牌仅发往所选服务商预设的服务器。Microsoft Graph 使用独立的授权范围，申请基本资料、邮件读写、发送与离线访问。访问令牌仅发往 graph.microsoft.com，禁止重定向。
 
 浏览器授权使用 PKCE、临时回环回调和系统钥匙串。账户配置只保留授权引用。更换凭证先验证再保存，失败回滚新凭证，成功后才清理旧凭证。参见[授权指南](../guide/oauth.zh-CN.md)。
 
