@@ -9,6 +9,8 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
+type ReaderFactory func(mc.ImageProxySettings) (*mygo.WebView, error)
+
 // AccountSubmission carries the values of an inline account editor to the
 // application layer. Editor reports failures back into the same form.
 type AccountSubmission struct {
@@ -56,7 +58,7 @@ type Actions struct {
 	SaveAttachment   func(mc.Attachment)
 	SaveAttachments  func([]mc.Attachment)
 	CopyMIME         func(Key)
-	NewReaderView    func(mc.ImageProxySettings) (*mygo.WebView, error)
+	NewReaderView    ReaderFactory
 	SetImageSender   func(string, string, bool)
 	GrantImages      func(Key)
 	SaveImageProxy   func(mc.ImageProxySettings, *ui.Signal[string])

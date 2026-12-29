@@ -26,9 +26,6 @@ func (a *app) selectionChanged(k, prev key) {
 			return
 		}
 	}
-	if k != prev && a.ReaderScroll != nil {
-		a.ReaderScroll.ScrollTo(0, 0)
-	}
 	if k.UID != 0 && k != prev && (a.Message.Peek() == nil || prev.UID != 0) {
 		if m := a.Message.Peek(); m != nil && a.Box.Peek().Key(m.Summary) == k {
 			return

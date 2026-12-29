@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -199,5 +200,24 @@ func TestThreadReferencesTakePrecedenceOverParent(t *testing.T) {
 	groups := box.threads()
 	if len(groups) != 2 || len(groups[0]) != 2 || groups[0][1].Key.UID != 1 || groups[1][0].Key.UID != 2 {
 		t.Fatal(groups)
+	}
+}
+
+func TestThreadDisplayOrdersByDateThenUID(t *testing.T) {
+	box := Mailbox{Items: []mc.Summary{
+		{UID: 4, Parent: "root", Date: time.Unix(30, 0)},
+		{UID: 3, Parent: "root", Date: time.Unix(10, 0)},
+		{UID: 2, Parent: "root", Date: time.Unix(10, 0)},
+		{UID: 1, Parent: "root", Date: time.Unix(20, 0)},
+	}}
+	groups := box.threads()
+	rows := threadRows(groups, func(Key) bool { return true })
+	for i, want := range []uint32{4, 2, 3, 1, 4} {
+		if rows[i].Key.UID != want {
+			t.Fatal("wrong order", i, rows[i].Key)
+		}
+	}
+	if groups[0][0].Key.UID != 4 || !rows[4].LastChild {
+		t.Fatal("lost thread head or last row")
 	}
 }

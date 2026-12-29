@@ -696,10 +696,11 @@ func TestSearchUncachedBodyUsesOnDemandRead(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	waitUI(t, tt, "uncached body uses the on-demand read and reports failure", func() bool {
+		cards := a.views.HeadlessCards()
 		ops, _ := a.disk.Operations(ctx)
 		return a.Chosen.Peek() == (key{Box: ac.ID, Folder: "INBOX", Validity: 3, UID: 7}) && a.Message.Peek() == nil && len(ops) == 0 &&
 			!a.Locked.Peek() && dials.Load() > 0 && strings.HasPrefix(a.Status.Peek(), "读取邮件失败") &&
-			strings.Contains(a.Status.Peek(), "本地无可用正文") && tt.HasText("读取正文")
+			strings.Contains(a.Status.Peek(), "本地无可用正文") && len(cards) == 1 && cards[0].Retry
 	})
 	sv := a.Search.Peek()
 	if sv == nil || len(sv.Items) != 1 || sv.Items[0].Seen || a.Box.Peek().Items[0].Seen {

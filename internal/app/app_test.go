@@ -128,25 +128,15 @@ func TestReaderKeepsPosition(t *testing.T) {
 	a.Chosen.Set(b.Key(first))
 	a.Message.Set(&mc.Message{Summary: first, Body: strings.Repeat("邮件内容\n", 100)})
 	tt := ui.NewTester(a.view, 1080, 700)
-	if err := tt.Click("详情"); err != nil {
-		t.Fatal(err)
-	}
-	before, ok := tt.Find("收起")
-	if !ok {
-		t.Fatal(tt.Texts())
-	}
-	tt.Scroll(ui.Point{X: 800, Y: 500}, 0, 80)
-	scrolled, _ := tt.Find("收起")
-	if scrolled.Y >= before.Y {
-		t.Fatal("reader did not scroll", before, scrolled)
-	}
+	pos := view.Position{Key: b.Key(first), Offset: 80}
+	a.BodyPosition.Set(pos)
 	next := b
 	next.Items = append([]mc.Summary(nil), b.Items...)
 	next.Items[1].Cached = true
 	a.publish(&next)
 	tt.Frame()
-	if after, ok := tt.Find("收起"); !ok || after.Y != scrolled.Y {
-		t.Fatal("reader reset after prefetch", scrolled, after)
+	if a.BodyPosition.Peek() != pos || a.Chosen.Peek() != pos.Key {
+		t.Fatal("reader reset after prefetch")
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
@@ -182,14 +172,9 @@ func TestMailbox(t *testing.T) {
 			t.Fatal(err, tt.Texts())
 		}
 	}
-	click("详情")
-	if !tt.HasText("抄送") || !tt.HasText("team@example.org") {
-		t.Fatal(tt.Texts())
-	}
-	click("收起")
 	tt.SetSystemMenus(true)
-	click("邮件操作 " + b.Items[0].Subject)
-	if !strings.Contains(strings.Join(tt.Menu(), ","), "移动到") {
+	click("移动到")
+	if !strings.Contains(strings.Join(tt.Menu(), ","), "归档") {
 		t.Fatal(tt.Menu())
 	}
 	tt.CloseMenu()

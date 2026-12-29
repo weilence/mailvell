@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mailhtml"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -22,7 +23,7 @@ func Run() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	a := newApp(st, cfg)
+	a := newApplication(st, cfg, mailhtml.NewView)
 	a.loadLayout()
 	mygo.Theme.SetSource(view.ThemeSource(a.Appearance.Peek()))
 	dir, cacheErr := mailcache.DefaultDir()

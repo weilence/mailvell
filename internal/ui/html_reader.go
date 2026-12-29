@@ -243,7 +243,7 @@ func queueReaderUpdate(updates chan readerSnapshot, next readerSnapshot) {
 	updates <- next
 }
 
-func (c *conversation) mount(web *mygo.WebView, fail func()) {
+func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot) {
 	host := ui.Current()
 	c.openURL = host.OpenURL
 	life, cancel := context.WithCancel(context.Background())
@@ -278,18 +278,18 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 			e.PreventDefault()
 		}
 	}))
-	fallback := func() {
+	reportFailure := func() {
 		host.Post(func() {
 			if life.Err() == nil {
 				fail()
 			}
 		})
 	}
-	ui.OnCleanup(page.OnRenderProcessGone(func(string) { fallback() }))
+	ui.OnCleanup(page.OnRenderProcessGone(func(string) { reportFailure() }))
 	// Coalesce snapshots while the browser is busy. A single writer keeps all
 	// incremental patches in order, even across rapid keyboard navigation.
 	updates := make(chan readerSnapshot, 1)
-	c.send = func(s readerSnapshot) {
+	send := func(s readerSnapshot) {
 		if thread != s.Thread {
 			thread = s.Thread
 			active.Set(false)
@@ -324,7 +324,7 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 			case <-life.Done():
 				return
 			case <-timeout.C:
-				fallback()
+				reportFailure()
 				return
 			case <-loaded:
 				// The initial about:blank can finish before LoadHTML.
@@ -347,13 +347,14 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 				}
 				data, err := json.Marshal(patch)
 				if err != nil || !eval("window.renderConversation("+string(data)+")") {
-					fallback()
+					reportFailure()
 					return
 				}
 				host.Post(func() {
 					if life.Err() != nil || thread != next.Thread {
 						return
 					}
+					c.view.state.readerReady.Set(true)
 					for id := range c.links {
 						if versions.items[id].Message == nil {
 							delete(c.links, id)
@@ -373,4 +374,5 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 			}
 		}
 	}()
+	return send
 }

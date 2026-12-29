@@ -11,35 +11,19 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-// Only the toolbar and subject participate in native layout. The fallback
-// remains usable when the platform cannot start its web engine.
 func (v *View) reader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
-	if v.actions.NewReaderView == nil {
-		v.fallbackReader(groups, jump)
-		return
-	}
 	rows := v.conversationRows(groups)
 	ui.Show(func() bool { return len(v.state.Config.Get().Accounts) > 0 }, func() {
-		ui.DynamicOn(func() mc.ImageProxySettings { return v.state.Config.Get().EffectiveImageProxy() }, func(proxy mc.ImageProxySettings) {
-			failed := ui.NewSignal(false)
-			ui.Show(failed.Get, func() { v.fallbackReader(groups, jump) }, func() {
-				web, err := v.actions.NewReaderView(proxy)
-				if err != nil || web == nil {
-					v.fallbackReader(groups, jump)
-					return
-				}
-				c := newConversation(v)
-				c.pane(rows, jump, func() { c.mount(web, func() { failed.Set(true) }) })
-			})
-		})
-	}, func() { v.fallbackReader(groups, jump) })
+		c := newConversation(v)
+		c.pane(rows, jump, c.surface)
+	}, v.emptyReader)
 }
 
 func (c *conversation) pane(rows *ui.Memo[[]Row], jump *ui.Signal[*Key], mount func()) {
 	v := c.view
 	// Keep the native surface at its final size even between folders.
 	// Cover both title and content until the same page is ready.
-	covered := func() bool { return c.displayedSubject.Get() == "" }
+	covered := func() bool { return c.displayedSubject.Get() == "" && !c.unavailable.Get() }
 	ui.Column().Style(full).Children(func() {
 		ui.Column().Style(full, s.PaddingX(18), s.PaddingY(12), s.Gap(10)).IgnoreInput(covered).AccessHidden(covered).Children(func() {
 			v.conversationHeader(rows, c)
@@ -211,6 +195,7 @@ type cardState struct {
 type conversation struct {
 	resume           *readerAnchor
 	displayedSubject *ui.Signal[string]
+	unavailable      *ui.Signal[bool]
 	view             *View
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -227,7 +212,7 @@ type conversation struct {
 }
 
 func newConversation(v *View) *conversation {
-	return &conversation{view: v, links: make(map[int][]string), embedded: make(map[int]map[string]bool), displayedSubject: ui.NewSignal("")}
+	return &conversation{view: v, links: make(map[int][]string), embedded: make(map[int]map[string]bool), displayedSubject: ui.NewSignal(""), unavailable: ui.NewSignal(false)}
 }
 
 // The native subject follows the displayed page. A delayed acknowledgment

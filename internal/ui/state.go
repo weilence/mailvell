@@ -392,7 +392,7 @@ type State struct {
 	MoreLoading          *ui.Signal[bool]
 	MoreError            *ui.Signal[string]
 	Pending              *ui.Signal[bool]
-	ReaderScroll         *ui.ScrollState
+	readerReady          *ui.Signal[bool]
 	ListScroll           *ui.ScrollState
 	Density              *ui.Signal[string]
 	Appearance           *ui.Signal[string]
@@ -413,6 +413,7 @@ type State struct {
 
 func NewState(c *mc.Config, box *Mailbox) *State {
 	return &State{
+		readerReady:       ui.NewSignal(false),
 		Startup:           ui.NewSignal(ResumeReading),
 		Restoring:         ui.NewSignal(false),
 		ListPosition:      ui.NewSignal(Position{}),

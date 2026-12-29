@@ -12,7 +12,6 @@ import (
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailhtml"
 	"github.com/weilence/mailvell/internal/mailsync"
 	"github.com/weilence/mailvell/internal/outbox"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -63,7 +62,7 @@ type app struct {
 	accounts         *accountsWindow
 }
 
-func newApp(st mc.Store, c mc.Config) *app {
+func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 	b := &view.Mailbox{Folder: "INBOX"}
 	if len(c.Accounts) > 0 {
 		b.Account = c.Accounts[0]
@@ -124,7 +123,9 @@ func newApp(st mc.Store, c mc.Config) *app {
 		Queue:  a.outbox,
 		Events: a.handleSyncEvent,
 	})
-	a.views = view.NewView(a.State, a.actions())
+	actions := a.actions()
+	actions.NewReaderView = reader
+	a.views = view.NewView(a.State, actions)
 	return a
 }
 
@@ -138,7 +139,6 @@ func (a *app) actions() view.Actions {
 		SaveAttachment:   a.saveFile,
 		SaveAttachments:  a.saveFiles,
 		CopyMIME:         a.copyMIME,
-		NewReaderView:    mailhtml.NewView,
 		SetImageSender:   a.setImageSender,
 		GrantImages:      a.grantImages,
 		SaveImageProxy:   a.saveImageProxy,

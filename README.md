@@ -19,6 +19,8 @@ Mailvell is a native desktop email client built with Go and MyGo. It lets you ma
 
 Windows (x64) has been tested. Other platforms are unverified. There is no release installer yet.
 
+Reading mail, including cached and plain-text messages, requires the system WebView. On Windows, install or repair the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if it is unavailable. On macOS, keep the system WebKit up to date through Software Update. Mailvell tries to restart a failed reader once and offers a manual retry. Individual HTML messages can still fall back to plain text inside the reader.
+
 Install Go 1.27.3 or later. The project pins MyGo in `go.mod`. Open PowerShell in the repository root and start Mailvell with the following commands.
 
 ```powershell

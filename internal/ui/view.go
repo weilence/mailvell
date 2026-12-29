@@ -27,6 +27,7 @@ type View struct {
 	actions Actions
 
 	threadResume map[Key]Key
+	headless     []HeadlessCard
 }
 
 func NewView(state *State, actions Actions) *View {
@@ -195,9 +196,22 @@ func (v *View) inbox() {
 	ui.Split(v.state.SideWidth, v.sidebar, func() {
 		ui.Split(v.state.ListWidth, func() { v.messageList(groups, jump) }, func() { v.reader(groups, jump) }).Limits(ui.SplitLimits{FirstMin: 280, FirstMax: 580, SecondMin: 440}).Reset(DefaultList).Label("邮件列表宽度").Style(full)
 	}).Limits(ui.SplitLimits{FirstMin: 174, FirstMax: 360, SecondMin: 724}).Reset(DefaultSide).Label("邮箱导航宽度").Style(wide, grow)
-	ui.Watch(v.state.Chosen.Get, func(k, prev Key) {
-		if v.actions.SelectionChanged != nil {
-			v.actions.SelectionChanged(k, prev)
+	// Do not start a read (and mark it seen) while the page cannot display it.
+	type selection struct {
+		k     Key
+		ready bool
+	}
+	var delivered Key
+	ui.Watch(func() selection {
+		return selection{v.state.Chosen.Get(), v.actions.NewReaderView == nil || v.state.readerReady.Get()}
+	}, func(next, _ selection) {
+		if next.k.UID != 0 && !next.ready {
+			return
+		}
+		if v.actions.SelectionChanged != nil && delivered != next.k {
+			prev := delivered
+			delivered = next.k
+			v.actions.SelectionChanged(delivered, prev)
 		}
 	})
 }

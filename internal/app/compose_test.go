@@ -380,7 +380,7 @@ func TestReplyWindow(t *testing.T) {
 		if !ct.HasText("原始正文内容") || !ct.HasText("季度计划") || ct.HasText("放弃未发送的邮件？") {
 			t.Fatal(ct.Texts())
 		}
-		if a.Chosen.Peek() != first || !tt.HasText("原始正文内容") {
+		if a.Chosen.Peek() != first || a.Message.Peek() == nil || a.Message.Peek().Body != "原始正文内容" {
 			t.Fatal("reply must leave the reading view in place")
 		}
 		capture(t, ct, "reply-window")
@@ -408,7 +408,7 @@ func TestReplyWindow(t *testing.T) {
 		if !w2.IsDestroyed() {
 			t.Fatal("second clean reply window should close")
 		}
-		if len(a.composers) != 0 || a.Chosen.Peek() != first || !tt.HasText("原始正文内容") {
+		if len(a.composers) != 0 || a.Chosen.Peek() != first || a.Message.Peek() == nil || a.Message.Peek().Body != "原始正文内容" {
 			t.Fatal("closing reply windows disturbed the main view")
 		}
 		checkClean(t, tt, ct, ct2)
@@ -512,7 +512,7 @@ func TestReplyWindow(t *testing.T) {
 		if call.account.ID != ac.ID || call.identity.ID != ac.ID || d.To != "June <june@example.org>" || d.Subject != "Re: 季度计划" || d.InReplyTo != "m1" || !strings.Contains(d.Body, "我的回复内容") {
 			t.Fatal("wrong reply", call)
 		}
-		if a.Status.Peek() != "SMTP 已接受邮件" || a.Chosen.Peek() != first || !tt.HasText("原始正文内容") || tt.HasText("我的回复内容") {
+		if a.Status.Peek() != "SMTP 已接受邮件" || a.Chosen.Peek() != first || a.Message.Peek() == nil || a.Message.Peek().Body != "原始正文内容" || tt.HasText("我的回复内容") {
 			t.Fatal(tt.Texts(), a.Status.Peek())
 		}
 		checkClean(t, tt, ct)
@@ -535,7 +535,7 @@ func TestReplyWindow(t *testing.T) {
 		if w.IsDestroyed() || c.Sending.Peek() || !strings.Contains(c.Body.Peek(), "保留我的回复") || !ct.HasText("保留我的回复") {
 			t.Fatal("draft lost after failure", ct.Texts())
 		}
-		if a.Chosen.Peek() != first || !tt.HasText("原始正文内容") {
+		if a.Chosen.Peek() != first || a.Message.Peek() == nil || a.Message.Peek().Body != "原始正文内容" {
 			t.Fatal("failure changed the main reading view")
 		}
 		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
@@ -582,12 +582,6 @@ func TestListReplyFromReaderOpensDraft(t *testing.T) {
 	a.publish(&b)
 	a.Message.Set(&mc.Message{Summary: b.Items[at], Body: "A list message"})
 	tt.Frame()
-	if err := tt.Click("详情"); err != nil {
-		t.Fatal(err, tt.Texts())
-	}
-	if !tt.HasText("代发人") || !tt.HasText("owner@example.org") || !tt.HasText("列表发帖地址") || !tt.HasText("dev@example.org") {
-		t.Fatal(tt.Texts())
-	}
 	c, w, ct := openReplyForTest(t, a, tt, h, "回复至邮件列表")
 	if c.To.Peek() != "dev@example.org" || c.Cc.Peek() != "" || c.inReplyTo != "m1" || c.references != "root@example.org" || w.IsDestroyed() {
 		t.Fatal(c)

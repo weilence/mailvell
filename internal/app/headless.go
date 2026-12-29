@@ -10,6 +10,9 @@ import (
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
+// Headless tests use the real conversation controller without a browser surface.
+func newApp(st mc.Store, c mc.Config) *app { return newApplication(st, c, nil) }
+
 // HeadlessOptions supplies the main view's dependencies without opening a
 // native window. The caller owns Cache and must keep it open until Close.
 type HeadlessOptions struct {
@@ -22,6 +25,8 @@ type HeadlessOptions struct {
 }
 
 type Headless struct{ a *app }
+
+func (h *Headless) ReaderCards() []view.HeadlessCard { return h.a.views.HeadlessCards() }
 
 func NewHeadless(o HeadlessOptions) *Headless {
 	a := newApp(o.Store, o.Config)

@@ -165,6 +165,9 @@ func run() {
 		{UID: 2, Validity: 1, Seen: true, Subject: "B first", Parent: "b"},
 	}}
 	threadMail := func(r mc.Summary) *mc.Message {
+		if r.UID >= 101 && r.UID <= 103 {
+			return &mc.Message{Summary: r, Body: strings.Repeat(r.Subject+"\n", 60)}
+		}
 		if r.UID == 6 {
 			return &mc.Message{Summary: r, RemoteImagesAllowed: true, HTML: `<style>header,button{display:none!important}body{color:red!important}</style><p>Before</p><img src="` + server.URL + `/tall">`}
 		}
@@ -174,18 +177,30 @@ func run() {
 		return &msg
 	}
 	saved := make(chan []mc.Attachment, 1)
-	v := view.NewView(state, view.Actions{SaveAttachments: func(files []mc.Attachment) { saved <- files }, LoadThread: func(_ context.Context, keys []view.Key, done func(view.Key, *mc.Message, error)) {
-		for _, k := range keys {
-			if i := state.Box.Peek().Find(k); i >= 0 {
-				done(k, threadMail(state.Box.Peek().Items[i]), nil)
+	seen := make(chan uint32, 8)
+	var opens atomic.Int32
+	v := view.NewView(state, view.Actions{
+		SelectionChanged: func(k, prev view.Key) {
+			if k.UID == 101 && k.Folder == "Scrolled" {
+				opens.Add(1)
 			}
-		}
-	}, CacheAvailable: func() bool { return true }, NewReaderView: func(p mc.ImageProxySettings) (*mygo.WebView, error) {
-		web, e := mailhtml.NewView(p)
-		check(e == nil, "create", e)
-		created <- mounted{web, ui.Current()}
-		return web, e
-	}})
+		},
+		ThreadSeen: func(k view.Key) {
+			if k.UID >= 101 && k.UID <= 103 {
+				seen <- k.UID
+			}
+		}, SaveAttachments: func(files []mc.Attachment) { saved <- files }, LoadThread: func(_ context.Context, keys []view.Key, done func(view.Key, *mc.Message, error)) {
+			for _, k := range keys {
+				if i := state.Box.Peek().Find(k); i >= 0 {
+					done(k, threadMail(state.Box.Peek().Items[i]), nil)
+				}
+			}
+		}, CacheAvailable: func() bool { return true }, NewReaderView: func(p mc.ImageProxySettings) (*mygo.WebView, error) {
+			web, e := mailhtml.NewView(p)
+			check(e == nil, "create", e)
+			created <- mounted{web, ui.Current()}
+			return web, e
+		}})
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{Title: "Synthetic reader", Width: 1100, Height: 720, Hidden: true, Frameless: view.CustomTitleBar, Content: ui.View(v.Root)})
 		if view.CustomTitleBar {
@@ -443,6 +458,48 @@ func run() {
 			waitFor(`(window.dispatchEvent(new WheelEvent("wheel")),window.scrollTo(0,130),true)`)
 			waitFor(`Math.abs(scrollY-130)<2`)
 			check(len(created) == 0 && !m.web.IsDestroyed(), "reader recreated on folder change")
+			// Return from the direct DOM fixture to a new mailbox scope. Exercise
+			// browser geometry and the Go bridge together, including a skipped card.
+			scrollBox := &view.Mailbox{Account: ac, Folder: "Scrolled", Items: []mc.Summary{
+				{UID: 103, Validity: 2, Subject: "Bottom", Parent: "scroll"},
+				{UID: 102, Validity: 2, Subject: "Middle", Parent: "scroll"},
+				{UID: 101, Validity: 2, Subject: "Top", MessageID: "scroll", Seen: true, To: ac.Email, Cc: "team@example.org"},
+			}}
+			first := scrollBox.Items[2]
+			m.host.Post(func() {
+				state.Box.Set(scrollBox)
+				state.Chosen.Set(scrollBox.Key(first))
+				state.Message.Set(threadMail(first))
+			})
+			layout()
+			waitFor(`document.querySelectorAll("article .plain").length===3 && !document.querySelector(".staging")`)
+			check(len(seen) == 0, "preloading changed unread status")
+			waitFor(`(document.querySelector(".selected .sub button").click(),document.querySelector(".selected .details").innerText.includes("team@example.org"))`)
+			waitFor(`(window.dispatchEvent(new WheelEvent("wheel")),window.scrollTo(0,document.body.scrollHeight),true)`)
+			for _, uid := range []uint32{102, 103} {
+				select {
+				case got := <-seen:
+					check(got == uid, "wrong viewed card", got)
+				case <-time.After(3 * time.Second):
+					check(false, "missing viewed card", uid)
+				}
+			}
+			fmt.Println("expanded thread scroll reported middle and last messages")
+
+			// Force one failed update. The replacement needs a complete snapshot.
+			old := m.web
+			waitFor(`(window.renderConversation=()=>false,true)`)
+			m.host.Post(func() { state.Message.Set(&mc.Message{Summary: first, Body: "Recovered content"}) })
+			select {
+			case m = <-created:
+			case <-time.After(4 * time.Second):
+				check(false, "reader was not recreated")
+			}
+			layout()
+			waitFor(`document.querySelectorAll("article .plain").length===3 && document.querySelector(".selected .plain")?.innerText==="Recovered content"`)
+			waitFor(`scrollY>0 && Math.abs(scrollY+innerHeight-document.documentElement.scrollHeight)<3`)
+			check(old.IsDestroyed() && len(created) == 0 && opens.Load() == 1 && len(seen) == 0, "incorrect reader recovery or duplicate read", opens.Load())
+			fmt.Println("recovered WebView with full thread and current selection")
 			completed.Store(true)
 			win.Close()
 		}()

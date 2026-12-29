@@ -29,18 +29,6 @@ func TestThreadThroughInbox(t *testing.T) {
 		_, ok := tt.AccessNamed(label)
 		return ok
 	}
-	readerShows := func(label string) bool {
-		reader, ok := tt.Find("线程邮件")
-		if !ok {
-			return false
-		}
-		for _, item := range tt.AccessAll() {
-			if item.Name == label && item.Bounds.X >= reader.X && item.Bounds.W > 0 {
-				return true
-			}
-		}
-		return false
-	}
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -60,17 +48,16 @@ func TestThreadThroughInbox(t *testing.T) {
 	click(header)
 	uitest.Wait(t, tt, "first unread opens and newer body is cached", func() bool {
 		snapshot := env.app.Snapshot()
-		return snapshot.Chosen == firstKey && readerShows("Original planning message") && readerShows("收起邮件 Planning") && readerShows("收起邮件 Re: Planning") && snapshot.Box.Items[0].Cached && snapshot.Box.Items[2].Seen
+		cards := env.app.ReaderCards()
+		return snapshot.Chosen == firstKey && len(cards) == 2 && cards[0].Open && cards[1].Open && strings.Contains(cards[0].Body, "Original planning message") && strings.Contains(cards[1].Body, "The planning reply") && snapshot.Box.Items[0].Cached && snapshot.Box.Items[2].Seen
 	})
-
-	uitest.Wait(t, tt, "newer body expands", func() bool {
-		return readerShows("收起邮件 Re: Planning") && readerShows("The planning reply")
-	})
-	click("收起邮件 Re: Planning")
+	env.app.ReaderCards()[1].Toggle()
+	uitest.Wait(t, tt, "newer card folds", func() bool { return !env.app.ReaderCards()[1].Open })
 	if listShows(original) || env.app.Snapshot().Box.Items[0].Seen {
 		t.Fatal("prefetching or toggling another card must not mark it read", tt.Texts())
 	}
-	click("收起邮件 Planning")
+	env.app.ReaderCards()[0].Toggle()
+	tt.Frame()
 	click("展开线程")
 	oldChild := original + " 可离线阅读"
 	latestChild := items[0].From + " Re: Planning 可离线阅读"
@@ -79,15 +66,15 @@ func TestThreadThroughInbox(t *testing.T) {
 	}
 	click(oldChild)
 	uitest.Wait(t, tt, "select an individual message from the middle column", func() bool {
-		return env.app.Snapshot().Chosen == firstKey && readerShows("Original planning message")
+		return env.app.Snapshot().Chosen == firstKey && strings.Contains(env.app.ReaderCards()[0].Body, "Original planning message")
 	})
 	click("收起线程")
-	if listShows(oldChild) || !readerShows("Original planning message") || env.app.Snapshot().Chosen != firstKey {
+	if listShows(oldChild) || !strings.Contains(env.app.ReaderCards()[0].Body, "Original planning message") || env.app.Snapshot().Chosen != firstKey {
 		t.Fatal("folding the middle list should preserve the right-hand reader", tt.Texts())
 	}
 	click("Separate planning")
-	uitest.Wait(t, tt, "separate message opens normally", func() bool { return tt.HasText("Unrelated planning message") })
-	if listShows("展开邮件 Planning") || tt.HasText("全部展开") {
+	uitest.Wait(t, tt, "separate message opens normally", func() bool { return strings.Contains(env.app.Snapshot().MessageBody, "Unrelated planning message") })
+	if len(env.app.ReaderCards()) != 1 || tt.HasText("全部展开") {
 		t.Fatal("leaving the thread should remove its cards", tt.Texts())
 	}
 }
@@ -103,7 +90,7 @@ func TestThreadChildRevealsANewerBody(t *testing.T) {
 	env := newSyncEnv(t, []string{"IMAP4rev1"}, false, false,
 		map[string][]imapmock.Message{"INBOX": messages}, mockPolicy())
 	tt := env.tt
-	const latest = "收起邮件 Thread message 4"
+
 	uitest.Wait(t, tt, "thread indexed", func() bool { return tt.HasExactText("4") })
 	if err := tt.Click("Thread message 4"); err != nil {
 		t.Fatal(err, tt.Texts())
@@ -113,11 +100,11 @@ func TestThreadChildRevealsANewerBody(t *testing.T) {
 		return len(items) == 4 && items[3].Cached && items[0].Cached && tt.HasExactText("全部展开")
 	})
 	visible := func() bool {
-		header, ok := tt.AccessNamed(latest)
-		return ok && !header.Offscreen && header.Bounds.H > 0
+		cards := env.app.ReaderCards()
+		return len(cards) == 4 && cards[3].Selected && strings.Contains(cards[3].Body, "Thread message 4 body")
 	}
-	if first, ok := tt.AccessNamed("收起邮件 Thread message 1"); !ok || first.Offscreen || visible() {
-		t.Fatal("the first unread should be visible and the newest one below the viewport")
+	if cards := env.app.ReaderCards(); len(cards) != 4 || !cards[0].Selected || !cards[3].Open {
+		t.Fatal("wrong initial thread state")
 	}
 	if err := tt.Click("展开线程"); err != nil {
 		t.Fatal(err, tt.Texts())
@@ -162,25 +149,19 @@ func TestCachedThreadGroupsOffline(t *testing.T) {
 		t.Fatal(err, tt.Texts())
 	}
 	uitest.Wait(t, tt, "read both bodies offline", func() bool {
-		_, collapsed := tt.AccessNamed("展开邮件 " + subject)
-		return tt.HasExactText("全部展开") && tt.HasText("Latest reply") && collapsed
+		cards := a.ReaderCards()
+		return tt.HasExactText("全部展开") && len(cards) == 2 && !cards[0].Open && strings.Contains(cards[1].Body, "Latest reply")
 	})
 	if err := tt.Click("全部展开"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
-	uitest.Wait(t, tt, "read earlier body offline", func() bool { return tt.HasText("Earlier reply") })
-	reader, ok := tt.Find("线程邮件")
-	if !ok {
-		t.Fatal(tt.Texts())
-	}
-	for _, item := range tt.AccessAll() {
-		if item.Bounds.X >= reader.X && strings.Contains(item.Name, "Unrelated reply") {
-			t.Fatal("different thread was merged into the reader", tt.Texts())
-		}
-	}
+	uitest.Wait(t, tt, "read earlier body offline", func() bool {
+		cards := a.ReaderCards()
+		return len(cards) == 2 && strings.Contains(cards[0].Body, "Earlier reply") && strings.Contains(cards[1].Body, "Latest reply")
+	})
 }
 
-func TestScrollThroughUnreadThread(t *testing.T) {
+func TestThreadVisibilityReports(t *testing.T) {
 	messages := make([]imapmock.Message, 4)
 	for i := range messages {
 		subject := fmt.Sprintf("Scroll mail %d", i+1)
@@ -196,11 +177,12 @@ func TestScrollThroughUnreadThread(t *testing.T) {
 	}
 	uitest.Wait(t, tt, "expanded and cached", func() bool {
 		items := env.app.Snapshot().Box.Items
-		for _, s := range items {
-			if !s.Cached {
-				return false
-			}
-			if _, ok := tt.AccessNamed("收起邮件 " + s.Subject); !ok {
+		cards := env.app.ReaderCards()
+		if len(cards) != 4 {
+			return false
+		}
+		for _, card := range cards {
+			if !card.Open || card.Body == "" {
 				return false
 			}
 		}
@@ -212,11 +194,9 @@ func TestScrollThroughUnreadThread(t *testing.T) {
 			t.Fatal("body preload marked mail read")
 		}
 	}
-	area, ok := tt.Find("线程邮件")
-	if !ok {
-		t.Fatal("missing reader")
+	for _, card := range env.app.ReaderCards()[1:] {
+		card.Viewed()
 	}
-	tt.Scroll(area.Center(), 0, 10000)
 	uitest.Wait(t, tt, "scroll marks crossed and final mail read", func() bool {
 		for _, s := range env.app.Snapshot().Box.Items {
 			if !s.Seen {

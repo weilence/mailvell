@@ -14,7 +14,7 @@ func TestCopyOriginalMIME(t *testing.T) {
 	const original = "Subject: Original\r\nX-Trace: first\r\n\tsecond\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=sample\r\n\r\n--sample\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=3E=3E Quote\r\n--sample\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=test.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--sample--\r\n"
 	for _, thread := range []bool{false, true} {
 		ac := cacheTestAccount()
-		item := mc.Summary{UID: 1, Validity: 3, Subject: "Original", From: "a@example.org", MessageID: "root", Cached: true}
+		item := mc.Summary{UID: 1, Validity: 3, Subject: "Original", From: "a@example.org", MessageID: "root", Seen: thread, Cached: true}
 		selected := item
 		items := []mc.Summary{item}
 		if thread {
@@ -46,19 +46,22 @@ func TestCopyOriginalMIME(t *testing.T) {
 		a.Chosen.Set(box.Key(selected))
 		tt := ui.NewTester(a.view, 1200, 750)
 		defer tt.Close()
-		tt.SetSystemMenus(true)
 		if thread {
-			if err = tt.Click("邮件操作 Original"); err != nil {
+			if err := tt.Click("展开线程"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Click(item.From + " " + item.Subject + " 可离线阅读"); err != nil {
 				t.Fatal(err, tt.Texts())
 			}
-			if err = tt.ChooseMenuItem("复制原始 MIME"); err != nil {
-				t.Fatal(err, tt.Menu())
-			}
-		} else if err = tt.Click("复制原始 MIME"); err != nil {
+			uitest.Wait(t, tt, "earlier message selected", func() bool {
+				return a.Chosen.Peek() == box.Key(item) && a.Message.Peek() != nil && a.Message.Peek().Summary.UID == item.UID
+			})
+		}
+		if err = tt.Click("复制原始 MIME"); err != nil {
 			t.Fatal(err, tt.Texts())
 		}
 		uitest.Wait(t, tt, "original MIME copied", func() bool { return tt.Clipboard() != "" })
-		if tt.Clipboard() != original || a.Chosen.Peek() != box.Key(selected) || a.QueuePending.Peek() != 0 {
+		if tt.Clipboard() != original || a.Chosen.Peek() != box.Key(item) || a.QueuePending.Peek() != 0 {
 			t.Fatal("wrong MIME or changed mailbox", thread)
 		}
 		if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
