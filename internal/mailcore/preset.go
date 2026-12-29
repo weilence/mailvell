@@ -47,7 +47,7 @@ func LookupPreset(address string) (Preset, bool) {
 		p.Provider = "Gmail"
 		host = "gmail.com"
 		p.ServerSaves = true
-		p.Hint = "推荐使用 Google 登录，也可填写应用专用密码。"
+		p.Hint = "选择 IMAP + SMTP 后也可填写应用专用密码。"
 	case "icloud.com", "me.com", "mac.com":
 		p.Provider = "iCloud 邮箱"
 		host = "mail.me.com"

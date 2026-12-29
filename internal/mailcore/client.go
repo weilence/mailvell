@@ -16,6 +16,9 @@ import (
 )
 
 type Folder struct {
+	Label                        bool
+	NoMove                       bool
+	Display                      string
 	Unseen                       uint32 `json:"-"`
 	CountKnown                   bool   `json:"-"`
 	Name                         string
@@ -24,10 +27,13 @@ type Folder struct {
 }
 
 type Summary struct {
+	Labels                                            string // space-separated opaque label IDs, never display names
+	RemoteID, RemoteThread                            string
+	ReceivedAt                                        int64
 	Cached                                            bool   `json:"-"`
 	Preview                                           string `json:"-"`
 	HasAttachments                                    bool   `json:"-"`
-	UID                                               imap.UID
+	UID                                               LocalID
 	Validity                                          uint32
 	Parent, To, Cc, Subject, From, ReplyTo, MessageID string
 	Thread                                            ThreadHeaders
@@ -48,6 +54,7 @@ type Message struct {
 }
 
 type Client struct {
+	IDs     RemoteIDs
 	OAuth   *mailauth.Manager
 	Secrets SecretStore
 	Roots   *x509.CertPool
@@ -103,6 +110,9 @@ func missingFolder(err error) bool {
 }
 
 func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, error) {
+	if a.Protocol() != IMAP {
+		return nil, ErrInvalidTarget
+	}
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}
@@ -178,6 +188,9 @@ type Session struct {
 // NewSession opens one persistent read-only session. The supplied context
 // owns the transport lifetime; invalidating it closes the connection.
 func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
+	if a.Protocol() != IMAP {
+		return nil, ErrInvalidTarget
+	}
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}

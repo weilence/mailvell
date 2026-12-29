@@ -430,6 +430,23 @@ func TestOAuthAccountEditor(t *testing.T) {
 		click("邮件地址")
 		editor.Key(ui.Cmd, ui.KeyA)
 		editor.Type(entry.email)
+		if entry.email == "test@gmail.com" {
+			if editor.HasText("密码 / 授权码") || !editor.HasText("Google 连接方式") {
+				t.Fatal(editor.Texts())
+			}
+			click("Google 连接方式")
+			click("IMAP + SMTP")
+			if !editor.HasText("密码 / 授权码") {
+				t.Fatal(editor.Texts())
+			}
+			click("密码 / 授权码")
+			editor.Type("synthetic")
+			click("Google 连接方式")
+			click("Gmail API（推荐）")
+			if a.NewAccountEditor.Secret.Peek() != "" || editor.HasText("密码 / 授权码") {
+				t.Fatal("password survived protocol change")
+			}
+		}
 		if entry.email == "test@hotmail.com" && editor.HasText("密码 / 授权码") {
 			t.Fatal("Outlook should only offer browser sign-in")
 		}
@@ -439,6 +456,90 @@ func TestOAuthAccountEditor(t *testing.T) {
 	click("手动设置")
 	click("返回快速配置")
 	click("取消")
+	checkClean(t, main, editor)
+}
+
+func TestGoogleProtocolSwitchWithPendingArchive(t *testing.T) {
+	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "")
+	ac := mc.Account{ID: "saved", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "grant"}}
+	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{ac}})
+	defer a.stopSync()
+	a.outbox.RecordArchiveFailure("", ac, ac.DefaultSender(), []byte("synthetic"))
+	h := installTestWindows(t, a)
+	main := ui.NewTester(a.view, 1080, 700)
+	_, editor := openAccountsWindow(t, main, h)
+	for _, label := range []string{"Google 连接方式", "IMAP + SMTP", "重新授权并保存"} {
+		if err := editor.Click(label); err != nil {
+			t.Fatal(err, editor.Texts())
+		}
+	}
+	waitUI(t, editor, "pending archive prevents switching", func() bool {
+		return !a.Locked.Peek() && strings.Contains(a.AccountEditorFor(ac).Error.Peek(), "待归档")
+	}, main)
+	if a.Config.Peek().Accounts[0].Grant != ac.Grant || a.switchingAccount != "" {
+		t.Fatal("changed account after failed switch")
+	}
+	if err := editor.Click("重置"); err != nil || !editor.HasText("重新授权") {
+		t.Fatal(err, editor.Texts())
+	}
+	checkClean(t, main, editor)
+}
+
+func TestUpgradeAndRetainedAccountEdits(t *testing.T) {
+	p, ok := mc.LookupPreset("test@gmail.com")
+	if !ok {
+		t.Fatal("missing Gmail")
+	}
+	first := mc.Account{ID: "one", Email: "test@gmail.com", Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true}
+	other := mc.Account{ID: "two", Name: "Other", Email: "other@example.org"}
+	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{first, other}})
+	defer a.stopSync()
+	h := installTestWindows(t, a)
+	main := ui.NewTester(a.view, 1080, 700)
+	win, editor := openAccountsWindow(t, main, h)
+	click := func(label string) {
+		t.Helper()
+		if err := editor.Click(label); err != nil {
+			t.Fatal(err, editor.Texts())
+		}
+	}
+	click("改用 Google 登录")
+	click("Google 连接方式")
+	click("Gmail API（推荐）")
+	click("改用 Google 登录")
+	if a.AccountChanges() || !editor.HasExactText("保存更改") {
+		t.Fatal("upgrade cancellation retained changes", editor.Texts())
+	}
+	click("邮件地址")
+	editor.Type("x")
+	if b, ok := editor.AccessByRole(ui.RoleButton, "保存更改"); !ok || !b.Disabled {
+		t.Fatal("changed address accepted without passwords")
+	}
+	click("重置")
+	click("显示名称")
+	editor.Type("未保存的名称")
+	click("Other")
+	win.Close()
+	editor.Frame()
+	click("继续编辑")
+	click("test@gmail.com")
+	if !editor.HasText("未保存的名称") {
+		t.Fatal(editor.Texts())
+	}
+	click("重置")
+	if a.AccountChanges() {
+		t.Fatal("unexpected retained change")
+	}
+	click("添加发件身份")
+	click("发件邮箱地址")
+	editor.Type("alias@example.org")
+	click("Other")
+	win.Close()
+	editor.Frame()
+	click("放弃并关闭")
+	if !win.IsDestroyed() || len(a.IdentityEditors) != 0 {
+		t.Fatal("retained discarded identity")
+	}
 	checkClean(t, main, editor)
 }
 

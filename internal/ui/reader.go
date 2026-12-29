@@ -16,7 +16,7 @@ func (v *View) welcome() {
 	ui.Column().Style(wide, grow, s.Align(s.Center), s.Justify(s.Center), s.Gap(14)).Children(func() {
 		ui.Icon(folderIcons["收件箱"]).Style(v.font(56), s.TextColor(s.Palette.Accent))
 		ui.Text("欢迎使用 Mailvell").Style(v.heading())
-		ui.Text("添加邮箱，开始收发邮件。支持 IMAP 和 SMTP。").Style(v.muted())
+		ui.Text("添加邮箱，开始收发邮件。支持 Gmail API、IMAP 和 SMTP。").Style(v.muted())
 		ui.PrimaryButton("添加邮箱").Style(s.MarginTop(10), s.PaddingX(32), s.Height(38)).Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.AddAccount != nil {
 				v.actions.AddAccount()
@@ -356,14 +356,37 @@ func markLabel(seen bool) string {
 	return "标为已读"
 }
 
+func (v *View) labelMenu(menu *ui.Menu, b *Mailbox, r mc.Summary) {
+	if v.actions.SetLabel == nil || !slices.ContainsFunc(b.Folders, func(f mc.Folder) bool { return f.Label }) {
+		return
+	}
+	k := b.Key(r)
+	menu.Submenu("标签", func(sub *ui.Menu) {
+		for _, f := range b.Folders {
+			if !f.Label {
+				continue
+			}
+			add := !r.HasLabel(f.Name)
+			text := "添加 · "
+			if !add {
+				text = "移除 · "
+			}
+			sub.Item(text + FolderName(f)).OnClick(func() { v.actions.SetLabel(k, f.Name, add) })
+		}
+	})
+}
+
 func canMove(b *Mailbox) bool {
-	return slices.ContainsFunc(b.Folders, func(f mc.Folder) bool { return f.Selectable && f.Name != b.Folder })
+	return slices.ContainsFunc(b.Folders, func(f mc.Folder) bool {
+		return !(gmailIMAP(b.Account) && gmailContainer(f.Name)) && f.Selectable && f.Name != b.Folder && !f.NoMove
+	})
 }
 
 func (v *View) moveMenu(menu *ui.Menu, b *Mailbox, k Key) {
-	labels := FolderLabels(b.Folders)
-	for _, f := range b.Folders {
-		if f.Selectable && f.Name != b.Folder {
+	folders := visibleFolders(b.Account, b.Folders)
+	labels := FolderLabels(folders)
+	for _, f := range folders {
+		if f.Selectable && f.Name != b.Folder && !f.NoMove {
 			menu.Item(labels[f.Name]).OnClick(func() {
 				if v.actions.Move != nil {
 					v.actions.Move(k, f.Name, "")
@@ -396,6 +419,7 @@ func (v *View) messageMenuItems(menu *ui.Menu, b *Mailbox, r mc.Summary) {
 			v.actions.SetSeen(k, !r.Seen)
 		}
 	})
+	v.labelMenu(menu, b, r)
 	menu.Submenu("移动到", func(sub *ui.Menu) { v.moveMenu(sub, b, k) }).Disabled(!canMove(b))
 	if v.actions.CopyMIME != nil {
 		menu.Separator()

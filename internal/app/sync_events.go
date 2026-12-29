@@ -2,13 +2,22 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
 )
+
+func (a *app) noteGrantFailure(current, source mc.Account, err error) {
+	if current.Grant.ID == "" || current.Grant != source.Grant || (!errors.Is(err, mailauth.ErrReauthorize) && !errors.Is(err, mc.ErrAuthFailed)) {
+		return
+	}
+	a.ExpiredGrants.Add(current.Grant.ID)
+}
 
 func (a *app) handleSyncEvent(ev mailsync.Event) {
 	switch e := ev.(type) {
@@ -32,6 +41,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
 				return
 			}
+			a.noteGrantFailure(current, ac, err)
 			if a.Box.Peek().Account.ID == ac.ID {
 				a.SyncFailed.Set(true)
 				a.setStatus(statusPlain, "文件夹列表刷新失败 · "+err.Error())
@@ -45,6 +55,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
 				return
 			}
+			a.noteGrantFailure(current, ac, folderListErr)
 			if a.showFolder(current, folder, a.directories[current.ID], items, more) {
 				a.finishRefresh(e.RefreshID)
 				if loadMore {
@@ -72,6 +83,8 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
 				return
 			}
+			a.noteGrantFailure(current, ac, err)
+			a.noteGrantFailure(current, ac, folderListErr)
 			box := a.Box.Peek()
 			if box.Account.ID != ac.ID || box.Folder != folder {
 				return

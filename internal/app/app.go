@@ -48,7 +48,9 @@ type app struct {
 	applyTheme       func(string)
 	deliverMail      func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
 	openComposer     func(*composer)
+	openBrowser      func(string) error
 	composers        []*composer
+	switchingAccount string
 	draftService     *drafts.Service
 	draftsLoaded     bool
 	saveDraft        func(context.Context, mailcache.Draft) (mailcache.Draft, error)
@@ -70,7 +72,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 		State:          view.NewState(&c, b),
 		directories:    make(map[string][]mc.Folder),
 		store:          st,
-		client:         mc.Client{Secrets: st.Secrets, OAuth: mailauth.New(st.Secrets)},
+		client:         mc.Client{IDs: &mailcache.TransientIDs{}, Secrets: st.Secrets, OAuth: mailauth.New(st.Secrets)},
 		cache:          map[[2]string]*mailbox{},
 		folderRevision: map[[2]string]uint64{},
 	}
@@ -93,6 +95,7 @@ func newApp(st mc.Store, c mc.Config) *app {
 	}
 	a.deliverMail = a.deliverMessage
 	a.openComposer = a.showComposeWindow
+	a.openBrowser = mygo.Shell.OpenExternal
 	a.draftService = drafts.NewService(drafts.Backend{
 		Save: func(ctx context.Context, d mailcache.Draft) (mailcache.Draft, error) {
 			return a.saveDraft(ctx, d)
@@ -145,7 +148,9 @@ func (a *app) actions() view.Actions {
 		AddAccount:       a.newAccount,
 		CloseSettings:    a.closeSettings,
 		CloseAccounts:    a.closeAccounts,
+		DiscardAccounts:  a.discardAccounts,
 		SearchChanged:    a.searchChanged,
+		SearchRemote:     a.searchRemote,
 		SelectionChanged: a.selectionChanged,
 		Read:             a.read,
 		LoadThread:       a.loadThread,
@@ -153,8 +158,9 @@ func (a *app) actions() view.Actions {
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
-		Move:    a.move,
-		Respond: a.respondToMessage,
+		SetLabel: a.setLabel,
+		Move:     a.move,
+		Respond:  a.respondToMessage,
 		Folders: func(accountID string) []mc.Folder {
 			return a.directories[accountID]
 		},
@@ -269,6 +275,7 @@ func (a *app) runProgressWithError(kind statusKind, label string, lock bool, fai
 				return
 			}
 			a.cancel = nil
+			a.switchingAccount = ""
 			a.Authorizing.Set(false)
 			a.Locked.Set(false)
 			if err != nil {

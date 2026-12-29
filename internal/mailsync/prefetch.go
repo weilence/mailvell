@@ -144,7 +144,7 @@ func (w *accountSyncWorker) prefetchShouldYield() bool {
 	if w.ctx.Err() != nil {
 		return true
 	}
-	if w.session != nil && w.session.TakePendingEvent() {
+	if idle, ok := w.session.(mc.IdleSession); ok && idle.TakePendingEvent() {
 		w.addRequest("INBOX", Request{Force: true, Priority: 3})
 		return true
 	}

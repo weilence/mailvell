@@ -16,6 +16,31 @@ import (
 	"github.com/weilence/mailvell/internal/testutil/oauthmock"
 )
 
+func TestGoogleProtocolSwitchDenied(t *testing.T) {
+	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "synthetic")
+	old := mc.Account{ID: "one", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "old"}}
+	keys := testutil.Secrets{old.Grant.Key(): "original"}
+	client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
+	cfg := mc.Config{Accounts: []mc.Account{old}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	next, err := client.AuthorizeMailbox(ctx, mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, mailauth.Google, mc.IMAP, func(raw string) error {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		q := u.Query()
+		if q.Get("scope") != "https://mail.google.com/" {
+			t.Fatal("incorrect IMAP consent scope")
+		}
+		_, err = oauthmock.Redirect(ctx, q.Get("redirect_uri"), url.Values{"state": {q.Get("state")}, "error": {"access_denied"}})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "未获得") || next.Accounts[0].Grant != old.Grant || keys[old.Grant.Key()] != "original" {
+		t.Fatal("denial affected active credentials", err)
+	}
+}
+
 // A denial must reach the account editor's caller without creating a partial
 // mailbox or attempting token exchange, IMAP login or SMTP submission.
 func TestDeniedConsent(t *testing.T) {
@@ -29,7 +54,7 @@ func TestDeniedConsent(t *testing.T) {
 			client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, mc.Account{Email: "test@example.org"}, provider, func(raw string) error {
+			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, mc.Account{Email: "test@example.org"}, provider, provider.DefaultProtocol(), func(raw string) error {
 				u, err := url.Parse(raw)
 				if err != nil {
 					return err

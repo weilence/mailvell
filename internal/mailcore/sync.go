@@ -10,11 +10,12 @@ import (
 
 // SyncState identifies the cached messages of one folder at a UIDVALIDITY.
 type SyncState struct {
-	Validity      uint32
-	UIDNext       imap.UID
-	HighestModSeq uint64
-	UIDs          []imap.UID
-	HeaderUIDs    []imap.UID
+	Validity         uint32
+	UIDNext          imap.UID
+	HighestModSeq    uint64
+	Cursor, NextPage string
+	UIDs             []imap.UID
+	HeaderUIDs       []imap.UID
 }
 
 // SyncChanges describes what an incremental refresh found. Full asks the
@@ -22,23 +23,24 @@ type SyncState struct {
 // or more than limit messages are new. Existing holds the seen flag for every
 // cached UID still present; Removed lists cached UIDs that vanished.
 type SyncChanges struct {
-	Validity      uint32
-	Full          bool
-	More          bool
-	Added         []Summary
-	Existing      map[imap.UID]bool
-	Removed       []imap.UID
-	UIDNext       imap.UID
-	HighestModSeq uint64
-	FullPage      *FolderPage
-	Headers       map[imap.UID]HeaderUpdate
+	Validity         uint32
+	Full             bool
+	More             bool
+	Added            []Summary
+	Existing         map[imap.UID]bool
+	Removed          []imap.UID
+	UIDNext          imap.UID
+	HighestModSeq    uint64
+	Cursor, NextPage string
+	FullPage         *FolderPage
+	Headers          map[imap.UID]HeaderUpdate
 }
 
 // Sync compares the cached UIDs with the mailbox without downloading
 // envelopes for messages already cached. It fetches flags for the cached
 // UIDs and envelopes only for UIDs newer than the highest cached one.
 func (c Client) Sync(ctx context.Context, a Account, folder string, state SyncState, limit uint32) (SyncChanges, error) {
-	session, err := c.NewSession(ctx, a)
+	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return SyncChanges{Validity: state.Validity}, err
 	}

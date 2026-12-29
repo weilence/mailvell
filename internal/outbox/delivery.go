@@ -17,6 +17,27 @@ type PendingArchive struct {
 	Raw      []byte
 }
 
+// CheckProtocolSwitch includes archives that could not be written to disk.
+func (s *Service) CheckProtocolSwitch(ctx context.Context, ac mc.Account) error {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	for _, p := range s.pending {
+		if p.Account.ID == ac.ID {
+			return errors.New("请先完成此邮箱的待归档任务，再切换连接方式")
+		}
+	}
+	if cache := s.cacheNow(); cache != nil {
+		pending, err := cache.HasPendingWork(ctx, ac)
+		if err != nil {
+			return errors.New("无法检查待同步和待归档任务，请稍后重试")
+		}
+		if pending {
+			return errors.New("请先处理此邮箱的待同步、失败或待归档任务，再切换连接方式")
+		}
+	}
+	return nil
+}
+
 // Delivery is the result of SMTP acceptance plus the first archive attempt.
 // ID identifies a durable pending copy; Raw is the sent MIME message.
 type Delivery struct {

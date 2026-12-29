@@ -24,7 +24,7 @@ func TestBrowserFlow(t *testing.T) {
 	t.Setenv("MAILVELL_MICROSOFT_CLIENT_ID", "synthetic")
 	for _, p := range []Provider{Google, Outlook, Microsoft365} {
 		t.Run(string(p), func(t *testing.T) {
-			c, err := config(p)
+			c, err := config(p, p.DefaultProtocol())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,10 +42,10 @@ func TestBrowserFlow(t *testing.T) {
 			defer srv.Close()
 			c.Endpoint.TokenURL = srv.URL
 			m := New(testutil.Secrets{})
-			m.config = func(Provider) (oauth2.Config, error) { return c, nil }
+			m.config = func(Provider, Protocol) (oauth2.Config, error) { return c, nil }
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
-			tok, err := m.Authorize(ctx, p, "test@example.org", func(raw string) error {
+			tok, err := m.Authorize(ctx, p, p.DefaultProtocol(), "test@example.org", func(raw string) error {
 				u, err := url.Parse(raw)
 				if err != nil {
 					return err
@@ -98,7 +98,7 @@ func TestGrantRefresh(t *testing.T) {
 	}))
 	defer server.Close()
 	m := New(secrets)
-	m.config = func(Provider) (oauth2.Config, error) {
+	m.config = func(Provider, Protocol) (oauth2.Config, error) {
 		return oauth2.Config{ClientID: "test", Endpoint: oauth2.Endpoint{TokenURL: server.URL, AuthStyle: oauth2.AuthStyleInParams}}, nil
 	}
 	var wg sync.WaitGroup

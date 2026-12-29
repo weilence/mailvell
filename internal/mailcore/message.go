@@ -37,7 +37,7 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 }
 
 // PeekRaw retrieves the original MIME without decoding or marking it read.
-func (c Client) PeekRaw(ctx context.Context, a Account, folder string, s Summary) ([]byte, error) {
+func (c Client) imapRaw(ctx context.Context, a Account, folder string, s Summary) ([]byte, error) {
 	if s.Size > MaxMessageSize {
 		return nil, errors.New("message exceeds the 25 MiB preview limit")
 	}

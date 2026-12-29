@@ -8,24 +8,28 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 // Changing a password or display name preserves the cache. Repointing
 // an account to another server or login must never reuse its UIDs.
 func Scope(a mc.Account) string {
-	b, _ := json.Marshal([]string{a.ID, a.Incoming.Host, a.Incoming.Port, a.Incoming.Username})
+	parts := []string{a.ID, a.Incoming.Host, a.Incoming.Port, a.Incoming.Username}
+	if a.Protocol() != mc.IMAP {
+		parts = []string{a.ID, string(a.Protocol()), a.Email}
+	}
+	b, _ := json.Marshal(parts)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 type Page struct {
-	Folders       []mc.Folder
-	Items         []mc.Summary
-	More          bool
-	Validity      uint32
-	UIDNext       imap.UID
-	HighestModSeq uint64
+	Cursor, NextPage string
+	Folders          []mc.Folder
+	Items            []mc.Summary
+	More             bool
+	Validity         uint32
+	UIDNext          mc.LocalID
+	HighestModSeq    uint64
 }
 
 func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) {
@@ -78,7 +82,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		rowLimit = limit + 1
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT summary,hash IS NOT NULL,preview,has_attachments
- FROM messages WHERE scope=? AND folder=? ORDER BY uid DESC LIMIT ? OFFSET ?`, key, folder, rowLimit, offset)
+ FROM messages WHERE scope=? AND folder=? ORDER BY `+mailboxOrder(a)+` LIMIT ? OFFSET ?`, key, folder, rowLimit, offset)
 	if err != nil {
 		return p, err
 	}

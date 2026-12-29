@@ -199,7 +199,7 @@ func foldersFromList(data []*imap.ListData) ([]Folder, error) {
 }
 
 func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
-	session, err := c.NewSession(ctx, a)
+	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -226,11 +226,12 @@ func (c Client) List(ctx context.Context, a Account, folder string, offset, limi
 // FolderPage is a read-only page plus the mailbox synchronization metadata
 // observed when the page was selected.
 type FolderPage struct {
-	Validity      uint32
-	UIDNext       imap.UID
-	HighestModSeq uint64
-	Items         []Summary
-	More          bool
+	Cursor, NextPage string
+	Validity         uint32
+	UIDNext          imap.UID
+	HighestModSeq    uint64
+	Items            []Summary
+	More             bool
 }
 
 func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uint32) (FolderPage, error) {
@@ -250,12 +251,12 @@ func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uin
 }
 
 func (c Client) ListPage(ctx context.Context, a Account, folder string, offset, limit uint32) (FolderPage, error) {
-	session, err := c.NewSession(ctx, a)
+	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return FolderPage{}, err
 	}
 	defer session.Close()
-	return session.ListPage(ctx, folder, offset, limit)
+	return session.Page(ctx, folder, PageRequest{Offset: offset, Limit: limit})
 }
 
 func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary {

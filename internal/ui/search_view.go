@@ -11,6 +11,18 @@ func (v *View) listStats() string {
 	if sv == nil {
 		return ""
 	}
+	if sv.Remote {
+		if sv.Loading {
+			return "正在搜索 Gmail…"
+		}
+		if sv.Problem != "" {
+			return "在线搜索失败 · " + sv.Problem
+		}
+		if sv.Truncated {
+			return fmt.Sprintf("Gmail 搜索 · 显示前 %d 封", len(sv.Items))
+		}
+		return fmt.Sprintf("Gmail 搜索 · 找到 %d 封", len(sv.Items))
+	}
 	if sv.Loading {
 		return "正在搜索当前文件夹的已缓存邮件…"
 	}
@@ -42,6 +54,12 @@ func (v *View) listEmptyText() string {
 	}
 	if sv := v.state.Search.Get(); sv != nil {
 		switch {
+		case sv.Remote && sv.Loading:
+			return "正在搜索 Gmail…"
+		case sv.Remote && sv.Problem != "":
+			return "请稍后重试"
+		case sv.Remote && sv.Total == 0:
+			return "没有匹配的邮件"
 		case sv.Loading:
 			return "正在搜索已缓存邮件…"
 		case sv.Fallback && sv.Total == 0:
@@ -68,7 +86,7 @@ func (v *View) listEmptyText() string {
 
 func (v *View) listEmptyHint() string {
 	sv := v.state.Search.Get()
-	if sv == nil || sv.Loading || sv.Total > 0 {
+	if sv == nil || sv.Remote || sv.Loading || sv.Total > 0 {
 		return ""
 	}
 	if sv.Fallback {

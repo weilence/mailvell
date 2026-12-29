@@ -23,23 +23,62 @@ const (
 	Microsoft365 Provider = "microsoft365"
 )
 
+type Protocol string
+
+const (
+	IMAP  Protocol = "imap"
+	Gmail Protocol = "gmail"
+)
+
+func (p Provider) DefaultProtocol() Protocol {
+	if p == Google {
+		return Gmail
+	}
+	return IMAP
+}
+
+func (p Provider) Supports(protocol Protocol) bool {
+	switch p {
+	case Google:
+		return protocol == Gmail || protocol == IMAP
+	case Outlook, Microsoft365:
+		return protocol == IMAP
+	}
+	return false
+}
+
 // Grant is the only authorization metadata persisted with a mailbox.
 type Grant struct {
 	Provider Provider
+	Protocol Protocol `json:",omitempty"`
 	ID       string
+}
+
+func (g Grant) Backend() Protocol {
+	if g.Protocol == "" {
+		return g.Provider.DefaultProtocol()
+	}
+	return g.Protocol
 }
 
 func (g Grant) Key() string { return "oauth:" + string(g.Provider) + ":" + g.ID }
 
-func config(p Provider) (oauth2.Config, error) {
+func config(p Provider, protocol Protocol) (oauth2.Config, error) {
 	var c oauth2.Config
+	if !p.Supports(protocol) {
+		return c, errors.New("服务商不支持此连接方式")
+	}
 	var id string
 	switch p {
 	case Google:
 		id = "MAILVELL_GOOGLE_CLIENT_ID"
 		c.ClientSecret = os.Getenv("MAILVELL_GOOGLE_CLIENT_SECRET")
 		c.Endpoint = oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: "https://oauth2.googleapis.com/token"}
-		c.Scopes = []string{"https://mail.google.com/"}
+		if protocol == IMAP {
+			c.Scopes = []string{"https://mail.google.com/"}
+		} else {
+			c.Scopes = []string{"https://www.googleapis.com/auth/gmail.modify"}
+		}
 	case Outlook, Microsoft365:
 		id = "MAILVELL_MICROSOFT_CLIENT_ID"
 		const base = "https://login.microsoftonline.com/common/oauth2/v2.0/"
@@ -65,7 +104,7 @@ type Secrets interface {
 
 type Manager struct {
 	secrets Secrets
-	config  func(Provider) (oauth2.Config, error)
+	config  func(Provider, Protocol) (oauth2.Config, error)
 	slots   sync.Map // Grant -> *slot, shared by IMAP and SMTP
 }
 type slot struct {
@@ -94,7 +133,7 @@ func (m *Manager) Access(ctx context.Context, g Grant) (string, error) {
 	if s.access != "" && time.Until(s.expires) > time.Minute {
 		return s.access, nil
 	}
-	c, err := m.config(g.Provider)
+	c, err := m.config(g.Provider, g.Backend())
 	if err != nil {
 		return "", err
 	}

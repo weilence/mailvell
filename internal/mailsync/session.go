@@ -6,21 +6,21 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func (w *accountSyncWorker) newSession(ac mc.Account) error {
 	if w.coord == nil || w.coord.client == nil {
-		return errors.New("IMAP 客户端不可用")
+		return errors.New("邮件客户端不可用")
 	}
-	session, err := w.coord.client().NewSession(w.ctx, ac)
+	session, err := w.coord.client().Backend(ac).Open(w.ctx)
 	if err != nil {
 		return err
 	}
 	w.session = session
-	w.idleUsable.Store(session.SupportsIdle() && !w.idleRejected.Load())
+	idle, ok := session.(mc.IdleSession)
+	w.idleUsable.Store(ok && idle.SupportsIdle() && !w.idleRejected.Load())
 	return nil
 }
 
@@ -146,7 +146,8 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 // flags reliably with EXAMINE instead of trusting MESSAGES/UNSEEN counts.
 func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account, folder string) (bool, error) {
 	cache := w.cache()
-	if cache == nil || w.session == nil || !w.session.SupportsCondStore() {
+	probe, supported := w.session.(mc.StatusSession)
+	if cache == nil || !supported || !probe.SupportsCondStore() {
 		return false, nil
 	}
 	state, ok, err := cache.State(ctx, ac, folder)
@@ -157,7 +158,7 @@ func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account,
 		return false, nil
 	}
 	var status mc.FolderStatus
-	status, err = w.session.Status(ctx, folder)
+	status, err = probe.Status(ctx, folder)
 	if err != nil {
 		// Never treat a failed probe as "unchanged". Fall back to the
 		// complete EXAMINE path below.
@@ -173,7 +174,15 @@ func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account,
 }
 
 func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) error {
-	folders, statuses, combined, err := w.session.FoldersWithStatus(ctx)
+	var folders []mc.Folder
+	var statuses map[string]mc.FolderStatus
+	var combined bool
+	var err error
+	if probe, ok := w.session.(mc.StatusSession); ok {
+		folders, statuses, combined, err = probe.FoldersWithStatus(ctx)
+	} else {
+		folders, err = w.session.Folders(ctx)
+	}
 	now := time.Now()
 	if err != nil {
 		w.recordFoldersFailure(err, now)
@@ -278,7 +287,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 		if req.more {
 			return update, cacheError(errors.New("本地缓存不可用"))
 		}
-		page, err := w.session.ListPage(ctx, folder, 0, 100)
+		page, err := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
 		if err != nil {
 			return update, err
 		}
@@ -297,11 +306,15 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 			if offset < 0 {
 				offset = 0
 			}
-			page, err := w.session.ListPage(ctx, folder, uint32(offset), 100)
+			token, err := cache.PageToken(ctx, ac, folder)
+			if err != nil {
+				return cacheError(err)
+			}
+			page, err := w.session.Page(ctx, folder, mc.PageRequest{Offset: uint32(offset), Limit: 100, Token: token})
 			if err != nil {
 				return err
 			}
-			if err = cache.StorePage(ctx, ac, folder, mailcache.Page{Items: page.Items, More: page.More}, false); err != nil {
+			if err = cache.StorePage(ctx, ac, folder, mailcache.Page{Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage}, false); err != nil {
 				return cacheError(err)
 			}
 			if err = cache.ReapplyQueue(ctx, ac); err != nil {
@@ -319,12 +332,12 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 			return cacheError(err)
 		}
 		if !ok {
-			page, err := w.session.ListPage(ctx, folder, 0, 100)
+			page, err := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
 			if err != nil {
 				return err
 			}
 			p := mailcache.Page{
-				Items: page.Items, More: page.More,
+				Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage,
 				Validity: page.Validity, UIDNext: page.UIDNext, HighestModSeq: page.HighestModSeq,
 			}
 			if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
@@ -338,14 +351,14 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 			if changes.Full {
 				page := changes.FullPage
 				if page == nil {
-					loaded, listErr := w.session.ListPage(ctx, folder, 0, 100)
+					loaded, listErr := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
 					if listErr != nil {
 						return listErr
 					}
 					page = &loaded
 				}
 				p := mailcache.Page{
-					Items: page.Items, More: page.More,
+					Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage,
 					Validity: page.Validity, UIDNext: page.UIDNext, HighestModSeq: page.HighestModSeq,
 				}
 				if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
@@ -384,16 +397,20 @@ func (w *accountSyncWorker) waitIdle(wait time.Duration) {
 	if wait > p.IdleWait {
 		wait = p.IdleWait
 	}
-	if w.session.Selected() != "INBOX" {
+	idle, ok := w.session.(mc.IdleSession)
+	if !ok {
+		return
+	}
+	if idle.Selected() != "INBOX" {
 		selectCtx, cancel := context.WithTimeout(w.ctx, p.JobTimeout)
-		err := w.session.SelectReadOnly(selectCtx, "INBOX")
+		err := idle.SelectReadOnly(selectCtx, "INBOX")
 		cancel()
 		if err != nil {
 			w.handleIdleError(err)
 			return
 		}
 	}
-	event, err := w.session.Idle(w.ctx, w.wake, wait)
+	event, err := idle.Idle(w.ctx, w.wake, wait)
 	if err != nil {
 		w.handleIdleError(err)
 		return
@@ -406,7 +423,8 @@ func (w *accountSyncWorker) waitIdle(wait time.Duration) {
 
 func (w *accountSyncWorker) canIdle() bool {
 	p := w.policyNow()
-	if w.session == nil || w.idleRejected.Load() || !w.idleUsable.Load() || p.IdleWait <= 0 || !w.session.SupportsIdle() {
+	idle, ok := w.session.(mc.IdleSession)
+	if !ok || w.idleRejected.Load() || !w.idleUsable.Load() || p.IdleWait <= 0 || !idle.SupportsIdle() {
 		return false
 	}
 	w.mu.Lock()
@@ -424,8 +442,7 @@ func (w *accountSyncWorker) handleIdleError(err error) {
 		w.idleUsable.Store(false)
 		return
 	}
-	var imapErr *imap.Error
-	if errors.As(err, &imapErr) {
+	if mc.IdleRejected(err) {
 		// A server that advertises IDLE but rejects it falls back to polling.
 		w.idleRejected.Store(true)
 		w.idleUsable.Store(false)

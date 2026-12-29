@@ -21,13 +21,14 @@ type IdentityEditor struct {
 	Error       *ui.Signal[string]
 }
 
+func newIdentityDefaults(id string) mc.Identity {
+	return mc.Identity{AccountID: id, Outgoing: mc.Endpoint{Port: "465", Security: "TLS"}}
+}
+
 func newIdentityEditor(accountID string, saved *mc.Identity) *IdentityEditor {
-	item := mc.Identity{AccountID: accountID}
+	item := newIdentityDefaults(accountID)
 	if saved != nil {
 		item = *saved
-	} else {
-		item.Outgoing.Port = "465"
-		item.Outgoing.Security = "TLS"
 	}
 	return &IdentityEditor{
 		AccountID: accountID, ID: item.ID,

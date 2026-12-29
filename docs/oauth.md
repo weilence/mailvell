@@ -10,8 +10,17 @@ Mailvell 使用系统浏览器登录，开发者需要先注册桌面应用。�
 ## Google
 
 1. 在 Google Cloud 中配置 OAuth 同意屏幕，测试期间添加测试用户。按 [Google 桌面应用指南](https://developers.google.com/identity/protocols/oauth2/native-app) 创建桌面客户端，使用该客户端的 ID 和桌面密钥。桌面客户端无法保证应用密钥保密，授权同时使用 PKCE。
-2. [Gmail IMAP 和 SMTP](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) 使用完整邮件范围 `https://mail.google.com/`。公开分发前需要评估受限范围的审核要求。回调使用 `http://127.0.0.1` 的临时端口。
-3. 在「账号管理 → 添加邮箱」填写邮箱地址，点击「Google」。Google Workspace 自定义域名也可使用此入口。已有标准 Gmail 密码账号可选择「改用 Google 登录」。
+2. 使用默认的 **Gmail API** 时，在同一个 Google Cloud 项目中[启用 Gmail API](https://developers.google.com/workspace/gmail/api/quickstart/go)。新授权请求 [`https://www.googleapis.com/auth/gmail.modify`](https://developers.google.com/workspace/gmail/api/auth/scopes)，允许读取、修改和发送邮件，不授予绕过回收站的永久删除权限。公开分发前需要评估受限范围的审核要求。回调使用 `http://127.0.0.1` 的临时端口。
+3. 使用 **IMAP + SMTP** 时，浏览器授权按 [Google XOAUTH2 说明](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) 请求 `https://mail.google.com/` 完整邮件访问权限。此路径不调用 Gmail API。也可填写应用专用密码。
+4. 在「账号管理 → 添加邮箱」填写邮箱地址，选择「Google 连接方式」后点击「使用 Google 登录」或「Google」。Google Workspace 自定义域名也可使用此入口。已有标准 Gmail 密码账号可选择「改用 Google 登录」。
+
+### Google 登录后提示拒绝访问
+
+选择 Gmail API 并完成浏览器登录后，Mailvell 用 `users.getProfile` 核对邮箱。此时出现 HTTP 403 时，先按提示中的原因处理。
+
+- 如果提示 `SERVICE_DISABLED`，请在 [Google Cloud 凭据](https://console.cloud.google.com/apis/credentials) 中找到与 `MAILVELL_GOOGLE_CLIENT_ID` 对应的桌面客户端。保持选中同一个项目，打开 [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com)，点击「启用」。等待几分钟后重新登录。
+- 如果提示缺少 `gmail.modify`，重新授权时允许 Gmail 读写。若组织策略阻止访问，请联系 Workspace 管理员。
+- 如果提示频率或配额限制，按 [Gmail API 错误说明](https://developers.google.com/workspace/gmail/api/guides/handle-errors) 等待或检查项目配额。
 
 ## Microsoft
 
@@ -23,14 +32,14 @@ Mailvell 使用系统浏览器登录，开发者需要先注册桌面应用。�
 
 | 登录入口 | IMAP，TLS 993 | SMTP，STARTTLS 587 |
 | --- | --- | --- |
-| Google | imap.gmail.com | smtp.gmail.com |
+| Google（IMAP + SMTP） | imap.gmail.com | smtp.gmail.com |
 | Outlook.com | outlook.office365.com | smtp-mail.outlook.com |
 | Microsoft 365 | outlook.office365.com | smtp.office365.com |
 
-浏览器中选择与填写地址一致的账号。Mailvell 只读打开 INBOX 并验证 SMTP 登录，两项都成功才保存，不发送测试邮件。授权可在账号管理窗口取消，等待上限为三分钟。新 OAuth 账号默认由服务商保存已发送副本，可在「发信与已发送」中调整。
+浏览器中选择与填写地址一致的账号。Gmail API 模式通过 `users.getProfile` 核对邮箱主地址，不连接 IMAP 或 SMTP。上表中的 IMAP 连接只读打开 INBOX 并验证 SMTP 登录。两种流程均不发送测试邮件。授权可在账号管理窗口取消，等待上限为三分钟。Gmail 默认发件人由 Google 保存已发送副本。Microsoft 账号可在「发信与已发送」中调整。
 
-授权过期或被撤销时，在账号管理中选择对应邮箱，点击「重新授权」。需要撤销授权时，在 Google 或 Microsoft 账号的应用权限页面操作。重新授权或从标准密码配置切换时保留账户 ID、缓存和独立 SMTP 身份。仅在新配置写入成功后清理原凭证。
+授权过期或被撤销时，在账号管理中选择对应邮箱，点击「重新授权」。需要撤销授权时，在 Google 或 Microsoft 账号的应用权限页面操作。同一后端重新授权保留缓存。Google 账号更改「Google 连接方式」后点击「重新授权并保存」。仅修改下拉选项不会生效。验证成功后一起保存当前账号的所有修改。单独点击「重新授权」只更新当前连接的凭证，保留尚未保存的表单内容。切换账号会保留各自的修改。重置会恢复当前账号的已保存配置，关闭账号管理时可以选择继续编辑或放弃全部未保存修改。取消、验证失败或配置写入失败会保留原配置。切换前先处理待同步、失败和待归档任务，切换后保留账户 ID 和独立 SMTP 身份，旧协议的缓存和离线操作不会迁移。仅在新配置写入成功后清理原凭证。
 
 ## 后续扩展
 
-`internal/mailauth` 管理桌面授权、回调与令牌刷新。`internal/mailcore` 管理邮件服务器预设和 XOAUTH2 认证。两种认证方式共用邮件同步、发送与归档逻辑。当前只请求邮箱访问权限。将来添加联系人或日历时，为每项服务声明独立的权限和目标资源，按需授权，按资源隔离令牌缓存。不要将当前邮件访问令牌发送给其他 API。
+`internal/mailauth` 管理桌面授权、回调与令牌刷新。`internal/mailcore` 管理邮件服务器预设和 XOAUTH2 认证。Gmail API 令牌只用于固定的 API 域名。Google 与 Microsoft 的 IMAP 和 SMTP 使用 XOAUTH2，令牌仅发往所选服务商预设的服务器。当前只请求邮箱访问权限。将来添加联系人或日历时，为每项服务声明独立的权限和目标资源，按需授权，按资源隔离令牌缓存。不要将当前邮件访问令牌发送给其他 API。

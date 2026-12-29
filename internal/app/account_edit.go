@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/egoist/mygo"
-
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -42,11 +40,45 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 				return
 			}
 			item = old
+			if sub.RefreshOnly {
+				if old.Grant.ID == "" || old.Protocol() != sub.Protocol {
+					ed.Error.Set("请先保存连接方式")
+					return
+				}
+			} else {
+				if sub.Email != old.Email || sub.IMAPPassword != "" || sub.SMTPPassword != "" {
+					ed.Error.Set("请先保存或重置邮箱地址和密码修改")
+					return
+				}
+				item.Name = sub.Name
+				if sub.Protocol == mc.IMAP {
+					item.SentFolder = sub.SentFolder
+					item.ServerSaves = sub.ServerSaves
+				}
+			}
 		}
-		client, store, provider := a.client, a.store, sub.Provider
+		client, store, provider, protocol := a.client, a.store, sub.Provider, sub.Protocol
+		switching := item.ID != "" && protocol != item.Protocol()
+		if switching {
+			for _, c := range a.composers {
+				if c.Sending.Peek() {
+					if account, _, ok := c.senderSelection(); ok && account.ID == item.ID {
+						ed.Error.Set("请等待此邮箱发送完成，再切换连接方式")
+						return
+					}
+				}
+			}
+			a.switchingAccount = item.ID
+		}
+		queue, openBrowser := a.outbox, a.openBrowser
 		a.Authorizing.Set(true)
 		a.runForm("浏览器授权", ed.Error, func(ctx context.Context) (func(), error) {
-			next, err := client.AuthorizeMailbox(ctx, store, cfg, item, provider, mygo.Shell.OpenExternal)
+			if switching {
+				if err := queue.CheckProtocolSwitch(ctx, item); err != nil {
+					return nil, err
+				}
+			}
+			next, err := client.AuthorizeMailbox(ctx, store, cfg, item, provider, protocol, openBrowser)
 			var warning *mc.CleanupError
 			if errors.As(err, &warning) {
 				err = nil
@@ -55,13 +87,16 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 				if onSaved != nil {
 					onSaved()
 				}
+				if item.ID != "" && !sub.RefreshOnly {
+					delete(a.AccountEditors, item.ID)
+				}
 				a.updateConfig(next)
 				if item.ID == "" {
 					a.addedAccount(next, warning)
 					return
 				}
 				saved, _ := accountByID(next.Accounts, item.ID)
-				delete(a.AccountEditors, item.ID)
+				a.ExpiredGrants.Delete(item.Grant.ID)
 				a.applyAccountEdit(cfg, saved, warning)
 				if box := a.Box.Peek(); box.Account.ID == saved.ID && a.syncs != nil {
 					a.syncs.SetSelected(saved.ID, box.Folder)
@@ -96,10 +131,17 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 		item = old
 		item.Name = sub.Name
 		item.Email = sub.Email
-		item.Incoming = sub.Incoming
-		item.Outgoing = sub.Outgoing
-		item.SentFolder = sub.SentFolder
-		item.ServerSaves = sub.ServerSaves
+		if old.Protocol() == mc.IMAP {
+			item.Incoming = sub.Incoming
+			item.Outgoing = sub.Outgoing
+			item.SentFolder = sub.SentFolder
+			item.ServerSaves = sub.ServerSaves
+		} else {
+			item.Incoming = mc.Endpoint{}
+			item.Outgoing = mc.Endpoint{}
+			item.ServerSaves = true
+			item.SentFolder = ""
+		}
 	}
 	a.runForm("保存账号", ed.Error, func(ctx context.Context) (func(), error) {
 		next, err := a.store.PutAccount(cfg, item, sub.IMAPPassword, sub.SMTPPassword)
@@ -111,11 +153,15 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 			if onSaved != nil {
 				onSaved()
 			}
+			if sub.ID != "" {
+				delete(a.AccountEditors, sub.ID)
+			}
 			a.updateConfig(next)
 			if sub.ID == "" {
 				a.addedAccount(next, warning)
 			} else {
-				a.applyAccountEdit(cfg, item, warning)
+				saved, _ := accountByID(next.Accounts, item.ID)
+				a.applyAccountEdit(cfg, saved, warning)
 			}
 		}, err
 	})
@@ -138,7 +184,7 @@ func (a *app) applyAccountEdit(oldCfg mc.Config, item mc.Account, warning *mc.Cl
 		delete(a.directories, item.ID)
 		if b := a.Box.Peek(); b.Account.ID == item.ID {
 			folder := b.Folder
-			if folder == "" {
+			if folder == "" || old.Protocol() != item.Protocol() {
 				folder = "INBOX"
 			}
 			a.open(item, folder)

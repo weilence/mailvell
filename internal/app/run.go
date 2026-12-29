@@ -33,6 +33,7 @@ func Run() {
 		a.diskFailure = true
 		log.Printf("mail cache unavailable: %v", cacheErr)
 	} else {
+		a.client.IDs = a.disk
 		defer a.disk.Close()
 		defer a.imageWrites.Wait()
 		defer a.warmReads.Wait()

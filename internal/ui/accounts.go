@@ -50,6 +50,14 @@ func (v *View) accounts() {
 				})
 			})
 		})
+		ui.AlertDialog(v.state.ConfirmAccounts, "放弃未保存的修改？", "关闭账号管理会放弃所有邮箱和发件身份尚未保存的修改。",
+			ui.AlertButton{Label: "继续编辑"},
+			ui.AlertButton{Label: "放弃并关闭", Destructive: true, OnClick: func() {
+				if v.actions.DiscardAccounts != nil {
+					v.actions.DiscardAccounts()
+				}
+			}},
+		)
 	})
 }
 
@@ -157,6 +165,12 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 					return "新邮箱"
 				}).Style(v.heading(), wide, s.MaxLines(1))
 			})
+			ui.Watch(ed.GoogleConnection.Get, func(next, prev string) {
+				if prev != "" && next != prev {
+					ed.Secret.Set("")
+					ed.Error.Set("")
+				}
+			})
 			if isNew {
 				ui.Button("取消").Disabled(v.state.Locked).OnClick(v.cancelNewAccount)
 				ui.Watch(ed.Email.Get, func(next, prev string) {
@@ -170,6 +184,9 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 						return ""
 					}
 					p, _ := mc.LookupPreset(ed.Email.Get())
+					if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+						return mailauth.Google
+					}
 					if p.BrowserOnly || strings.TrimSpace(ed.Secret.Get()) == "" {
 						return p.Browser
 					}
@@ -199,15 +216,29 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 					v.submitAccount(ed, isNew, !ed.Manual.Peek(), browser.Peek())
 				})
 			} else {
-				ui.Button("重置").Disabled(v.state.Locked).OnClick(func() { ed.reset(saved) })
-				ui.PrimaryButton("保存更改").Disabled(v.state.Locked).OnClick(func() {
-					v.submitAccount(ed, false, false, "")
+				dirty := ui.NewMemo(func() bool { return ed.changed(saved) })
+				needsAuth := ui.NewMemo(func() bool { return ed.needsAuthorization(saved) })
+				ui.Button("重置").Disabled(func() bool { return v.state.Locked.Get() || !dirty.Get() && ed.Error.Get() == "" }).OnClick(func() { ed.reset(saved) })
+				ui.PrimaryButton(func() string {
+					if needsAuth.Get() {
+						return "重新授权并保存"
+					}
+					return "保存更改"
+				}).Disabled(func() bool { return v.state.Locked.Get() || !dirty.Get() || ed.validationMessage(saved) != "" }).OnClick(func() {
+					var provider mailauth.Provider
+					if needsAuth.Peek() {
+						provider = saved.Grant.Provider
+						if provider == "" {
+							provider = saved.UpgradeProvider()
+						}
+					}
+					v.submitAccount(ed, false, false, provider)
 				})
 			}
 		})
 		ui.Show(v.state.Authorizing.Get, func() {
 			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
-				ui.Text("请在系统浏览器中授权，完成后将验证收信和发信。").Style(grow, v.muted())
+				ui.Text("请在系统浏览器中完成授权，随后将验证邮箱连接。").Style(grow, v.muted())
 				ui.Button("取消授权").OnClick(func() {
 					if v.actions.CancelAuthorization != nil {
 						v.actions.CancelAuthorization()
@@ -215,23 +246,24 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 				})
 			})
 		})
-		ui.Show(func() bool { return ed.Error.Get() != "" }, func() {
-			ui.Text(ed.Error).Style(wide, s.TextColor(s.Palette.Danger), v.font(13), s.MaxLines(3)).
-				Tooltip(func() string { return ed.Error.Get() }).Selectable()
+		message := ui.NewMemo(func() string {
+			if msg := ed.validationMessage(saved); msg != "" {
+				return msg
+			}
+			return ed.Error.Get()
 		})
-		ui.ScrollView().Disabled(v.state.Authorizing).Style(wide, grow).Children(func() {
+		ui.Show(func() bool { return message.Get() != "" }, func() {
+			ui.Text(message.Get).Style(wide, s.TextColor(s.Palette.Danger), v.font(13), s.MaxLines(3)).
+				Tooltip(message.Get).Selectable()
+		})
+		ui.ScrollView().Disabled(v.state.Locked).Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(16)).Children(func() {
 				ui.Column().Style(wide, s.Gap(10)).Children(func() {
 					v.editorField("显示名称", ed.Name, "可选", false)
-					if saved.Grant.ID != "" {
-						ui.Text(saved.Email).Selectable()
-						ui.Button("重新授权").Disabled(v.state.Locked).OnClick(func() { v.submitAccount(ed, false, false, saved.Grant.Provider) })
-					} else {
+					if isNew {
 						v.editorField("邮件地址", ed.Email, "name@example.com", false)
-						if provider := saved.UpgradeProvider(); provider != "" {
-							preset, _ := mc.OAuthPreset(provider, saved.Email)
-							ui.Button("改用 " + preset.Provider + " 登录").Tooltip("授权成功后替换已保存的收发密码，保留独立发件身份").Disabled(v.state.Locked).OnClick(func() { v.submitAccount(ed, false, false, provider) })
-						}
+					} else {
+						v.savedConnection(ed, saved)
 					}
 					if isNew {
 						ui.Dynamic(func() {
@@ -251,10 +283,6 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 								ui.Text("需要自定义 IMAP、SMTP 或分别填写密码时使用。").Style(v.muted(), wide, v.font(13))
 							})
 						})
-					} else {
-						ui.Text(func() string {
-							return "收信 " + serverSummary(ed.Incoming) + "   ·   发信 " + serverSummary(ed.Outgoing)
-						}).Style(v.muted(), wide, v.font(13))
 					}
 				})
 				if isNew {
@@ -277,9 +305,17 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 				} else {
 					ui.Column().Style(wide, s.Gap(16)).Children(func() {
 						if saved.Grant.ID == "" {
-							ui.Collapsible("收发服务器设置", ed.ServersOpen, func() { v.serverEditor(ed, true) })
+							ui.Show(func() bool { return !ed.Upgrade.Get() }, func() {
+								ui.Collapsible("收发服务器设置", ed.ServersOpen, func() { v.serverEditor(ed, true) })
+							})
 						}
-						ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
+						ui.Dynamic(func() {
+							if googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+								ui.Text("已发送副本由 Google 自动保存。").Style(v.muted(), wide)
+							} else {
+								ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
+							}
+						})
 					})
 					ui.Divider()
 					v.identitiesSection(saved)
@@ -317,7 +353,98 @@ func (v *View) stackedField(caption, label string, sig *ui.Signal[string], place
 	})
 }
 
+func (v *View) savedConnection(ed *AccountEditor, saved mc.Account) {
+	provider := saved.Grant.Provider
+	if provider == "" {
+		provider = saved.UpgradeProvider()
+		ui.Dynamic(func() {
+			if ed.Upgrade.Get() {
+				ui.Text(saved.Email).Selectable()
+			} else {
+				v.editorField("邮件地址", ed.Email, "name@example.com", false)
+			}
+		})
+		if provider != "" {
+			preset, _ := mc.OAuthPreset(provider, saved.Email)
+			ui.Checkbox(ed.Upgrade, "改用 "+preset.Provider+" 登录").Disabled(func() bool { return ed.serverChanged(saved) }).Tooltip("请先保存或重置邮箱地址及服务器修改。授权后将替换收发密码。")
+			ui.Watch(ed.Upgrade.Get, func(next, prev bool) {
+				if !next && prev {
+					ed.GoogleConnection.Set(googleOption(saved))
+				}
+			})
+		}
+	} else {
+		ui.Text(saved.Email).Selectable()
+	}
+	ui.Text("连接设置").Style(v.font(14), s.FontWeight(s.Bold))
+	ui.Dynamic(func() {
+		if saved.Grant.ID == "" && !ed.Upgrade.Get() {
+			ui.Text("IMAP + SMTP · 密码 / 授权码").Style(v.muted())
+		} else {
+			preset, _ := mc.OAuthPreset(provider, saved.Email)
+			if provider == mailauth.Google {
+				ui.Text("Google · OAuth 2.0").Style(v.muted())
+				v.googleConnection(ed)
+			} else {
+				ui.Text(preset.Provider + " · IMAP + SMTP · OAuth 2.0").Style(v.muted())
+			}
+			ui.Dynamic(func() {
+				if v.state.Authorizing.Get() {
+					ui.Text("正在授权…").Style(v.muted())
+					return
+				}
+				if ed.needsAuthorization(saved) {
+					ui.Text("需要重新授权").Style(s.TextColor(s.Palette.Accent))
+					hint := "验证成功后将保存全部更改。"
+					if ed.GoogleConnection.Get() != googleOption(saved) {
+						hint = "验证成功后将保存全部更改并重新同步邮件。原协议缓存会保留，请先处理待同步和待归档任务。"
+					}
+					ui.Text(hint).Style(wide, v.muted(), v.font(12))
+					return
+				}
+				expired := v.state.ExpiredGrants.Has(saved.Grant.ID)
+				ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
+					if expired {
+						ui.Text("授权失效").Style(s.TextColor(s.Palette.Danger))
+					} else {
+						ui.Text("已授权").Style(v.muted())
+					}
+					ui.Button("重新授权").Disabled(v.state.Locked).Tooltip("仅更新当前凭证，保留未保存的修改").OnClick(func() {
+						if v.actions.SaveAccount != nil {
+							v.actions.SaveAccount(AccountSubmission{ID: saved.ID, Editor: ed, Provider: provider, Protocol: saved.Protocol(), RefreshOnly: true}, nil)
+						}
+					})
+				})
+			})
+		}
+	})
+	if saved.Protocol() == mc.IMAP {
+		ui.Show(func() bool { return !ed.needsAuthorization(saved) }, func() {
+			ui.Text(func() string {
+				return "收信 " + serverSummary(ed.Incoming) + "   ·   发信 " + serverSummary(ed.Outgoing)
+			}).Style(v.muted(), wide, v.font(13))
+		})
+	}
+}
+
+func (v *View) googleConnection(ed *AccountEditor) {
+	ui.Row().Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
+		ui.Text("Google 连接方式").Style(v.muted(), s.Width(120))
+		ui.Select(ed.GoogleConnection, []string{gmailAPIOption, googleIMAPOption}).Label("Google 连接方式").Style(grow)
+	})
+	ui.Text(func() string {
+		if googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+			return "支持 Gmail 标签、会话和在线搜索，需要启用 Gmail API。"
+		}
+		return "使用标准文件夹收发邮件。Google 登录需要完整邮件访问权限。"
+	}).Style(v.muted(), wide, v.font(12))
+}
+
 func (v *View) browserLoginOptions(ed *AccountEditor) {
+	ui.Show(func() bool {
+		p, known := mc.LookupPreset(ed.Email.Get())
+		return p.Browser == mailauth.Google || (!known && strings.Contains(ed.Email.Get(), "@"))
+	}, func() { v.googleConnection(ed) })
 	ui.Show(func() bool { _, known := mc.LookupPreset(ed.Email.Get()); return !known }, func() {
 		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text("浏览器登录").Style(v.muted(), s.Width(96))
@@ -336,7 +463,10 @@ func (v *View) browserLoginOptions(ed *AccountEditor) {
 	ui.Show(func() bool { p, known := mc.LookupPreset(ed.Email.Get()); return !known || p.Browser != "" }, func() {
 		ui.Text("通过系统浏览器授权收发邮件，无需提供登录密码。").Style(v.muted(), wide, v.font(12))
 	})
-	ui.Show(func() bool { p, known := mc.LookupPreset(ed.Email.Get()); return known && !p.BrowserOnly }, func() {
+	ui.Show(func() bool {
+		p, known := mc.LookupPreset(ed.Email.Get())
+		return known && !p.BrowserOnly && (p.Browser != mailauth.Google || googleProtocol(ed.GoogleConnection.Get()) == mc.IMAP)
+	}, func() {
 		v.editorField("密码 / 授权码", ed.Secret, "服务商授权码或应用专用密码", true)
 	})
 }
@@ -356,8 +486,11 @@ func (v *View) quickPresetHint(ed *AccountEditor) {
 		}, func() {
 			ui.Text(func() string {
 				p, _ := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+				if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+					return "Google 登录 · 使用 Gmail API 收发邮件"
+				}
 				if p.Browser != "" && strings.TrimSpace(ed.Secret.Get()) == "" {
-					p, _ = mc.OAuthPreset(p.Browser, strings.TrimSpace(ed.Email.Get()))
+					p, _ = mc.OAuthPresetFor(p.Browser, mc.IMAP, strings.TrimSpace(ed.Email.Get()))
 				}
 				return "收信 " + p.Incoming.Address() + "（" + p.Incoming.Security + "） · 发信 " + p.Outgoing.Address() + "（" + p.Outgoing.Security + "）"
 			}).Style(v.muted(), wide, v.font(12))
@@ -459,7 +592,11 @@ func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool, provider mail
 		return
 	}
 	email := strings.TrimSpace(ed.Email.Peek())
-	sub := AccountSubmission{
+	protocol := mc.IMAP
+	if provider == mailauth.Google {
+		protocol = googleProtocol(ed.GoogleConnection.Peek())
+	}
+	sub := AccountSubmission{Protocol: protocol,
 		Provider: provider,
 		Editor:   ed, ID: ed.ID, Name: strings.TrimSpace(ed.Name.Peek()), Email: email,
 		SentFolder: strings.TrimSpace(ed.SentFolder.Peek()), ServerSaves: ed.ServerSaves.Peek(),
@@ -562,7 +699,12 @@ func (v *View) identityEditor(ed *IdentityEditor, ac mc.Account) {
 				})
 				ui.Column().Style(wide, s.Gap(10)).Children(func() {
 					ui.Text("发信与已发送").Style(v.font(14), s.FontWeight(s.Bold))
-					v.deliveryOptions(ed.SentFolder, ed.ServerSaves)
+					if ac.Protocol() == mc.Gmail {
+						v.editorField("归档标签", ed.SentFolder, "留空保存到所有邮件，或输入自定义标签名称", false)
+						ui.Checkbox(ed.ServerSaves, "SMTP 服务商已保存副本，跳过 Gmail 归档")
+					} else {
+						v.deliveryOptions(ed.SentFolder, ed.ServerSaves)
+					}
 				})
 			})
 		})

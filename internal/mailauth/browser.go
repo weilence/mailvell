@@ -7,7 +7,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -15,8 +17,8 @@ import (
 
 // Authorize binds an ephemeral IPv4 loopback port before launching the
 // system browser. Neither the callback nor provider errors are logged.
-func (m *Manager) Authorize(ctx context.Context, p Provider, email string, open func(string) error) (*oauth2.Token, error) {
-	c, err := m.config(p)
+func (m *Manager) Authorize(ctx context.Context, p Provider, protocol Protocol, email string, open func(string) error) (*oauth2.Token, error) {
+	c, err := m.config(p, protocol)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +81,9 @@ func (m *Manager) Authorize(ctx context.Context, p Provider, email string, open 
 	t, err := c.Exchange(tokenContext(ctx), code, oauth2.VerifierOption(verifier))
 	if err != nil || t.RefreshToken == "" {
 		return nil, errors.New("无法取得长期邮件授权，请检查应用配置和授权范围")
+	}
+	if scope, _ := t.Extra("scope").(string); p == Google && scope != "" && !slices.Contains(strings.Fields(scope), c.Scopes[0]) {
+		return nil, errors.New("未获得所选连接方式需要的 Google 邮件权限，请重新授权")
 	}
 	return t, nil
 }

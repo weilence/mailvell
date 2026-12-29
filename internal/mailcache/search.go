@@ -73,7 +73,7 @@ func (c *Cache) Search(ctx context.Context, a mc.Account, folder, query string, 
 	if res.Total == 0 {
 		return res, nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE "+where+" ORDER BY uid DESC LIMIT ?", key, folder, pattern, pattern, limit)
+	rows, err := tx.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE "+where+" ORDER BY "+mailboxOrder(a)+" LIMIT ?", key, folder, pattern, pattern, limit)
 	if err != nil {
 		return res, err
 	}

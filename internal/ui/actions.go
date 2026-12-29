@@ -12,7 +12,9 @@ import (
 // AccountSubmission carries the values of an inline account editor to the
 // application layer. Editor reports failures back into the same form.
 type AccountSubmission struct {
+	RefreshOnly  bool
 	Provider     mailauth.Provider
+	Protocol     mc.Protocol
 	Editor       *AccountEditor
 	ID           string
 	Name         string
@@ -64,12 +66,15 @@ type Actions struct {
 	AddAccount       func()
 	CloseSettings    func()
 	CloseAccounts    func()
+	DiscardAccounts  func()
 	SearchChanged    func(string)
+	SearchRemote     func(string)
 	SelectionChanged func(Key, Key)
 	Read             func(Key)
 	LoadThread       ThreadLoader
 	LoadCachedThread ThreadLoader
 	SetSeen          func(Key, bool)
+	SetLabel         func(Key, string, bool)
 	Move             func(k Key, dest, role string)
 	Respond          func(Key, *mc.Message, string)
 	Folders          func(accountID string) []mc.Folder

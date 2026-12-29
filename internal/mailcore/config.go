@@ -384,8 +384,7 @@ func (i Identity) secretKey() string {
 	return IdentitySecret(i.ID)
 }
 
-// DefaultSender adapts the account to the same SMTP and archiving code
-// as additional identities. It is never a second record in the config.
+// DefaultSender uses the account backend and needs no separate identity record.
 func (a Account) DefaultSender() Identity {
 	return Identity{Grant: a.Grant, ID: a.ID, AccountID: a.ID, Name: a.Name, Email: a.Email, Outgoing: a.Outgoing, Credential: a.SMTPCredential, SentFolder: a.SentFolder, ServerSaves: a.ServerSaves}
 }
@@ -449,6 +448,26 @@ func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Conf
 	return s.putAccount(c, a, inSecret, outSecret, "")
 }
 
+// ValidatePasswordEdit checks a saved mailbox without touching its credentials.
+func (a Account) ValidatePasswordEdit(old Account, hasIncoming, hasOutgoing bool) error {
+	if validateEmail(a.Email) != nil {
+		return errors.New("请填写完整的邮箱地址")
+	}
+	if a.Incoming.Validate() != nil {
+		return errors.New("请检查 IMAP 服务器、端口和登录名")
+	}
+	if a.Outgoing.Validate() != nil {
+		return errors.New("请检查 SMTP 服务器、端口和登录名")
+	}
+	if !hasIncoming && (old.Incoming != a.Incoming || old.Email != a.Email) {
+		return errors.New("收信设置已更改，请重新输入收信密码")
+	}
+	if !hasOutgoing && (old.Outgoing != a.Outgoing || old.Email != a.Email) {
+		return errors.New("发信设置已更改，请重新输入发信密码")
+	}
+	return nil
+}
+
 func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh string) (Config, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
@@ -470,11 +489,16 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 	if a.CacheLimit < 0 || (a.CacheLimit != 0 && !ValidCacheLimit(a.CacheLimit)) {
 		return c, errors.New("正文缓存上限无效")
 	}
-	if err := a.Incoming.Validate(); err != nil {
-		return c, fmt.Errorf("IMAP: %w", err)
-	}
-	if err := a.Outgoing.Validate(); err != nil {
-		return c, fmt.Errorf("SMTP: %w", err)
+	if a.Protocol() == IMAP {
+		if err := a.Incoming.Validate(); err != nil {
+			return c, fmt.Errorf("IMAP: %w", err)
+		}
+		if err := a.Outgoing.Validate(); err != nil {
+			return c, fmt.Errorf("SMTP: %w", err)
+		}
+	} else {
+		a.ServerSaves = true
+		a.SentFolder = ""
 	}
 	for _, other := range c.Accounts {
 		if a.ID != other.ID && strings.EqualFold(a.Email, other.Email) {
@@ -484,7 +508,7 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 	next := c
 	next.Accounts = slices.Clone(c.Accounts)
 	if a.Grant != (mailauth.Grant{}) {
-		p, err := OAuthPreset(a.Grant.Provider, a.Email)
+		p, err := OAuthPresetFor(a.Grant.Provider, a.Protocol(), a.Email)
 		if err != nil || a.Grant.ID == "" || a.Incoming != p.Incoming || a.Outgoing != p.Outgoing || inSecret != "" || outSecret != "" {
 			return c, errors.New("OAuth 账号不能修改登录地址或使用密码")
 		}
@@ -534,11 +558,8 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 		if old.Grant.ID != "" {
 			return c, errors.New("请使用浏览器重新授权")
 		}
-		if inSecret == "" && (old.Incoming != a.Incoming || old.Email != a.Email) {
-			return c, errors.New("收信设置已更改，请重新输入收信密码")
-		}
-		if outSecret == "" && (old.Outgoing != a.Outgoing || old.Email != a.Email) {
-			return c, errors.New("发信设置已更改，请重新输入发信密码")
+		if err := a.ValidatePasswordEdit(old, inSecret != "", outSecret != ""); err != nil {
+			return c, err
 		}
 		a.IMAPCredential = old.IMAPCredential
 		a.SMTPCredential = old.SMTPCredential

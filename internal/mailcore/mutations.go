@@ -11,7 +11,7 @@ import (
 // SetSeen sets the target flag explicitly. Messages already gone from the
 // source folder are treated as complete so a replay after a timeout or a
 // concurrent move has no second side effect.
-func (c Client) SetSeen(ctx context.Context, a Account, folder string, s Summary, seen bool) error {
+func (c Client) imapSeen(ctx context.Context, a Account, folder string, s Summary, seen bool) error {
 	if folder == "" || s.Validity == 0 || s.UID == 0 {
 		return permanent(fmt.Errorf("%w: folder, UIDVALIDITY and UID are required", ErrInvalidTarget))
 	}
@@ -59,7 +59,7 @@ func (c Client) SetSeen(ctx context.Context, a Account, folder string, s Summary
 // Move checks the source folder UIDVALIDITY, the target folder and the source
 // UID before moving. A missing source UID is complete: a replay after a
 // timeout finds nothing left to move and never repeats a side effect.
-func (c Client) Move(ctx context.Context, a Account, folder string, s Summary, dest string) error {
+func (c Client) imapMove(ctx context.Context, a Account, folder string, s Summary, dest string) error {
 	if folder == "" || dest == "" || s.Validity == 0 || s.UID == 0 {
 		return permanent(fmt.Errorf("%w: source, destination and message identity are required", ErrInvalidTarget))
 	}

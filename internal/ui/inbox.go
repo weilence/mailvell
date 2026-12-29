@@ -38,15 +38,76 @@ var (
 	offlineIcon   = glyph("M5 17 V20 H19 V17 M12 3 V15 M7 10 L12 15 17 10")
 	clipIcon      = glyph("M21 11.5 L12 20.5 A5.5 5.5 0 0 1 4.4 12.7 L12.8 4.3 A3.7 3.7 0 0 1 18 9.5 L9.7 17.8 A1.9 1.9 0 0 1 7 15.1 L14.6 7.5")
 	folderIcons   = map[string]*ui.SVG{
-		"收件箱": glyph("M3 13 L6 5 H18 L21 13 V19 H3 Z M3 13 H8 L10 16 H14 L16 13 H21"),
-		"已发送": glyph("M3 10 L21 3 14 21 11 13 Z M11 13 L21 3"),
-		"草稿箱": glyph("M4 20 L5 15 16 4 20 8 9 19 Z M13 7 L17 11"),
-		"归档":  glyph("M3 4 H21 V9 H3 Z M5 9 V20 H19 V9 M10 13 H14"),
-		"已删除": glyph("M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17"),
+		"已加星标": glyph("M12 2 L15 9 22 9 17 14 18 21 12 17 6 21 7 14 2 9 9 9 Z"),
+		"重要邮件": glyph("M3 5 H15 L21 12 15 19 H3 L9 12 Z"),
+		"所有邮件": glyph("M3 5 H21 V19 H3 Z M3 5 L12 13 21 5"),
+		"垃圾邮件": glyph("M8 2 H16 L22 8 V16 L16 22 H8 L2 16 V8 Z M12 7 V13 M12 17 V17.1"),
+		"收件箱":  glyph("M3 13 L6 5 H18 L21 13 V19 H3 Z M3 13 H8 L10 16 H14 L16 13 H21"),
+		"已发送":  glyph("M3 10 L21 3 14 21 11 13 Z M11 13 L21 3"),
+		"草稿箱":  glyph("M4 20 L5 15 16 4 20 8 9 19 Z M13 7 L17 11"),
+		"归档":   glyph("M3 4 H21 V9 H3 Z M5 9 V20 H19 V9 M10 13 H14"),
+		"已删除":  glyph("M3 6 H21 M9 6 V3 H15 V6 M6 6 L7 21 H17 L18 6 M10 10 V17 M14 10 V17"),
 	}
 )
 
+// Keep server paths intact for IMAP commands, cached keys and pending moves.
+// Apply the same presentation to fresh LIST responses and offline snapshots.
+func gmailIMAP(ac mc.Account) bool {
+	return ac.Protocol() == mc.IMAP && (strings.EqualFold(ac.Incoming.Host, "imap.gmail.com") || strings.EqualFold(ac.Incoming.Host, "imap.googlemail.com"))
+}
+
+func gmailContainer(name string) bool {
+	return strings.EqualFold(name, "[Gmail]") || strings.EqualFold(name, "[Google Mail]")
+}
+
+func displayFolder(ac mc.Account, f mc.Folder) mc.Folder {
+	if !gmailIMAP(ac) || f.Display != "" {
+		return f
+	}
+	root, leaf, ok := strings.Cut(f.Name, "/")
+	if !ok || !gmailContainer(root) || leaf == "" {
+		return f
+	}
+	switch strings.ToLower(leaf) {
+	case "starred", "已加星标":
+		f.Display = "已加星标"
+	case "important", "重要", "重要邮件":
+		f.Display = "重要邮件"
+	case "all mail", "所有邮件":
+		f.Display = "所有邮件"
+	case "spam", "垃圾邮件":
+		f.Display = "垃圾邮件"
+	case "trash", "bin", "已删除邮件":
+		f.Display = "已删除"
+	case "drafts", "草稿":
+		f.Display = "草稿箱"
+	case "sent mail", "已发邮件", "已发送邮件":
+		f.Display = "已发送"
+	default:
+		child := f
+		child.Name = leaf
+		f.Display = FolderName(child)
+	}
+	return f
+}
+
+func visibleFolders(ac mc.Account, folders []mc.Folder) []mc.Folder {
+	if !gmailIMAP(ac) {
+		return folders
+	}
+	out := make([]mc.Folder, 0, len(folders))
+	for _, f := range folders {
+		if !gmailContainer(f.Name) {
+			out = append(out, displayFolder(ac, f))
+		}
+	}
+	return out
+}
+
 func FolderName(f mc.Folder) string {
+	if f.Display != "" {
+		return f.Display
+	}
 	switch {
 	case strings.EqualFold(f.Name, "INBOX"):
 		return "收件箱"
@@ -158,6 +219,7 @@ func (v *View) sidebar() {
 							if len(fs) == 0 {
 								fs = []mc.Folder{{Name: "INBOX", Selectable: true}}
 							}
+							fs = visibleFolders(ac, fs)
 							labels := FolderLabels(fs)
 							for _, f := range fs {
 								name := labels[f.Name]
@@ -165,7 +227,11 @@ func (v *View) sidebar() {
 								if icon == nil {
 									icon = folderIcon
 								}
-								el := ui.ButtonBase().Label(name).Tooltip(f.Name).Style(sidebarNav, s.PaddingLeft(18)).Disabled(v.state.Locked).OnClick(func() {
+								tip := f.Name
+								if f.Display != "" {
+									tip = f.Display
+								}
+								el := ui.ButtonBase().Label(name).Tooltip(tip).Style(sidebarNav, s.PaddingLeft(18)).Disabled(v.state.Locked).OnClick(func() {
 									if v.actions.OpenFolder != nil {
 										v.actions.OpenFolder(ac, f.Name)
 									}
@@ -277,10 +343,10 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 	ui.Column().Disabled(v.state.Locked).Style(full, s.Padding(12), s.Gap(10)).Children(func() {
 		ui.Text(func() string {
 			b := v.state.Box.Get()
-			if name := FolderLabels(b.Folders)[b.Folder]; name != "" {
+			if name := FolderLabels(visibleFolders(b.Account, b.Folders))[b.Folder]; name != "" {
 				return name
 			}
-			return FolderName(mc.Folder{Name: b.Folder})
+			return FolderName(displayFolder(b.Account, mc.Folder{Name: b.Folder}))
 		}).Style(v.heading(), line).TooltipTruncated()
 		ui.SearchField(v.state.Query).Placeholder("搜索已缓存邮件的主题、地址和正文").Label("搜索已缓存邮件").
 			Tooltip("匹配当前文件夹全部已缓存邮件的主题、发件人、收件人、抄送和已缓存正文。不访问网络，最多显示最新 200 封。").
@@ -298,7 +364,19 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		v.trackList(rows)
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
 		ui.Show(searching.Get, func() {
+			if v.actions.SearchRemote != nil {
+				ui.Show(func() bool { return v.state.Box.Get().Account.Protocol() == mc.Gmail }, func() {
+					ui.Button("在 Gmail 中搜索当前标签").Tooltip("将搜索词发送给 Google，支持 Gmail 搜索语法").
+						Disabled(func() bool {
+							sv := v.state.Search.Get()
+							return sv == nil || sv.Remote && sv.Loading
+						}).OnClick(func() { v.actions.SearchRemote(v.state.Query.Peek()) })
+				})
+			}
 			ui.Text(func() string { return v.listStats() }).Style(v.muted(), wide, s.MaxLines(2)).Tooltip(func() string {
+				if sv := v.state.Search.Get(); sv != nil && sv.Remote {
+					return "Gmail 在线搜索，最多显示 100 封"
+				}
 				if sv := v.state.Search.Get(); sv != nil && sv.Problem != "" {
 					return "本地搜索失败：" + sv.Problem
 				}
@@ -454,6 +532,7 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 			}
 		})
 		menu.Separator()
+		v.labelMenu(menu, b, summary)
 		menu.Submenu("移动到", func(sub *ui.Menu) { v.moveMenu(sub, b, r.Key) }).Disabled(!canMove(b))
 		menu.Item("归档").OnClick(func() {
 			if v.actions.Move != nil {

@@ -27,6 +27,7 @@ type Attachment struct {
 }
 
 type Draft struct {
+	RemoteThread                                      string
 	Attachments                                       []Attachment
 	To, Cc, Bcc, Subject, Body, InReplyTo, References string
 }
@@ -199,7 +200,7 @@ func (c Client) Send(ctx context.Context, a Account, i Identity, d Draft) (Deliv
 }
 
 // Deliver submits once and returns an archive copy only after acceptance.
-func (c Client) Deliver(ctx context.Context, a Account, i Identity, d Draft) (Delivery, error) {
+func (c Client) smtpDeliver(ctx context.Context, a Account, i Identity, d Draft) (Delivery, error) {
 	if a.ID == "" || i.AccountID != a.ID {
 		return Delivery{}, errors.New("identity mailbox mismatch")
 	}
@@ -220,13 +221,13 @@ func (c Client) Deliver(ctx context.Context, a Account, i Identity, d Draft) (De
 }
 
 func (c Client) ArchiveSent(ctx context.Context, a Account, i Identity, raw []byte) error {
-	return c.appendSent(ctx, a, i, raw, false)
+	return c.Backend(a).Archive(ctx, i, raw, false)
 }
 
 // SaveSent retries only the archive step. A lost APPEND response may
 // mean the first copy already exists.
 func (c Client) SaveSent(ctx context.Context, a Account, i Identity, raw []byte) error {
-	return c.appendSent(ctx, a, i, raw, true)
+	return c.Backend(a).Archive(ctx, i, raw, true)
 }
 func (c Client) appendSent(ctx context.Context, a Account, i Identity, raw []byte, retry bool) error {
 	if a.ID == "" || i.AccountID != a.ID {

@@ -20,6 +20,7 @@ func (a *app) read(k key) {
 	if !ok {
 		return
 	}
+	remoteHit := a.Search.Peek() != nil && a.Search.Peek().Remote && b.Find(k) < 0
 	a.runProgress(statusReading, "读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
 		show := func(m mc.Message, status string, snapshot outbox.Snapshot, queued bool) func() {
 			m.Summary.Preview = mc.PreviewText(m.Body)
@@ -88,7 +89,11 @@ func (a *app) read(k key) {
 		var snapshot outbox.Snapshot
 		queued := false
 		if a.disk != nil {
-			if err = a.disk.PutBody(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
+			save := a.disk.PutBody
+			if remoteHit {
+				save = a.disk.PutSearchBody
+			}
+			if err = save(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
 				m.Summary.Cached = true
 				if !s.Seen {
 					if err = a.outbox.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {

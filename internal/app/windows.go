@@ -101,7 +101,8 @@ type settingsWindow struct {
 }
 
 type accountsWindow struct {
-	win nativeWindow
+	discard bool
+	win     nativeWindow
 }
 
 func (a *app) settingsOpen() bool {
@@ -193,9 +194,25 @@ func (a *app) openAccounts(id string) {
 	}
 	aw := &accountsWindow{win: win}
 	a.accounts = aw
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if a.accounts != aw || aw.discard {
+			return
+		}
+		if !a.Authorizing.Peek() && !a.AccountChanges() {
+			return
+		}
+		e.PreventDefault()
+		if !a.Locked.Peek() {
+			a.ConfirmAccounts.Set(true)
+		}
+	})
 	win.OnClosed(func() {
-		a.LeaveIdentityEdit()
 		if a.accounts == aw {
+			a.ConfirmAccounts.Set(false)
+			a.LeaveIdentityEdit()
+			a.AccountEditors = nil
+			a.IdentityEditors = nil
+			a.NewAccountEditor = nil
 			a.cancelAuthorization()
 			a.accounts = nil
 		}
@@ -203,6 +220,13 @@ func (a *app) openAccounts(id string) {
 			a.mainWin.Focus()
 		}
 	})
+}
+
+func (a *app) discardAccounts() {
+	if a.accountsOpen() && !a.Locked.Peek() {
+		a.accounts.discard = true
+		a.closeAccounts()
+	}
 }
 
 func (a *app) closeAccounts() {

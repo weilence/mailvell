@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -24,6 +23,13 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 	}
 	if err != nil {
 		return state, false, err
+	}
+	if a.Protocol() != mc.IMAP {
+		err = c.db.QueryRowContext(ctx, "SELECT cursor,next_page,validity FROM remote_sync JOIN folder_sync USING(scope,folder) WHERE scope=? AND folder=?", key, folder).Scan(&state.Cursor, &state.NextPage, &state.Validity)
+		if errors.Is(err, sql.ErrNoRows) {
+			return state, false, nil
+		}
+		return state, err == nil && state.Cursor != "" && state.Validity != 0, err
 	}
 	var rowValidity, uidNext uint32
 	var modSeq uint64
@@ -50,9 +56,9 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 		} else if state.Validity != validity {
 			return mc.SyncState{}, false, nil
 		}
-		state.UIDs = append(state.UIDs, imap.UID(uid))
+		state.UIDs = append(state.UIDs, mc.LocalID(uid))
 		if !headersFetched {
-			state.HeaderUIDs = append(state.HeaderUIDs, imap.UID(uid))
+			state.HeaderUIDs = append(state.HeaderUIDs, mc.LocalID(uid))
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -67,7 +73,7 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 		return mc.SyncState{}, false, nil
 	}
 	if rowFound {
-		state.UIDNext = imap.UID(uidNext)
+		state.UIDNext = mc.LocalID(uidNext)
 		state.HighestModSeq = modSeq
 	}
 	return state, true, nil
@@ -85,6 +91,11 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		return err
 	}
 	defer tx.Rollback()
+	if a.Protocol() != mc.IMAP {
+		if err = saveCursor(ctx, tx, key, folder, changes.Cursor, changes.NextPage, true); err != nil {
+			return err
+		}
+	}
 	// A cached pass from another UIDVALIDITY must never be merged into this
 	// one. The caller handles the full-page replacement separately.
 	var recordedValidity uint32
@@ -196,6 +207,11 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 	if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO mailboxes VALUES(?,?,?)", key, folder, p.More); err != nil {
 		return err
 	}
+	if a.Protocol() != mc.IMAP {
+		if err = saveCursor(ctx, tx, key, folder, p.Cursor, p.NextPage, first); err != nil {
+			return err
+		}
+	}
 	validity := p.Validity
 	for _, s := range p.Items {
 		if validity == 0 {
@@ -233,7 +249,16 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 	if !p.More {
 		low = 0
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM messages WHERE scope=? AND folder=? AND
+	if a.Protocol() != mc.IMAP {
+		// Provider keys have no temporal order. Replace only on full refresh;
+		// continuation pages are additive, never UID interval reconciliation.
+		if first {
+			_, err = tx.ExecContext(ctx, `DELETE FROM messages WHERE scope=? AND folder=? AND (validity<>? OR uid NOT IN (SELECT value FROM json_each(?)))`, key, folder, validity, string(ids))
+			if err != nil {
+				return err
+			}
+		}
+	} else if _, err = tx.ExecContext(ctx, `DELETE FROM messages WHERE scope=? AND folder=? AND
  (validity<>? OR (uid BETWEEN ? AND ? AND uid NOT IN (SELECT value FROM json_each(?))))`, key, folder, validity, low, high, string(ids)); err != nil {
 		return err
 	}

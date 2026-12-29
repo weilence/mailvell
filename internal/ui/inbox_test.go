@@ -6,8 +6,75 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
+
+func TestNativeThreadsAndExplicitSearch(t *testing.T) {
+	ac := mc.Account{ID: "one", Grant: mailauth.Grant{ID: "test", Provider: mailauth.Google}}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{
+		{UID: 1, Validity: 1, RemoteThread: "a", Subject: "First"},
+		{UID: 2, Validity: 1, RemoteThread: "a", Subject: "Second", MessageID: "parent"},
+		{UID: 3, Validity: 1, RemoteThread: "b", Subject: "Third", Parent: "parent"},
+	}}
+	if groups := box.threads(); len(groups) != 2 || len(groups[0]) != 2 {
+		t.Fatal(groups)
+	}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	var query string
+	v := NewView(state, Actions{SearchRemote: func(q string) { query = q }})
+	tt := ui.NewTester(func() { v.messageList(v.threadGroups(), nil) }, 380, 620)
+	defer tt.Close()
+	state.Query.Set("from:team")
+	state.Search.Set(&SearchView{Query: "from:team"})
+	tt.Frame()
+	if query != "" {
+		t.Fatal("sent query without consent")
+	}
+	if err := tt.Click("在 Gmail 中搜索当前标签"); err != nil || query != "from:team" {
+		t.Fatal(err, query)
+	}
+	state.Search.Set(&SearchView{Remote: true, Total: 1, Items: box.Items[:1]})
+	tt.Frame()
+	if !tt.HasText("Gmail 搜索 · 找到 1 封") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestGmailIMAPSidebar(t *testing.T) {
+	ac := mc.Account{ID: "one", Incoming: mc.Endpoint{Host: "imap.gmail.com"}}
+	box := &Mailbox{Account: ac, Folder: "INBOX"}
+	for _, path := range []string{"INBOX", "[Gmail]", "[Gmail]/已发邮件", "[Gmail]/草稿", "[Gmail]/已删除邮件", "[Gmail]/重要", "[Google Mail]/All Mail", "[Gmail]/Spam", "Projects/Work"} {
+		box.Folders = append(box.Folders, mc.Folder{Name: path, Selectable: true})
+	}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	var opened string
+	v := NewView(state, Actions{OpenFolder: func(_ mc.Account, path string) { opened = path }})
+	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 240, 600)
+	for _, label := range []string{"收件箱", "已发送", "草稿箱", "已删除", "重要邮件", "所有邮件", "垃圾邮件", "Projects/Work"} {
+		if !tt.HasText(label) {
+			t.Fatal(label, tt.Texts())
+		}
+	}
+	if tt.HasText("[Gmail]") || tt.HasText("[Gmail]/草稿") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("草稿箱"); err != nil || opened != "[Gmail]/草稿" {
+		t.Fatal(opened, err)
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+	if len(visibleFolders(mc.Account{}, box.Folders)) != len(box.Folders) || box.Folders[2].Display != "" {
+		t.Fatal("modified server folders")
+	}
+	if canMove(&Mailbox{Account: ac, Folder: "INBOX", Folders: box.Folders[:2]}) {
+		t.Fatal("Gmail container offered as a destination")
+	}
+}
 
 func TestInboxLabels(t *testing.T) {
 	labels := FolderLabels([]mc.Folder{{Name: "Archive"}, {Name: "归档"}, {Name: "INBOX"}, {Name: "Drafts-Server", Drafts: true}, {Name: "Team/Updates"}})

@@ -36,6 +36,7 @@ func reply(s mc.Summary, body, mode string, c mc.Config) mc.Draft {
 		d.Body += "\n\n" + body
 		return d
 	}
+	d.RemoteThread = s.RemoteThread
 	d.InReplyTo = s.MessageID
 	d.References = s.Thread.References
 	if d.References == "" && s.Parent != "" {
@@ -150,6 +151,7 @@ type composer struct {
 	account        mc.Account
 	senders        []mc.Identity
 	senderAccounts []mc.Account
+	remoteThread   string
 	inReplyTo      string
 	references     string
 	initial        composerValues
@@ -194,6 +196,7 @@ func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts [
 		account:        ac,
 		senders:        senders,
 		senderAccounts: append([]mc.Account(nil), senderAccounts...),
+		remoteThread:   d.RemoteThread,
 		inReplyTo:      d.InReplyTo,
 		references:     d.References,
 		initialFiles:   initial,
@@ -286,9 +289,13 @@ func (c *composer) send(win *myui.Context) {
 		return
 	}
 	account, identity, ok := c.senderSelection()
+	if account.ID != "" && c.app.switchingAccount == account.ID {
+		c.Failure.Set("正在切换邮箱连接方式，请稍后再发送")
+		return
+	}
 	// A compose window may outlive a browser sign-in. Keep the selected
 	// identity, but use the new grant if the same mailbox was reauthorized.
-	if current, found := accountByID(c.app.Config.Peek().Accounts, account.ID); ok && found && current.Grant.ID != "" && current.Grant != account.Grant && current.Incoming == account.Incoming && current.Email == account.Email {
+	if current, found := accountByID(c.app.Config.Peek().Accounts, account.ID); ok && found && current.Grant.ID != "" && current.Grant != account.Grant && current.Email == account.Email && (current.Incoming == account.Incoming || current.Protocol() != account.Protocol()) {
 		account = current
 		if identity.ID == account.ID {
 			identity = current.DefaultSender()
@@ -300,7 +307,7 @@ func (c *composer) send(win *myui.Context) {
 	}
 	draft := mc.Draft{
 		To: c.To.Peek(), Cc: c.Cc.Peek(), Bcc: c.Bcc.Peek(),
-		Subject: c.Subject.Peek(), Body: c.Body.Peek(), InReplyTo: c.inReplyTo, References: c.references,
+		Subject: c.Subject.Peek(), Body: c.Body.Peek(), RemoteThread: c.remoteThread, InReplyTo: c.inReplyTo, References: c.references,
 		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	deliver := c.app.deliverMail
@@ -355,7 +362,11 @@ func (c *composer) finish(serial int, account mc.Account, identity mc.Identity, 
 		}
 		c.app.setStatus(statusPlain, note+" · "+archiveErr.Error())
 	} else {
-		c.app.setStatus(statusPlain, "SMTP 已接受邮件")
+		if account.Protocol() == mc.Gmail && identity.ID == account.ID {
+			c.app.setStatus(statusPlain, "Gmail 已接受邮件")
+		} else {
+			c.app.setStatus(statusPlain, "SMTP 已接受邮件")
+		}
 	}
 	c.Editor.MarkAllowClose()
 	c.Editor.Discard()
@@ -621,17 +632,18 @@ func (a *app) reportDraftProblem(msg string) {
 
 func (a *app) draftRecordFor(c *composer) mailcache.Draft {
 	d := mailcache.Draft{
-		ID:          c.Editor.ID(),
-		Mode:        c.Mode,
-		InReplyTo:   c.inReplyTo,
-		References:  c.references,
-		To:          c.To.Peek(),
-		Cc:          c.Cc.Peek(),
-		Bcc:         c.Bcc.Peek(),
-		Subject:     c.Subject.Peek(),
-		Body:        c.Body.Peek(),
-		Inline:      c.originInline,
-		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
+		ID:           c.Editor.ID(),
+		Mode:         c.Mode,
+		RemoteThread: c.remoteThread,
+		InReplyTo:    c.inReplyTo,
+		References:   c.references,
+		To:           c.To.Peek(),
+		Cc:           c.Cc.Peek(),
+		Bcc:          c.Bcc.Peek(),
+		Subject:      c.Subject.Peek(),
+		Body:         c.Body.Peek(),
+		Inline:       c.originInline,
+		Attachments:  append([]mc.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	if ac, identity, ok := c.senderSelection(); ok {
 		d.AccountID = ac.ID

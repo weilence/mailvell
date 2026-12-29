@@ -180,6 +180,22 @@ func (a *app) toggleSeen(target key) {
 	a.setSeen(target, !s.Seen)
 }
 
+func (a *app) setLabel(k key, label string, enabled bool) {
+	if a.Locked.Peek() {
+		return
+	}
+	b := *a.Box.Peek()
+	s, ok := a.locate(k)
+	if !ok || s.HasLabel(label) == enabled {
+		return
+	}
+	action := mailcache.ActionAddLabel
+	if !enabled {
+		action = mailcache.ActionRemoveLabel
+	}
+	a.queueMutation(b, s, action, label, false)
+}
+
 // move queues an archive/trash or explicit destination move. An open compose
 // window is independent and never blocks moving the original message.
 func (a *app) move(target key, dest, role string) {
@@ -188,6 +204,10 @@ func (a *app) move(target key, dest, role string) {
 	}
 	b := *a.Box.Peek()
 	if _, ok := a.locate(target); !ok {
+		return
+	}
+	if role == "archive" && b.Account.Protocol() == mc.Gmail && b.Folder != "SPAM" && b.Folder != "TRASH" {
+		a.setLabel(target, "INBOX", false)
 		return
 	}
 	if role != "" {
@@ -239,7 +259,43 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 			next := *a.Box.Peek()
 			at := next.Find(k)
 			boxChanged := false
+			if b.Account.Protocol() != mc.IMAP {
+				for cached := range a.cache {
+					if cached[0] == b.Account.ID && cached[1] != b.Folder {
+						delete(a.cache, cached)
+					}
+				}
+			}
 			switch action {
+			case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
+				if action == mailcache.ActionRemoveLabel && target == b.Folder {
+					if at >= 0 {
+						next.Items = append([]mc.Summary(nil), next.Items...)
+						next.Items = append(next.Items[:at], next.Items[at+1:]...)
+						boxChanged = true
+					}
+					a.searchRemove(k)
+					if original == k {
+						a.Chosen.Set(key{})
+						a.Message.Set(nil)
+						a.Picked.Set(nil)
+					}
+					break
+				}
+				enabled := action == mailcache.ActionAddLabel
+				s.SetLabel(target, enabled)
+				if at >= 0 {
+					next.Items = append([]mc.Summary(nil), next.Items...)
+					next.Items[at].SetLabel(target, enabled)
+					boxChanged = true
+				}
+				a.searchReplace(k, s)
+				a.updatePicked(k, func(p *mc.Summary) { p.SetLabel(target, enabled) })
+				if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
+					cp := *m
+					cp.Summary.SetLabel(target, enabled)
+					a.Message.Set(&cp)
+				}
 			case mailcache.ActionSeen:
 				if at >= 0 {
 					next.Items = append([]mc.Summary(nil), next.Items...)

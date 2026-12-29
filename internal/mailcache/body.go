@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +51,16 @@ func writeAtomic(path string, data []byte) error {
 }
 
 func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.Summary, raw []byte) error {
+	return c.putBody(ctx, a, folder, s, raw, false)
+}
+
+// PutSearchBody additionally indexes an explicit remote search hit. A
+// delayed prefetch must never recreate a row removed by a newer refresh.
+func (c *Cache) PutSearchBody(ctx context.Context, a mc.Account, folder string, s mc.Summary, raw []byte) error {
+	return c.putBody(ctx, a, folder, s, raw, true)
+}
+
+func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.Summary, raw []byte, search bool) error {
 	if len(raw) == 0 || len(raw) > mc.MaxMessageSize {
 		return errors.New("invalid message size")
 	}
@@ -106,6 +117,20 @@ func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	if err != nil {
 		return err
 	}
+	// A remote search can open a message outside the synchronized pages.
+	if search && s.RemoteID != "" && a.Protocol() != mc.IMAP {
+		data, e := json.Marshal(s)
+		if e != nil {
+			return e
+		}
+		_, e = tx.ExecContext(ctx, `INSERT OR IGNORE INTO messages(scope,folder,validity,uid,summary,summary_search)
+ SELECT scope,?,?,local,?,? FROM remote_ids WHERE scope=? AND local=? AND remote=?
+ AND NOT EXISTS (SELECT 1 FROM operations WHERE scope=? AND folder=? AND uid=? AND action='move')`,
+			folder, s.Validity, data, summarySearch(s), Scope(a), s.UID, s.RemoteID, Scope(a), folder, s.UID)
+		if e != nil {
+			return e
+		}
+	}
 	res, err := tx.ExecContext(ctx, "UPDATE messages SET hash=?, preview=?, has_attachments=?, body_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", hash, preview, hasAttachments, bodySearch, Scope(a), folder, s.Validity, s.UID)
 	if err != nil {
 		return err
@@ -116,6 +141,14 @@ func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	}
 	if n != 1 {
 		return sql.ErrNoRows
+	}
+	if s.RemoteID != "" && a.Protocol() != mc.IMAP {
+		_, err = tx.ExecContext(ctx, `UPDATE messages SET hash=?,preview=?,has_attachments=?,body_search=?
+ WHERE scope=? AND validity=? AND uid=? AND folder<>? AND json_extract(summary,'$.RemoteID')=?`,
+			hash, preview, hasAttachments, bodySearch, Scope(a), s.Validity, s.UID, folder, s.RemoteID)
+		if err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err

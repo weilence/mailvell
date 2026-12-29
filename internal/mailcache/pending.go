@@ -17,6 +17,14 @@ type Pending struct {
 	Identity mc.Identity
 }
 
+// HasPendingWork includes failed operations and sent copies awaiting archival.
+func (c *Cache) HasPendingWork(ctx context.Context, a mc.Account) (bool, error) {
+	var pending bool
+	err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE account_id=?)
+ OR EXISTS(SELECT 1 FROM pending_sent WHERE scope=?)`, a.ID, sentScope(a)).Scan(&pending)
+	return pending, err
+}
+
 func sentScope(a mc.Account) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(Scope(a)+"\x00"+a.Email)))
 }

@@ -29,7 +29,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 
 	first, err := c.SaveDraft(ctx, mailcache.Draft{
 		AccountID: "a", SenderID: "sender-a", AccountSignature: "account-sig-a", SenderSignature: "sender-sig-a",
-		Mode: "回复", InReplyTo: "<first@example.org>", References: "root@example.org parent@example.org", To: "friend@example.org", Cc: "team@example.org",
+		Mode: "回复", InReplyTo: "<first@example.org>", References: "root@example.org parent@example.org", RemoteThread: "native", To: "friend@example.org", Cc: "team@example.org",
 		Bcc: "private@example.org", Subject: "第一份草稿", Body: "第一行\n第二行", Inline: true,
 		Attachments: []mc.Attachment{
 			{Name: "报告.txt", Data: []byte{0, 1, 2, 255}},
@@ -76,7 +76,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 	got, err := reopened.Draft(ctx, first.ID)
 	must(t, err)
 	if got.Subject != update.Subject || got.Body != update.Body || got.Mode != "回复" ||
-		got.InReplyTo != "<first@example.org>" || got.References != "root@example.org parent@example.org" || got.To != "friend@example.org" ||
+		got.InReplyTo != "<first@example.org>" || got.RemoteThread != "native" || got.References != "root@example.org parent@example.org" || got.To != "friend@example.org" ||
 		got.Cc != "team@example.org" || got.Bcc != "private@example.org" || !got.Inline ||
 		got.AccountID != "a" || got.SenderID != "sender-a" ||
 		got.AccountSignature != "account-sig-a" || got.SenderSignature != "sender-sig-a" ||

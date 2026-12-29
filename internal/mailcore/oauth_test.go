@@ -57,7 +57,7 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	if err != nil || len(keys) != 1 || keys[ac.Grant.Key()] != "replacement" {
 		t.Fatal("failed rotation", err)
 	}
-	cfg, err = st.PutIdentity(cfg, Identity{AccountID: ac.ID, Email: "alias@example.org", Outgoing: p.Outgoing}, "alias-password")
+	cfg, err = st.PutIdentity(cfg, Identity{AccountID: ac.ID, Email: "alias@example.org", Outgoing: Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS", Username: "alias@example.org"}}, "alias-password")
 	if err != nil || cfg.Identities[0].Grant.ID != "" || len(keys) != 2 {
 		t.Fatal("independent SMTP identity lost", err)
 	}
@@ -70,9 +70,58 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	}
 }
 
+func TestSwitchGoogleProtocols(t *testing.T) {
+	keys := testutil.Secrets{}
+	st := Store{Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: keys}
+	a := Account{Email: "test@example.org"}
+	cfg := Config{}
+	for _, protocol := range []Protocol{Gmail, IMAP, Gmail} {
+		p, err := OAuthPresetFor(mailauth.Google, protocol, a.Email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldID := a.ID
+		previous := a.Grant
+		a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
+		a.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: protocol, ID: NewID()}
+		if oldID != "" {
+			if _, err := st.PutAccount(cfg, a, "", ""); err == nil {
+				t.Fatal("changed protocol without authorization")
+			}
+		}
+		cfg, err = st.putAccount(cfg, a, "", "", "new-refresh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err = st.Load()
+		if err != nil || len(cfg.Accounts) != 1 {
+			t.Fatal(err)
+		}
+		a = cfg.Accounts[0]
+		if a.Protocol() != protocol || (oldID != "" && oldID != a.ID) || len(keys) != 1 || keys[previous.Key()] != "" || a.DefaultSender().Grant != a.Grant {
+			t.Fatal("protocol or credential mismatch")
+		}
+		if protocol == IMAP {
+			if a.Incoming.Address() != "imap.gmail.com:993" || a.Outgoing.Address() != "smtp.gmail.com:587" || a.Outgoing.Security != "STARTTLS" {
+				t.Fatal("wrong Google servers")
+			}
+			if _, err := (Client{}).credentials(t.Context(), previous, a.Incoming, true, ""); err == nil {
+				t.Fatal("API grant accepted for IMAP")
+			}
+		}
+	}
+	if _, err := OAuthPresetFor(mailauth.Outlook, Gmail, a.Email); err == nil {
+		t.Fatal("incompatible provider")
+	}
+}
+
 func TestOAuthPresets(t *testing.T) {
+	google, err := OAuthPreset(mailauth.Google, "user@example.org")
+	if err != nil || google.Incoming != (Endpoint{}) || google.Outgoing != (Endpoint{}) || !google.ServerSaves {
+		t.Fatal("Google should default to the API", err)
+	}
 	for provider, hosts := range map[mailauth.Provider][2]string{
-		mailauth.Google:       {"imap.gmail.com:993", "smtp.gmail.com:587"},
+
 		mailauth.Outlook:      {"outlook.office365.com:993", "smtp-mail.outlook.com:587"},
 		mailauth.Microsoft365: {"outlook.office365.com:993", "smtp.office365.com:587"},
 	} {
@@ -173,7 +222,7 @@ func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 		t.Fatal("missing upgrade")
 	}
 	p, _ = OAuthPreset(mailauth.Google, email)
-	a.Outgoing = p.Outgoing
+	a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
 	a.Grant = mailauth.Grant{Provider: mailauth.Google, ID: NewID()}
 	cfg, err = st.putAccount(cfg, a, "", "", "newgrant")
 	if err != nil || len(keys) != 1 || keys[a.Grant.Key()] != "newgrant" || cfg.Accounts[0].ID != a.ID {

@@ -20,6 +20,7 @@ const MaxDraftAttachmentBytes = 18 << 20
 // sender signatures let recovery detect deleted or changed identities
 // instead of silently sending as someone else.
 type Draft struct {
+	RemoteThread     string
 	ID               string
 	AccountID        string
 	SenderID         string
@@ -90,8 +91,8 @@ func (c *Cache) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
 		inline = 1
 	}
 	replyContext := d.InReplyTo
-	if d.References != "" {
-		encoded, err := json.Marshal(struct{ InReplyTo, References string }{d.InReplyTo, d.References})
+	if d.References != "" || d.RemoteThread != "" {
+		encoded, err := json.Marshal(struct{ InReplyTo, References, RemoteThread string }{d.InReplyTo, d.References, d.RemoteThread})
 		if err != nil {
 			return Draft{}, err
 		}
@@ -133,14 +134,14 @@ func scanDraft(scan draftScanner) (Draft, error) {
 		return Draft{}, err
 	}
 	// The existing in_reply_to column stores the complete reply context as
-	// JSON when References exists. Plain IDs from older drafts remain valid.
+	// JSON when a reference chain or provider thread ID is available.
 	d.InReplyTo = replyContext
 	if len(replyContext) > 0 && replyContext[0] == '{' {
-		var context struct{ InReplyTo, References string }
+		var context struct{ InReplyTo, References, RemoteThread string }
 		if err := json.Unmarshal([]byte(replyContext), &context); err != nil {
 			return Draft{}, err
 		}
-		d.InReplyTo, d.References = context.InReplyTo, context.References
+		d.InReplyTo, d.References, d.RemoteThread = context.InReplyTo, context.References, context.RemoteThread
 	}
 	d.Inline = inline
 	if err := json.Unmarshal(attachments, &d.Attachments); err != nil {

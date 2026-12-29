@@ -114,6 +114,39 @@ func (a *app) searchChanged(raw string) {
 	}()
 }
 
+// Only this explicit action sends a user query to the provider.
+func (a *app) searchRemote(raw string) {
+	b := *a.Box.Peek()
+	provider, ok := a.client.Backend(b.Account).(mc.RemoteSearcher)
+	if !ok || a.Win == nil || strings.TrimSpace(raw) == "" {
+		return
+	}
+	a.stopSearch()
+	id, win := a.searchSerial, a.Win
+	ctx, cancel := context.WithCancel(context.Background())
+	a.searchCancel = cancel
+	a.Search.Set(&searchView{Query: raw, Remote: true, Loading: true})
+	go func() {
+		defer cancel()
+		page, err := provider.Search(ctx, b.Folder, raw)
+		win.Post(func() {
+			if id != a.searchSerial {
+				return
+			}
+			a.searchCancel = nil
+			current := a.Box.Peek()
+			if current.Folder != b.Folder || mailcache.Scope(current.Account) != mailcache.Scope(b.Account) {
+				return
+			}
+			result := &searchView{Query: raw, Remote: true, Items: page.Items, Total: len(page.Items), Truncated: page.More}
+			if err != nil {
+				result.Problem = err.Error()
+			}
+			a.Search.Set(result)
+		})
+	}()
+}
+
 // listed reports whether a message is visible in the loaded page or in the
 // current search results. A reader kept open after clearing a query is
 // deliberately not enough for refresh and current-list presence checks.

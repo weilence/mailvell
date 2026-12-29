@@ -84,7 +84,7 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 		if len(missing) == 0 {
 			return
 		}
-		session, err := client.NewSession(ctx, account)
+		session, err := client.Backend(account).Open(ctx)
 		if err == nil {
 			defer session.Close()
 			delivered := 0

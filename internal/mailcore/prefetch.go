@@ -59,12 +59,12 @@ func (c Client) Prefetch(ctx context.Context, a Account, folder string, items []
 	if len(items) == 0 {
 		return nil
 	}
-	session, err := c.NewSession(ctx, a)
+	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return err
 	}
 	defer session.Close()
-	return session.Prefetch(ctx, folder, items, save)
+	return session.PrefetchWithYield(ctx, folder, items, save, nil)
 }
 
 // Idle waits for server events, a wake signal, cancellation, or max. The

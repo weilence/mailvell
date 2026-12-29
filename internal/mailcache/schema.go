@@ -61,6 +61,24 @@ func Open(dir string) (*Cache, error) {
 	if err = initSchema(db); err == nil {
 		// Grants belong to a message, never to the shared MIME object.
 		_, err = db.Exec(`
+ CREATE INDEX IF NOT EXISTS by_local_id ON messages(scope,validity,uid);
+ CREATE TABLE IF NOT EXISTS remote_ids (
+ local INTEGER PRIMARY KEY CHECK(local BETWEEN 1 AND 4294967295),
+ scope TEXT NOT NULL, remote TEXT NOT NULL, UNIQUE(scope,remote)
+ );
+ CREATE TABLE IF NOT EXISTS remote_sync (
+ scope TEXT NOT NULL, folder TEXT NOT NULL, cursor TEXT NOT NULL, next_page TEXT NOT NULL,
+ PRIMARY KEY(scope,folder)
+ ) WITHOUT ROWID;
+ CREATE TRIGGER IF NOT EXISTS share_remote_body AFTER INSERT ON messages
+ WHEN NEW.hash IS NULL AND EXISTS(SELECT 1 FROM remote_ids WHERE scope=NEW.scope AND local=NEW.uid AND remote=json_extract(NEW.summary,'$.RemoteID'))
+ BEGIN
+ UPDATE messages SET (hash,preview,has_attachments,body_search)=(
+ SELECT hash,preview,has_attachments,body_search FROM messages
+ WHERE scope=NEW.scope AND validity=NEW.validity AND uid=NEW.uid AND hash IS NOT NULL LIMIT 1)
+ WHERE scope=NEW.scope AND folder=NEW.folder AND validity=NEW.validity AND uid=NEW.uid
+ AND EXISTS(SELECT 1 FROM messages WHERE scope=NEW.scope AND validity=NEW.validity AND uid=NEW.uid AND hash IS NOT NULL);
+ END;
  CREATE TABLE IF NOT EXISTS image_grants (
  scope TEXT NOT NULL, folder TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
  PRIMARY KEY(scope,folder,validity,uid),

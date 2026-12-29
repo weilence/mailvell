@@ -279,6 +279,12 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 func (s *Service) applyOperation(ctx context.Context, ac mc.Account, op mailcache.Operation) error {
 	x := mc.Summary{UID: op.UID, Validity: op.Validity}
 	switch op.Action {
+	case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
+		editor, ok := s.clientNow().Backend(ac).(mc.LabelEditor)
+		if !ok {
+			return &mc.PermanentError{Err: mc.ErrInvalidTarget}
+		}
+		return editor.SetLabel(ctx, x, op.Target, op.Action == mailcache.ActionAddLabel)
 	case mailcache.ActionSeen:
 		seen, err := strconv.ParseBool(op.Target)
 		if err != nil {

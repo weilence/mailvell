@@ -37,7 +37,7 @@ type accountSyncWorker struct {
 	selected string
 	wakeAt   time.Time
 
-	session           *mc.Session
+	session           mc.MailboxSession
 	foldersAt         time.Time
 	foldersFailedAt   time.Time
 	foldersNext       time.Time

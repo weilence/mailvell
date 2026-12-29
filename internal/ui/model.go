@@ -61,6 +61,7 @@ func (b *Mailbox) AdjustUnread(folder string, delta int) {
 // untouched, so clearing the query restores the loaded page, selection and
 // reader without reloading anything.
 type SearchView struct {
+	Remote    bool
 	Query     string
 	Loading   bool
 	Items     []mc.Summary

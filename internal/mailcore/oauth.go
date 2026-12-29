@@ -12,6 +12,13 @@ import (
 // OAuthPreset also supports custom domains when the user explicitly chooses
 // Google Workspace or Microsoft 365. Never derive a token destination from MX.
 func OAuthPreset(p mailauth.Provider, email string) (Preset, error) {
+	return OAuthPresetFor(p, p.DefaultProtocol(), email)
+}
+
+func OAuthPresetFor(p mailauth.Provider, protocol Protocol, email string) (Preset, error) {
+	if !p.Supports(protocol) {
+		return Preset{}, errors.New("服务商不支持此连接方式")
+	}
 	if validateEmail(email) != nil || strings.ContainsAny(email, "\r\n\x01") {
 		return Preset{}, errors.New("请先填写完整的邮箱地址")
 	}
@@ -23,9 +30,13 @@ func OAuthPreset(p mailauth.Provider, email string) (Preset, error) {
 	}
 	switch p {
 	case mailauth.Google:
-		preset.Provider = "Google"
-		preset.Incoming.Host = "imap.gmail.com"
-		preset.Outgoing.Host = "smtp.gmail.com"
+		if protocol == IMAP {
+			preset.Provider = "Google"
+			preset.Incoming.Host = "imap.gmail.com"
+			preset.Outgoing.Host = "smtp.gmail.com"
+			return preset, nil
+		}
+		return Preset{Provider: "Google", Browser: p, BrowserOnly: true, ServerSaves: true}, nil
 	case mailauth.Outlook:
 		preset.Provider = "Outlook.com"
 		preset.Outgoing.Host = "smtp-mail.outlook.com"
@@ -44,7 +55,7 @@ func (a Account) UpgradeProvider() mailauth.Provider {
 		return ""
 	}
 	for _, provider := range []mailauth.Provider{mailauth.Google, mailauth.Outlook, mailauth.Microsoft365} {
-		p, err := OAuthPreset(provider, a.Email)
+		p, err := OAuthPresetFor(provider, IMAP, a.Email)
 		if err != nil || a.Incoming != p.Incoming {
 			continue
 		}
@@ -65,11 +76,14 @@ type login struct {
 }
 
 func (c Client) credentials(ctx context.Context, g mailauth.Grant, ep Endpoint, incoming bool, key string) (login, error) {
+	if g.Backend() != IMAP {
+		return login{}, errors.New("Google 授权仅用于 Gmail API")
+	}
 	if g == (mailauth.Grant{}) {
 		secret, err := c.Secrets.Get(key)
 		return login{secret: secret}, err
 	}
-	p, err := OAuthPreset(g.Provider, ep.Username)
+	p, err := OAuthPresetFor(g.Provider, IMAP, ep.Username)
 	if err != nil || (incoming && p.Incoming != ep) || (!incoming && p.Outgoing != ep) {
 		return login{}, errors.New("授权服务器与服务商不匹配")
 	}
@@ -101,10 +115,9 @@ func (x smtpOAuth) Next(_ []byte, more bool) ([]byte, error) {
 	return nil, nil
 }
 
-// AuthorizeMailbox verifies the actual mailbox and SMTP submission access
-// before persisting one grant for the account's default sender and IMAP.
-func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a Account, provider mailauth.Provider, open func(string) error) (Config, error) {
-	p, err := OAuthPreset(provider, a.Email)
+// AuthorizeMailbox verifies the provider account before storing its grant.
+func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a Account, provider mailauth.Provider, protocol Protocol, open func(string) error) (Config, error) {
+	p, err := OAuthPresetFor(provider, protocol, a.Email)
 	if err != nil {
 		return cfg, err
 	}
@@ -116,11 +129,18 @@ func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a Ac
 	if c.OAuth == nil {
 		return cfg, errors.New("未配置浏览器授权")
 	}
-	token, err := c.OAuth.Authorize(ctx, provider, a.Email, open)
+	token, err := c.OAuth.Authorize(ctx, provider, protocol, a.Email, open)
 	if err != nil {
 		return cfg, err
 	}
-	if err = c.verifyMailbox(ctx, p, login{secret: token.AccessToken, oauth: true}); err != nil {
+	if protocol == Gmail {
+		err = verifyGmail(ctx, a.Email, token.AccessToken)
+		a.ServerSaves = true
+		a.SentFolder = ""
+	} else {
+		err = c.verifyMailbox(ctx, p, login{secret: token.AccessToken, oauth: true})
+	}
+	if err != nil {
 		return cfg, err
 	}
 	a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
@@ -128,7 +148,7 @@ func (c Client) AuthorizeMailbox(ctx context.Context, st Store, cfg Config, a Ac
 		a.ServerSaves = p.ServerSaves
 	}
 	old := a.Grant
-	a.Grant = mailauth.Grant{Provider: provider, ID: NewID()}
+	a.Grant = mailauth.Grant{Provider: provider, Protocol: protocol, ID: NewID()}
 	var next Config
 	var warning *CleanupError
 	err = c.OAuth.Install(ctx, old, a.Grant, token, func(refresh string) error {

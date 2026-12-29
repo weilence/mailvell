@@ -10,25 +10,25 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 const (
-	ActionSeen = "seen"
-	ActionMove = "move"
+	ActionAddLabel    = "add-label"
+	ActionRemoveLabel = "remove-label"
+	ActionSeen        = "seen"
+	ActionMove        = "move"
 )
 
-// Operation is one IMAP mutation waiting for the server. Scope pins the
-// account's ID, server, port and login, so a changed account never reuses a
-// queued UID. Seq is the enqueue order replayed across restarts.
+// Operation pins a local message key to the original mailbox scope. API
+// adapters resolve the provider ID even after a move removed the source row.
 type Operation struct {
 	Seq       int64
 	Scope     string
 	AccountID string
 	Folder    string
 	Validity  uint32
-	UID       imap.UID
+	UID       mc.LocalID
 	Action    string
 	Target    string
 	Failed    bool
@@ -43,6 +43,10 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a mc.Account, folder strin
 		return Operation{}, errors.New("操作缺少邮件所在的文件夹、UIDVALIDITY 或 UID")
 	}
 	switch action {
+	case ActionAddLabel, ActionRemoveLabel:
+		if a.Protocol() == mc.IMAP || target == "" || strings.ContainsAny(target, " \r\n\t") {
+			return Operation{}, mc.ErrInvalidTarget
+		}
 	case ActionSeen:
 		seen, err := strconv.ParseBool(target)
 		if err != nil {
@@ -80,32 +84,8 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a mc.Account, folder strin
 
 func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 	switch op.Action {
-	case ActionSeen:
-		seen, err := strconv.ParseBool(op.Target)
-		if err != nil {
-			return fmt.Errorf("无效的已读状态 %q", op.Target)
-		}
-		var data []byte
-		err = tx.QueryRowContext(ctx, "SELECT summary FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, uint32(op.UID)).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		var s mc.Summary
-		if err = json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		if s.Seen == seen {
-			return nil
-		}
-		s.Seen = seen
-		if data, err = json.Marshal(s); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, "UPDATE messages SET summary=?,summary_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, summarySearch(s), op.Scope, op.Folder, op.Validity, uint32(op.UID))
-		return err
+	case ActionSeen, ActionAddLabel, ActionRemoveLabel:
+		return applyFlags(ctx, tx, op)
 	case ActionMove:
 		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, uint32(op.UID))
 		return err
@@ -114,12 +94,68 @@ func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 	}
 }
 
+// API messages may be listed under several labels. Their flags are shared.
+// IMAP UIDs, even with equal UIDVALIDITY, are only unique within a folder.
+func applyFlags(ctx context.Context, tx *sql.Tx, op Operation) error {
+	var seen bool
+	var err error
+	if op.Action == ActionSeen {
+		seen, err = strconv.ParseBool(op.Target)
+		if err != nil {
+			return err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT folder,summary FROM messages WHERE scope=? AND validity=? AND uid=?
+ AND (folder=? OR EXISTS (SELECT 1 FROM remote_ids WHERE scope=? AND local=?))`, op.Scope, op.Validity, op.UID, op.Folder, op.Scope, op.UID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	updates := map[string]mc.Summary{}
+	for rows.Next() {
+		var folder string
+		var data []byte
+		if err = rows.Scan(&folder, &data); err != nil {
+			return err
+		}
+		var s mc.Summary
+		if err = json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		if op.Action == ActionSeen {
+			s.Seen = seen
+		} else {
+			s.SetLabel(op.Target, op.Action == ActionAddLabel)
+		}
+		updates[folder] = s
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for folder, s := range updates {
+		if op.Action == ActionRemoveLabel && folder == op.Target {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, folder, op.Validity, op.UID); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, op.Scope, folder, op.Validity, op.UID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func scanOperation(scan func(...any) error) (Operation, error) {
 	var op Operation
 	var uid uint32
 	var failed bool
 	err := scan(&op.Seq, &op.Scope, &op.AccountID, &op.Folder, &op.Validity, &uid, &op.Action, &op.Target, &failed, &op.Reason)
-	op.UID = imap.UID(uid)
+	op.UID = mc.LocalID(uid)
 	op.Failed = failed
 	return op, err
 }

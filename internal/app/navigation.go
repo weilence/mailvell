@@ -33,7 +33,7 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	// per-account cache settings and prefetch windows take effect immediately.
 	b.Account = ac
 	b.Folders = a.directories[ac.ID]
-	if oldBox.Account.ID == ac.ID && oldBox.Account.Incoming == ac.Incoming {
+	if oldBox.Account.ID == ac.ID && oldBox.Account.Incoming == ac.Incoming && oldBox.Account.Protocol() == ac.Protocol() {
 		b.Folders = oldBox.Folders
 	}
 	a.Chosen.Set(key{})

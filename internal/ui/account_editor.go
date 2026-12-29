@@ -37,13 +37,17 @@ func (f ServerDraft) reset(ep mc.Endpoint) {
 }
 
 func (f ServerDraft) endpoint(email string) mc.Endpoint {
-	username := strings.TrimSpace(f.Username.Peek())
+	return ui.Untrack(func() mc.Endpoint { return f.currentEndpoint(email) })
+}
+
+func (f ServerDraft) currentEndpoint(email string) mc.Endpoint {
+	username := strings.TrimSpace(f.Username.Get())
 	if username == "" {
 		username = email
 	}
 	return mc.Endpoint{
-		Host: strings.TrimSpace(f.Host.Peek()), Port: strings.TrimSpace(f.Port.Peek()),
-		Username: username, Security: f.Security.Peek(),
+		Host: strings.TrimSpace(f.Host.Get()), Port: strings.TrimSpace(f.Port.Get()),
+		Username: username, Security: f.Security.Get(),
 	}
 }
 
@@ -51,23 +55,44 @@ func (f ServerDraft) endpoint(email string) mc.Endpoint {
 // keep one editor by account ID, so switching the left selection does not
 // discard unfinished edits; the new-account draft uses a single editor.
 type AccountEditor struct {
-	ID           string
-	Name         *ui.Signal[string]
-	Email        *ui.Signal[string]
-	Secret       *ui.Signal[string]
-	Incoming     ServerDraft
-	Outgoing     ServerDraft
-	SentFolder   *ui.Signal[string]
-	ServerSaves  *ui.Signal[bool]
-	Manual       *ui.Signal[bool]
-	ServersOpen  *ui.Signal[bool]
-	DeliveryOpen *ui.Signal[bool]
-	Error        *ui.Signal[string]
+	GoogleConnection *ui.Signal[string]
+	Upgrade          *ui.Signal[bool]
+	ID               string
+	Name             *ui.Signal[string]
+	Email            *ui.Signal[string]
+	Secret           *ui.Signal[string]
+	Incoming         ServerDraft
+	Outgoing         ServerDraft
+	SentFolder       *ui.Signal[string]
+	ServerSaves      *ui.Signal[bool]
+	Manual           *ui.Signal[bool]
+	ServersOpen      *ui.Signal[bool]
+	DeliveryOpen     *ui.Signal[bool]
+	Error            *ui.Signal[string]
+}
+
+const (
+	gmailAPIOption   = "Gmail API（推荐）"
+	googleIMAPOption = "IMAP + SMTP"
+)
+
+func googleOption(ac mc.Account) string {
+	if ac.ID != "" && ac.Protocol() == mc.IMAP {
+		return googleIMAPOption
+	}
+	return gmailAPIOption
+}
+
+func googleProtocol(option string) mc.Protocol {
+	if option == googleIMAPOption {
+		return mc.IMAP
+	}
+	return mc.Gmail
 }
 
 func newAccountEditor(ac mc.Account) *AccountEditor {
 	return &AccountEditor{
-		ID:   ac.ID,
+		ID: ac.ID, Upgrade: ui.NewSignal(false), GoogleConnection: ui.NewSignal(googleOption(ac)),
 		Name: ui.NewSignal(ac.Name), Email: ui.NewSignal(ac.Email), Secret: ui.NewSignal(""),
 		Incoming: newServerDraft(ac.Incoming), Outgoing: newServerDraft(ac.Outgoing),
 		SentFolder: ui.NewSignal(ac.SentFolder), ServerSaves: ui.NewSignal(ac.ServerSaves),
@@ -77,14 +102,19 @@ func newAccountEditor(ac mc.Account) *AccountEditor {
 }
 
 func newAccountDraftEditor() *AccountEditor {
-	ed := newAccountEditor(mc.Account{
+	return newAccountEditor(newAccountDefaults())
+}
+
+func newAccountDefaults() mc.Account {
+	return mc.Account{
 		Incoming: mc.Endpoint{Port: "993", Security: "TLS"},
 		Outgoing: mc.Endpoint{Port: "465", Security: "TLS"},
-	})
-	return ed
+	}
 }
 
 func (e *AccountEditor) reset(ac mc.Account) {
+	e.Upgrade.Set(false)
+	e.GoogleConnection.Set(googleOption(ac))
 	e.Name.Set(ac.Name)
 	e.Email.Set(ac.Email)
 	e.Secret.Set("")
@@ -99,6 +129,67 @@ func (e *AccountEditor) applyPreset(p mc.Preset) {
 	e.Incoming.setEndpoint(p.Incoming)
 	e.Outgoing.setEndpoint(p.Outgoing)
 	e.ServerSaves.Set(p.ServerSaves)
+}
+
+func (f ServerDraft) changed(ep mc.Endpoint) bool {
+	return strings.TrimSpace(f.Host.Get()) != ep.Host || strings.TrimSpace(f.Port.Get()) != ep.Port ||
+		f.Security.Get() != ep.Security || strings.TrimSpace(f.Username.Get()) != ep.Username || f.Password.Get() != ""
+}
+
+func (e *AccountEditor) serverChanged(ac mc.Account) bool {
+	return strings.TrimSpace(e.Email.Get()) != ac.Email || e.Incoming.changed(ac.Incoming) || e.Outgoing.changed(ac.Outgoing)
+}
+
+func (e *AccountEditor) needsAuthorization(ac mc.Account) bool {
+	return e.Upgrade.Get() || e.GoogleConnection.Get() != googleOption(ac)
+}
+
+func (e *AccountEditor) validationMessage(saved mc.Account) string {
+	if saved.ID == "" || saved.Grant.ID != "" || e.Upgrade.Get() || !e.serverChanged(saved) {
+		return ""
+	}
+	item := saved
+	item.Email = strings.TrimSpace(e.Email.Get())
+	item.Incoming = e.Incoming.currentEndpoint(item.Email)
+	item.Outgoing = e.Outgoing.currentEndpoint(item.Email)
+	if err := item.ValidatePasswordEdit(saved, e.Incoming.Password.Get() != "", e.Outgoing.Password.Get() != ""); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func (e *AccountEditor) changed(ac mc.Account) bool {
+	return e.needsAuthorization(ac) || strings.TrimSpace(e.Name.Get()) != ac.Name || e.serverChanged(ac) ||
+		strings.TrimSpace(e.SentFolder.Get()) != ac.SentFolder || e.ServerSaves.Get() != ac.ServerSaves || e.Secret.Get() != ""
+}
+
+// AccountChanges includes drafts retained while another mailbox is selected.
+func (s *State) AccountChanges() bool {
+	return ui.Untrack(func() bool {
+		cfg := s.Config.Get()
+		for _, ac := range cfg.Accounts {
+			if ed := s.AccountEditors[ac.ID]; ed != nil && ed.changed(ac) {
+				return true
+			}
+		}
+		if ed := s.NewAccountEditor; ed != nil && ed.changed(newAccountDefaults()) {
+			return true
+		}
+		for _, ed := range s.IdentityEditors {
+			item := newIdentityDefaults(ed.AccountID)
+			for _, saved := range cfg.Identities {
+				if ed.ID == saved.ID && ed.AccountID == saved.AccountID {
+					item = saved
+					break
+				}
+			}
+			if strings.TrimSpace(ed.Name.Get()) != item.Name || strings.TrimSpace(ed.Email.Get()) != item.Email ||
+				strings.TrimSpace(ed.SentFolder.Get()) != item.SentFolder || ed.ServerSaves.Get() != item.ServerSaves || ed.Outgoing.changed(item.Outgoing) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // AccountEditorFor returns the retained inline editor for ac, creating it

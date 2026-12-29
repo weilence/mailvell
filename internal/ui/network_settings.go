@@ -13,7 +13,7 @@ func (v *View) networkSettings() {
 	}
 	mode, address, note := ui.NewSignal(current.Mode), ui.NewSignal(current.URL), ui.NewSignal("")
 	ui.Text("网络与代理").Style(v.heading())
-	ui.Text("目前此设置仅用于已授权的邮件远程图片，不影响 IMAP／SMTP。").Style(v.muted(), wide)
+	ui.Text("目前此设置仅用于已授权的邮件远程图片，不影响邮件收发和同步。").Style(v.muted(), wide)
 	ui.Divider()
 	ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Text("代理模式").Style(v.muted(), s.Width(96))

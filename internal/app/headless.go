@@ -34,6 +34,7 @@ func NewHeadless(o HeadlessOptions) *Headless {
 		a.syncs.SetPolicyOverride(o.Policy)
 	}
 	if a.disk != nil {
+		a.client.IDs = a.disk
 		a.restoreFolders()
 	}
 	return &Headless{a}

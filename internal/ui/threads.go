@@ -21,7 +21,7 @@ func (b Mailbox) threads() [][]Row {
 	roots := make([]int, len(b.Items))
 	for i, item := range b.Items {
 		roots[i] = i
-		if item.MessageID == "" {
+		if item.RemoteThread != "" || item.MessageID == "" {
 			continue
 		}
 		ref := messageReference{item.MessageID, item.Validity}
@@ -42,8 +42,17 @@ func (b Mailbox) threads() [][]Row {
 		left, right := root(a), root(b)
 		roots[max(left, right)] = min(left, right)
 	}
+	native := make(map[string]int)
 	missing := make(map[messageReference]int)
 	for i, item := range b.Items {
+		if item.RemoteThread != "" {
+			if parent, ok := native[item.RemoteThread]; ok {
+				join(i, parent)
+			} else {
+				native[item.RemoteThread] = i
+			}
+			continue
+		}
 		refs := strings.Fields(item.Thread.References)
 		// RFC 5256 uses the first In-Reply-To ID only if References is absent.
 		if len(refs) == 0 && item.Parent != "" {
