@@ -66,7 +66,7 @@ func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
 	checkClean(t, tt)
 }
 
-func TestSilentRefreshTracksCurrentRequest(t *testing.T) {
+func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
 	ac := mc.Account{ID: "test"}
 	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
 	defer a.stopSync()
@@ -79,12 +79,12 @@ func TestSilentRefreshTracksCurrentRequest(t *testing.T) {
 	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1})
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
-	if a.RefreshRequest.Peek() != 2 || tt.HasExactText(loading) {
+	if a.RefreshRequest.Peek() != 2 || !tt.HasExactText(loading) {
 		t.Fatal("an earlier pass cleared the current refresh", tt.Texts())
 	}
 	a.handleSyncEvent(mailsync.FolderErrorEvent{Account: ac, Folder: "INBOX", RefreshID: 2, Err: errors.New("IMAP 断开")})
 	tt.Frame()
-	tt.Advance(160 * time.Millisecond)
+	tt.Advance(time.Second)
 	if a.RefreshRequest.Peek() != 0 || tt.HasExactText(loading) || !tt.HasText("同步失败 · IMAP 断开") {
 		t.Fatal("failed refresh should clear progress and report the error", tt.Texts())
 	}
@@ -92,6 +92,38 @@ func TestSilentRefreshTracksCurrentRequest(t *testing.T) {
 	tt.Frame()
 	if err := tt.Click("归档"); err != nil || tt.HasExactText(loading) || a.Box.Peek().Folder != "Archive" {
 		t.Fatal("folder switch should clear progress", err, tt.Texts())
+	}
+	checkClean(t, tt)
+}
+
+func TestUnreadBadgesDuringRefresh(t *testing.T) {
+	ac := mc.Account{ID: "test", Name: "测试账户"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	defer a.stopSync()
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
+	a.applyFolders(ac, []mc.Folder{
+		{Name: "INBOX", Selectable: true, CountKnown: true, Unseen: 37},
+		{Name: "Archive", Selectable: true, CountKnown: true, Unseen: 42},
+	})
+	tt := ui.NewTester(a.view, 1200, 750)
+	defer tt.Close()
+	a.RefreshRequest.Set(1)
+	incoming := []mc.Folder{{Name: "Archive", Selectable: true}, {Name: "INBOX", Selectable: true}}
+	a.handleSyncEvent(mailsync.FoldersEvent{Account: ac, Folders: incoming})
+	tt.Frame()
+	if !tt.HasExactText("37") || !tt.HasExactText("42") || !tt.HasExactText("正在刷新邮件…") || incoming[0].CountKnown {
+		t.Fatal("directory refresh dropped badges or modified worker snapshot", tt.Texts())
+	}
+	a.handleSyncEvent(mailsync.UnreadEvent{Account: ac, Counts: map[string]uint32{"Archive": 0}})
+	tt.Frame()
+	if !tt.HasExactText("37") || tt.HasExactText("42") {
+		t.Fatal("partial count update", tt.Texts())
+	}
+	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1, Items: []mc.Summary{{UID: 1, Subject: "新邮件"}}})
+	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.HasExactText("37") || !tt.HasExactText("1") || tt.HasExactText("正在刷新邮件…") {
+		t.Fatal("refresh completion", tt.Texts())
 	}
 	checkClean(t, tt)
 }

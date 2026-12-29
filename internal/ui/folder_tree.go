@@ -193,7 +193,7 @@ func (v *View) folderTree(ac mc.Account, fs []mc.Folder, selected func() string,
 						ui.Icon(icon).Style(s.FontSize(16))
 						ui.Text(name).Style(grow, s.MaxLines(1))
 						ui.Show(func() bool { return unseen(f.Name) > 0 }, func() {
-							ui.Text(func() string { return fmt.Sprint(unseen(f.Name)) }).Style(s.FontSize(12), s.FontWeight(s.Medium)).Tooltip("上次同步时的未读数量")
+							ui.Text(func() string { return fmt.Sprint(unseen(f.Name)) }).Style(s.NoShrink(true), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)).Tooltip(func() string { return fmt.Sprintf("%s · %d 封未读", name, unseen(f.Name)) })
 						})
 					})
 				})

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -132,6 +133,55 @@ func TestFolderTreeNavigation(t *testing.T) {
 	click("冲突")
 	if opened != "conflict" {
 		t.Fatal(opened)
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestUnreadCountsFollowGmailViews(t *testing.T) {
+	for _, api := range []bool{true, false} {
+		fs := []mc.Folder{{Name: "INBOX", CountKnown: true, Unseen: 1}, {Name: "ALL", CountKnown: true, Unseen: 56}, {Name: "STARRED", CountKnown: true, Unseen: 4}, {Name: "Group", CountKnown: true, Unseen: 2}}
+		b := Mailbox{Folder: "INBOX", Folders: fs}
+		s := mc.Summary{Labels: "INBOX STARRED UNREAD"}
+		if api {
+			b.Account.Grant = mailauth.Grant{ID: "grant", Provider: mailauth.Google}
+		} else {
+			s.IMAP = &mc.IMAPLocation{Views: []string{"INBOX", "ALL", "STARRED"}}
+		}
+		read := s
+		read.Seen = true
+		b.AdjustUnread(s, read, b.Folder)
+		if b.Folders[0].Unseen != 0 || b.Folders[1].Unseen != 55 || b.Folders[2].Unseen != 3 || b.Folders[3].Unseen != 2 || fs[0].Unseen != 1 {
+			t.Fatal(api, b.Folders)
+		}
+		b.AdjustUnread(read, s, b.Folder)
+		if !slices.Equal(fs, b.Folders) {
+			t.Fatal(api, b.Folders)
+		}
+	}
+}
+
+func TestSidebarScrollbarGutter(t *testing.T) {
+	ac := mc.Account{ID: "local", Name: "工作邮箱"}
+	const name = "很长的目录名称需要优先为未读数字留出位置"
+	box := &Mailbox{Account: ac, Folder: name, Folders: []mc.Folder{{Name: name, Selectable: true, CountKnown: true, Unseen: 12345}}}
+	for i := range 30 {
+		box.Folders = append(box.Folders, mc.Folder{Name: fmt.Sprintf("Folder %d", i), Selectable: true})
+	}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	v := NewView(state, Actions{})
+	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 180, 420)
+	defer tt.Close()
+	area, ok := tt.Find("邮箱目录")
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	for _, label := range []string{ac.Name, name, "12345"} {
+		bounds, found := tt.Find(label)
+		if !found || bounds.W <= 0 || bounds.X+bounds.W > area.X+area.W-mailScrollbarGutter+1 {
+			t.Errorf("%s overlaps scrollbar: %v in %v", label, bounds, area)
+		}
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())

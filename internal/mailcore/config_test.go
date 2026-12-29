@@ -111,8 +111,8 @@ func TestAccountCacheSettingsJSONRoundTrip(t *testing.T) {
 
 func TestSyncSettingsDefaultsAndEffectiveSanitization(t *testing.T) {
 	defaults := DefaultSyncSettings()
-	if defaults.InboxIdleSafetySeconds != 15*60 || defaults.InboxPollSeconds != 3*60 ||
-		defaults.SelectedFolderSeconds != 3*60 || defaults.OtherFolderSeconds != 15*60 ||
+	if defaults.InboxIdleSafetySeconds != 15*60 || defaults.InboxPollSeconds != 60 ||
+		defaults.SelectedFolderSeconds != 60 || defaults.OtherFolderSeconds != 15*60 ||
 		defaults.FolderListSeconds != 15*60 || defaults.IdleWaitSeconds != 20*60 ||
 		defaults.BackoffBaseSeconds != 5 || defaults.BackoffMaxSeconds != 5*60 ||
 		defaults.JobTimeoutSeconds != 3*60 || defaults.DraftDebounceMilliseconds != 800 {

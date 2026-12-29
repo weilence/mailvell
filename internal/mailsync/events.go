@@ -2,6 +2,7 @@ package mailsync
 
 import (
 	"context"
+	"time"
 
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -17,6 +18,14 @@ type FoldersEvent struct {
 	Account mc.Account
 	Folders []mc.Folder
 }
+
+// UnreadEvent updates only the counts returned by this batch.
+type UnreadEvent struct {
+	Account mc.Account
+	Counts  map[string]uint32
+}
+
+func (UnreadEvent) isSyncEvent() {}
 
 // FolderListErrorEvent reports a failed folder-list refresh.
 type FolderListErrorEvent struct {
@@ -77,4 +86,27 @@ func (PrefetchEvent) isSyncEvent()        {}
 // replay failure, if any.
 type Queue interface {
 	FlushExclusive(ctx context.Context, next func(accountID string, blocked error) error) error
+}
+
+// AccountStatusEvent describes the live session and latest successful
+// mailbox check. Fetching older pages does not advance LastCheck.
+type AccountStatusEvent struct {
+	Account                 mc.Account
+	Connected, Idle, Failed bool
+	LastCheck               time.Time
+}
+
+func (AccountStatusEvent) isSyncEvent() {}
+
+func (w *accountSyncWorker) reportStatus(ac mc.Account) {
+	status := AccountStatusEvent{Account: ac, Connected: w.session != nil, Idle: w.idleUsable.Load(), LastCheck: w.lastCheck}
+	w.mu.Lock()
+	if st := w.states["INBOX"]; st != nil {
+		status.Failed = st.lastError != nil
+	}
+	w.mu.Unlock()
+	if status != w.reported {
+		w.reported = status
+		w.coord.emit(status)
+	}
 }

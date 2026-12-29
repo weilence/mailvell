@@ -34,10 +34,14 @@ func (a *app) read(k key) {
 					return
 				}
 				next := *a.Box.Peek()
-				if at := next.Find(k); at >= 0 && next.Items[at] != m.Summary {
+				if at := next.Find(k); at < 0 {
+					if next.AdjustUnread(s, m.Summary, next.Folder) {
+						a.publish(&next)
+					}
+				} else if next.Items[at] != m.Summary {
 					next.Items = append([]mc.Summary(nil), next.Items...)
 					if !next.Items[at].Seen && m.Summary.Seen {
-						next.AdjustUnread(next.Folder, -1)
+						next.AdjustUnread(next.Items[at], m.Summary, next.Folder)
 					}
 					next.Items[at] = m.Summary
 					a.publish(&next)

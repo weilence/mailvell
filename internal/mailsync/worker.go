@@ -32,13 +32,18 @@ type accountSyncWorker struct {
 	requests      map[string]Request
 	watched       map[string]bool
 	sharedFolders []mc.Folder
+	unreadCancel  context.CancelFunc
+	sessionCancel context.CancelFunc
 	loaded        map[string]int
 	states        map[string]*folderSyncState
 	inflight      string
 	selected      string
 	wakeAt        time.Time
 
+	unreadPending     []string
 	session           mc.MailboxSession
+	lastCheck         time.Time
+	reported          AccountStatusEvent
 	foldersAt         time.Time
 	foldersFailedAt   time.Time
 	foldersNext       time.Time
@@ -164,7 +169,7 @@ func (w *accountSyncWorker) setSelected(folder string) {
 	// stale under the selected role, addRequest queues one pass; if it is
 	// still fresh, no IMAP wake is generated for rapid cached switches.
 	if folder != "" {
-		w.addRequest(folder, Request{Priority: 2})
+		w.addRequest(folder, Request{Priority: 2, enteringInbox: folder == "INBOX"})
 	}
 	w.mu.Lock()
 	p = w.policyNow()
@@ -215,6 +220,9 @@ func (w *accountSyncWorker) addRequest(folder string, req Request) {
 	if req.Keep > w.loaded[folder] {
 		w.loaded[folder] = req.Keep
 	}
+	if st := w.states[folder]; req.enteringInbox && st != nil && st.lastError == nil && !st.lastSuccess.IsZero() && time.Since(st.lastSuccess) >= 30*time.Second && w.inflight != folder {
+		req.Force = true
+	}
 	if !req.Force && !req.More {
 		if st := w.states[folder]; st != nil {
 			now := time.Now()
@@ -229,6 +237,7 @@ func (w *accountSyncWorker) addRequest(folder string, req Request) {
 		}
 	}
 	if old, ok := w.requests[folder]; ok {
+		old.reconnect = old.reconnect || req.reconnect
 		old.Force = old.Force || req.Force
 		old.FoldersForce = old.FoldersForce || req.FoldersForce
 		if req.RefreshID != 0 {
@@ -253,6 +262,14 @@ func (w *accountSyncWorker) addRequest(folder string, req Request) {
 		w.nextSeq++
 		req.seq = w.nextSeq
 		w.requests[folder] = req
+	}
+	if req.reconnect && w.sessionCancel != nil {
+		// Interrupt half-open connections, including a blocked IDLE DONE.
+		// Close remains the responsibility of the worker.
+		w.sessionCancel()
+	}
+	if w.unreadCancel != nil {
+		w.unreadCancel()
 	}
 	if w.prefetchCancel != nil {
 		// Yield a background body batch to a real folder request.
@@ -279,12 +296,17 @@ func (w *accountSyncWorker) run() {
 		if w.ctx.Err() != nil {
 			return
 		}
-		if _, ok := w.currentAccount(); !ok {
+		ac, ok := w.currentAccount()
+		if !ok {
 			return
 		}
+		w.reportStatus(ac)
 		now := time.Now()
 		if task, ok := w.nextTask(now); ok {
 			w.clearWakeAt()
+			if task.req.reconnect {
+				w.dropSession()
+			}
 			w.executeTask(task)
 			continue
 		}
@@ -318,6 +340,7 @@ type syncTaskKind int
 const (
 	taskFolder syncTaskKind = iota
 	taskFolderList
+	taskUnread
 	taskPrefetch
 )
 
@@ -349,6 +372,9 @@ func (w *accountSyncWorker) nextTask(now time.Time) (syncTask, bool) {
 	if hasFolder {
 		return syncTask{kind: taskFolder, folder: dueFolder, req: req}, true
 	}
+	if w.session != nil && len(w.unreadPending) > 0 {
+		return syncTask{kind: taskUnread}, true
+	}
 	if folder, items, ok := w.takePrefetch(); ok {
 		return syncTask{kind: taskPrefetch, folder: folder, items: items}, true
 	}
@@ -367,10 +393,15 @@ func (w *accountSyncWorker) takeRequest() (string, folderSyncRequest, bool) {
 		}
 	}
 	if found {
-		delete(w.requests, chosen)
+		// Fetching an older page cannot satisfy a forced check for new mail.
+		if req.More && req.Force {
+			w.requests[chosen] = Request{Force: true, Priority: req.Priority, seq: req.seq}
+		} else {
+			delete(w.requests, chosen)
+		}
 		w.inflight = chosen
 		return chosen, folderSyncRequest{
-			force: req.Force, foldersForce: req.FoldersForce, more: req.More,
+			reconnect: req.reconnect, force: req.Force, foldersForce: req.FoldersForce, more: req.More,
 			offset: req.Offset, seq: req.seq, priority: req.Priority, refreshID: req.RefreshID,
 		}, true
 	}
@@ -516,6 +547,8 @@ func (w *accountSyncWorker) executeTask(task syncTask) {
 		w.execute(task.folder, task.req)
 	case taskFolderList:
 		w.refreshFoldersOnly()
+	case taskUnread:
+		w.refreshUnread()
 	case taskPrefetch:
 		w.runPrefetchTask(task.folder, task.items)
 	}
@@ -523,6 +556,7 @@ func (w *accountSyncWorker) executeTask(task syncTask) {
 
 // folderSyncRequest is the worker-internal form of Request.
 type folderSyncRequest struct {
+	reconnect    bool
 	force        bool
 	foldersForce bool
 	more         bool

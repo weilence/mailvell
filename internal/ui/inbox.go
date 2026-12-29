@@ -31,12 +31,13 @@ func glyph(path string) *ui.SVG {
 }
 
 var (
-	expandedIcon  = glyph("M6 9 L12 15 18 9")
-	collapsedIcon = glyph("M9 6 L15 12 9 18")
-	folderIcon    = glyph("M3 6 Q3 4 5 4 H10 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z")
-	offlineIcon   = glyph("M5 17 V20 H19 V17 M12 3 V15 M7 10 L12 15 17 10")
-	clipIcon      = glyph("M21 11.5 L12 20.5 A5.5 5.5 0 0 1 4.4 12.7 L12.8 4.3 A3.7 3.7 0 0 1 18 9.5 L9.7 17.8 A1.9 1.9 0 0 1 7 15.1 L14.6 7.5")
-	folderIcons   = map[string]*ui.SVG{
+	syncWarningIcon = glyph("M12 3 L22 21 H2 Z M12 9 V14 M12 17 V17.2")
+	expandedIcon    = glyph("M6 9 L12 15 18 9")
+	collapsedIcon   = glyph("M9 6 L15 12 9 18")
+	folderIcon      = glyph("M3 6 Q3 4 5 4 H10 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H5 Q3 20 3 18 Z")
+	offlineIcon     = glyph("M5 17 V20 H19 V17 M12 3 V15 M7 10 L12 15 17 10")
+	clipIcon        = glyph("M21 11.5 L12 20.5 A5.5 5.5 0 0 1 4.4 12.7 L12.8 4.3 A3.7 3.7 0 0 1 18 9.5 L9.7 17.8 A1.9 1.9 0 0 1 7 15.1 L14.6 7.5")
+	folderIcons     = map[string]*ui.SVG{
 		"已加星标": glyph("M12 2 L15 9 22 9 17 14 18 21 12 17 6 21 7 14 2 9 9 9 Z"),
 		"重要邮件": glyph("M3 5 H15 L21 12 15 19 H3 L9 12 Z"),
 		"所有邮件": glyph("M3 5 H21 V19 H3 Z M3 5 L12 13 21 5"),
@@ -72,8 +73,8 @@ func (v *View) sidebar() {
 				}
 			}).Children(func() { ui.Icon(accountIcon).Style(s.FontSize(20)) })
 		})
-		ui.ScrollView().Style(wide, grow).Children(func() {
-			ui.Column().Style(wide, s.Gap(2)).Children(func() {
+		ui.ScrollView().Label("邮箱目录").Style(wide, grow).Children(func() {
+			ui.Column().Style(wide, s.Gap(2), s.PaddingRight(mailScrollbarGutter)).Children(func() {
 				ui.DynamicOnFunc(func() []mc.Account { return v.state.Config.Get().Accounts }, func(accounts []mc.Account) {
 					for i, ac := range accounts {
 						current := ui.NewMemo(func() bool { return ac.ID == v.state.Box.Get().Account.ID })
@@ -83,12 +84,21 @@ func (v *View) sidebar() {
 							v.state.Expanded[ac.ID] = open
 						}
 						accountLabel := accountName(ac)
-						account := ui.ButtonBase().Label(accountLabel).Tooltip(ac.Email).
+						status := v.state.AccountStatus(ac)
+						expired := func() bool { return ac.Grant.ID != "" && v.state.ExpiredGrants.Has(ac.Grant.ID) }
+						detail := func() string {
+							text := ac.Email + "\n" + status.Get().summary()
+							if expired() {
+								text += "\n授权失效，请重新授权"
+							}
+							return text
+						}
+						account := ui.ButtonBase().Label(accountLabel).Tooltip(detail).
 							Description(func() string {
 								if open.Get() {
-									return "收起文件夹"
+									return detail() + "\n收起文件夹"
 								}
-								return "展开文件夹"
+								return detail() + "\n展开文件夹"
 							}).
 							Style(sidebarNav, s.PaddingLeft(4)).
 							OnClick(func() { open.Set(!open.Peek()) })
@@ -96,6 +106,9 @@ func (v *View) sidebar() {
 							account.Style(s.MarginTop(6))
 						}
 						account.Children(func() {
+							ui.Show(func() bool { return status.Get().Failed || expired() }, func() {
+								ui.Icon(syncWarningIcon).Label("同步异常").Style(s.TextColor(s.Palette.Danger), s.FontSize(15), s.NoShrink(true))
+							})
 							ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold), s.When(current.Get, s.TextColor(s.Palette.Accent)))
 							ui.Icon(func() *ui.SVG {
 								if open.Get() {
@@ -104,7 +117,18 @@ func (v *View) sidebar() {
 								return collapsedIcon
 							}).Style(v.muted(), s.NoShrink(true))
 						})
-						ui.Show(open.Get, func() { v.sidebarFolders(ac, current.Get) })
+						if ac.Grant.ID != "" {
+							ui.Show(expired, func() {
+								ui.Button("授权失效，重新授权").Style(flat, wide, v.font(13), s.TextColor(s.Palette.Danger)).Disabled(v.state.Locked).OnClick(func() {
+									if v.actions.OpenAccounts != nil {
+										v.actions.OpenAccounts(ac.ID)
+									}
+								})
+							})
+						}
+						ui.Show(open.Get, func() {
+							v.sidebarFolders(ac, current.Get)
+						})
 					}
 				}, slices.Equal[[]mc.Account])
 			})
@@ -115,6 +139,20 @@ func (v *View) sidebar() {
 			ui.Text("设置")
 		})
 	})
+}
+
+func (st SyncStatus) summary() string {
+	lines := "等待同步"
+	if st.Mode != "" {
+		lines = "同步方式：" + st.Mode
+	}
+	if !st.LastCheck.IsZero() {
+		lines += "\n上次同步成功：" + st.LastCheck.Local().Format("2006-01-02 15:04:05")
+	}
+	if st.Failed {
+		lines += "\n收件箱检查失败，将自动重试"
+	}
+	return lines
 }
 
 func (v *View) openSettings() {
@@ -240,9 +278,9 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 				return "搜索只读取本地缓存，不下载远程正文，也不会改变已读状态"
 			})
 		})
-		// An ancestor can observe overscroll without replacing the virtual list's
-		// own scroll handler, including when there are no rows to scroll.
-		ui.Column().Style(wide, grow).OnScroll(v.refreshOnScroll()).Children(func() {
+		pull := v.newPullRefresh()
+		ui.Column().Style(wide, grow).OnScroll(pull.scroll).Children(func() {
+			pull.header()
 			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 				ui.Text(func() string { return v.listEmptyText() }).Style(v.muted(), s.Padding(10))
 				ui.Show(func() bool { return v.listEmptyHint() != "" }, func() {
@@ -288,6 +326,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 						return name
 					}).Label("邮件列表").Style(wide, grow, s.PaddingRight(mailScrollbarGutter)).TrackScroll(scroll)
 			})
+
 		})
 		ui.Show(func() bool { return !searching.Get() && v.state.MoreLoading.Get() }, func() {
 			ui.Text("正在加载更早邮件…").Style(v.muted(), s.MaxLines(1))
@@ -318,38 +357,6 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			})
 		})
 	})
-}
-
-func (v *View) refreshOnScroll() func(ui.ScrollEvent) bool {
-	clock := ui.Current()
-	var refreshed bool
-	var lastWheel time.Time
-	return func(ev ui.ScrollEvent) bool {
-		if ev.Phase == ui.ScrollBegan {
-			refreshed = false
-		}
-		if ev.DY >= min(ev.DX, -ev.DX) || ev.Momentum || ev.Mods != 0 ||
-			v.state.Search.Peek() != nil || v.state.Locked.Peek() || v.state.ListScroll.Y() > 0 ||
-			v.actions.Sync == nil {
-			return false
-		}
-		if ev.Phase == ui.ScrollNoPhase {
-			// A wheel or a touchpad without phases may emit a burst of events.
-			now := clock.Now()
-			continuing := now.Sub(lastWheel) < 300*time.Millisecond
-			lastWheel = now
-			if continuing {
-				return false
-			}
-		} else {
-			if refreshed {
-				return false
-			}
-			refreshed = true
-		}
-		v.actions.Sync(false)
-		return false
-	}
 }
 
 func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui.Set[Key]) {

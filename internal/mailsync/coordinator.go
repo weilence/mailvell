@@ -30,12 +30,13 @@ type Coordinator struct {
 
 	config atomic.Pointer[mc.Config]
 
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	workers map[string]*accountSyncWorker
-	stopped atomic.Bool
-	wg      sync.WaitGroup
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	workers     map[string]*accountSyncWorker
+	stopped     atomic.Bool
+	wg          sync.WaitGroup
+	monitorOnce sync.Once
 
 	// policyOverride is used by deterministic callers and tests. Production
 	// workers read the latest configured SyncSettings on every decision.
@@ -114,9 +115,16 @@ func (c *Coordinator) Stop() {
 }
 
 func (c *Coordinator) StartAll() {
-	if c == nil || c.stopped.Load() {
+	if c.Stopped() {
 		return
 	}
+	c.monitorOnce.Do(func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.Stopped() {
+			c.wg.Go(c.monitorRecovery)
+		}
+	})
 	cfg := c.configNow()
 	if cfg == nil {
 		return
@@ -190,6 +198,9 @@ func (c *Coordinator) ensureWorker(accountID string) *accountSyncWorker {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.Stopped() {
+		return nil
+	}
 	if w := c.workers[accountID]; w != nil {
 		return w
 	}
@@ -322,14 +333,16 @@ func (c *Coordinator) endPrefetch(key string) {
 // Request describes a folder sync request. Higher priority values win; the
 // worker fills in sequence order when it queues the request.
 type Request struct {
-	Force        bool
-	FoldersForce bool
-	More         bool
-	Offset       int
-	Keep         int
-	Priority     int
-	RefreshID    uint64 // Returned with the completion event for a manual refresh.
-	seq          uint64
+	Force         bool
+	FoldersForce  bool
+	More          bool
+	Offset        int
+	Keep          int
+	Priority      int
+	RefreshID     uint64 // Returned with the completion event for a manual refresh.
+	reconnect     bool
+	enteringInbox bool
+	seq           uint64
 }
 
 func accountByID(accounts []mc.Account, id string) (mc.Account, bool) {

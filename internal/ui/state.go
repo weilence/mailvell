@@ -6,9 +6,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -332,10 +334,28 @@ func (p *SyncPanel) Parse() (mc.SyncSettings, error) {
 	return settings, nil
 }
 
+type SyncStatus struct {
+	Mode      string
+	LastCheck time.Time
+	Failed    bool
+}
+
+func (s *State) AccountStatus(ac mc.Account) *ui.Signal[SyncStatus] {
+	key := mailcache.Scope(ac)
+	if s.accountStatus == nil {
+		s.accountStatus = make(map[string]*ui.Signal[SyncStatus])
+	}
+	if s.accountStatus[key] == nil {
+		s.accountStatus[key] = ui.NewSignal(SyncStatus{})
+	}
+	return s.accountStatus[key]
+}
+
 // State owns all reactive UI state shared by the main window and compose
 // windows. It contains no background workers; callbacks publish into it only
 // through the UI thread.
 type State struct {
+	accountStatus              map[string]*ui.Signal[SyncStatus]
 	Startup                    *ui.Signal[string]
 	Restoring                  *ui.Signal[bool]
 	Resume                     *ReadingSession

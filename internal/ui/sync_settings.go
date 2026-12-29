@@ -36,7 +36,7 @@ func (v *View) syncSettings() {
 	}
 	ui.ScrollView().Style(wide, grow).Children(func() {
 		ui.Column().Style(wide, s.Gap(12)).Children(func() {
-			group("收件箱", "每账户的 INBOX 保持 IDLE；事件会立即触发同步。", fields[0:2])
+			group("收件箱", "IMAP 支持 IDLE 时收到通知立即同步，其他情况定期轮询。", fields[0:2])
 			group("文件夹检查与目录发现", "当前文件夹高频，离开后立即降级；目录列表按独立周期刷新。", fields[2:5])
 			group("IDLE 与失败退避", "IDLE 单次等待由最近到期任务提前终止；失败按退避策略重连。", fields[5:8])
 			group("高级", "同步任务整体超时；不暴露内部 TCP/SMTP 超时细节。", fields[8:9])

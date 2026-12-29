@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
+	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func (a *app) noteGrantFailure(current, source mc.Account, err error) {
@@ -21,6 +23,23 @@ func (a *app) noteGrantFailure(current, source mc.Account, err error) {
 
 func (a *app) handleSyncEvent(ev mailsync.Event) {
 	switch e := ev.(type) {
+	case mailsync.AccountStatusEvent:
+		a.postSyncUI(func() {
+			current, ok := a.currentAccount(e.Account.ID)
+			if !ok || current.Grant != e.Account.Grant || mailcache.Scope(current) != mailcache.Scope(e.Account) {
+				return
+			}
+			mode := "IMAP 轮询"
+			switch {
+			case current.Protocol() == mc.Gmail:
+				mode = "Gmail API 轮询"
+			case e.Idle:
+				mode = "IMAP IDLE"
+			case !e.Connected:
+				mode = ""
+			}
+			a.AccountStatus(current).Set(view.SyncStatus{Mode: mode, LastCheck: e.LastCheck, Failed: e.Failed})
+		})
 	case mailsync.FoldersEvent:
 		ac := e.Account
 		folders := e.Folders
@@ -29,7 +48,15 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
 				return
 			}
-			a.applyFolders(current, folders)
+			a.applyFolders(current, retainUnread(a.directories[current.ID], folders))
+		})
+	case mailsync.UnreadEvent:
+		a.postSyncUI(func() {
+			current, ok := a.currentAccount(e.Account.ID)
+			if !ok || mailcache.Scope(current) != mailcache.Scope(e.Account) {
+				return
+			}
+			a.applyUnread(current, e.Counts)
 		})
 	case mailsync.FolderListErrorEvent:
 		ac, err := e.Account, e.Err
@@ -50,12 +77,24 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 	case mailsync.FolderUpdateEvent:
 		ac := e.Account
 		folder, items, more, loadMore, folderListErr := e.Folder, e.Items, e.More, e.LoadMore, e.FolderListErr
+		// Count a complete page on the worker before posting the UI update.
+		var unread uint32
+		if !more {
+			for _, s := range items {
+				if !s.Seen {
+					unread++
+				}
+			}
+		}
 		a.postSyncUI(func() {
 			current, ok := a.currentAccount(ac.ID)
 			if !ok || mailcache.Scope(current) != mailcache.Scope(ac) {
 				return
 			}
 			a.noteGrantFailure(current, ac, folderListErr)
+			if !more {
+				a.applyUnread(current, map[string]uint32{folder: unread})
+			}
 			// A completed history pass can change the visible label even
 			// if the user switched labels while the request was in flight.
 			if box := a.Box.Peek(); (current.Protocol() == mc.Gmail || mc.SharedViews(a.directories[ac.ID])) && box.Account.ID == ac.ID && box.Folder != "" && box.Folder != folder {
@@ -208,6 +247,43 @@ func (a *app) postSyncUI(update func()) {
 		}
 		update()
 	})
+}
+
+// LIST may precede separate STATUS or label-count requests. Only a
+// known count (including zero) replaces a badge for an existing folder.
+func retainUnread(previous, incoming []mc.Folder) []mc.Folder {
+	if len(previous) == 0 {
+		return incoming
+	}
+	known := make(map[string]uint32, len(previous))
+	for _, f := range previous {
+		if f.Selectable && f.CountKnown {
+			known[f.Name] = f.Unseen
+		}
+	}
+	// The worker may still be persisting its original directory snapshot.
+	next := slices.Clone(incoming)
+	for i, f := range next {
+		if n, ok := known[f.Name]; ok && f.Selectable && !f.CountKnown {
+			next[i].Unseen, next[i].CountKnown = n, true
+		}
+	}
+	return next
+}
+
+func (a *app) applyUnread(ac mc.Account, counts map[string]uint32) {
+	fs := slices.Clone(a.directories[ac.ID])
+	changed := false
+	for i, f := range fs {
+		if n, ok := counts[f.Name]; ok && f.Selectable && (!f.CountKnown || f.Unseen != n) {
+			fs[i].Unseen = n
+			fs[i].CountKnown = true
+			changed = true
+		}
+	}
+	if changed {
+		a.applyFolders(ac, fs)
+	}
 }
 
 func (a *app) applyFolders(ac mc.Account, folders []mc.Folder) {

@@ -90,8 +90,8 @@ type SyncSettings struct {
 
 const (
 	DefaultInboxIdleSafetySeconds    = 15 * 60
-	DefaultInboxPollSeconds          = 3 * 60
-	DefaultSelectedFolderSeconds     = 3 * 60
+	DefaultInboxPollSeconds          = 60
+	DefaultSelectedFolderSeconds     = 60
 	DefaultOtherFolderSeconds        = 15 * 60
 	DefaultFolderListSeconds         = 15 * 60
 	DefaultIdleWaitSeconds           = 20 * 60

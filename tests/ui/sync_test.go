@@ -584,8 +584,8 @@ func TestFolderRefreshCoalescesWhileInFlight(t *testing.T) {
 	env.tt.Advance(200 * time.Millisecond)
 	spinner, ok := env.tt.AccessByRole(ui.RoleProgress, "正在刷新邮件…")
 	newList, _ := env.tt.Find("邮件列表")
-	if ok || newList != list || !env.tt.HasText("One") {
-		t.Fatal("refresh must keep existing rows in place without progress UI", env.tt.Texts(), spinner)
+	if !ok || newList.Y <= list.Y || !env.tt.HasText("One") {
+		t.Fatal("refresh should push existing rows below the progress indicator", env.tt.Texts(), spinner)
 	}
 	for range 3 {
 		env.tt.KeyPress(ui.Ctrl, ui.KeyR)
@@ -597,6 +597,10 @@ func TestFolderRefreshCoalescesWhileInFlight(t *testing.T) {
 		return len(b.Items) == 2 && b.Items[0].Subject == "New" &&
 			env.app.Snapshot().Status == "同步完成" && env.srv.IdleCount() > 0 && !env.tt.HasText("正在刷新邮件…")
 	})
+	env.tt.Advance(time.Second)
+	if restored, _ := env.tt.Find("邮件列表"); restored != list {
+		t.Fatal("list did not return after refresh", list, restored)
+	}
 	// The in-flight pass plus at most one trailing forced pass. Four rapid
 	// refresh clicks must not queue four separate network passes.
 	if examines := env.srv.CommandCount("EXAMINE"); examines > 2 {
@@ -1217,4 +1221,62 @@ func TestGmailEmptyViewsDoNotStaySyncing(t *testing.T) {
 		}
 	}
 	assertNoCommands(t, env.srv, "EXAMINE", "FETCH", "UID FETCH", "UID SEARCH")
+}
+
+func TestSidebarUnreadBeyondFirstPage(t *testing.T) {
+	for _, listStatus := range []bool{false, true} {
+		t.Run(fmt.Sprint("LIST-STATUS=", listStatus), func(t *testing.T) {
+			caps := []string{"IMAP4rev1"}
+			if listStatus {
+				caps = append(caps, "LIST-STATUS")
+			}
+			msgs := map[string][]imapmock.Message{"Empty": nil}
+			for folder, n := range map[string]int{"INBOX": 105, "Archive": 7} {
+				for i := range n {
+					msgs[folder] = append(msgs[folder], imapmock.NewMessage(fmt.Sprintf("%s mail %d", folder, i), "Sample body"))
+				}
+			}
+			env := newSyncEnv(t, caps, false, false, msgs, mockPolicy())
+			uitest.Wait(t, env.tt, "server counts before opening archive", func() bool {
+				b := env.app.Snapshot().Box
+				return len(b.Items) == 100 && b.More && env.tt.HasExactText("105") && env.tt.HasExactText("7") && !env.tt.HasExactText("0")
+			})
+			if listStatus && env.srv.CommandCount("STATUS") != 0 {
+				t.Fatal("duplicate STATUS", env.srv.Commands())
+			}
+			if countCommands(env.srv, "EXAMINE", "ARCHIVE") != 0 {
+				t.Fatal("unread counts opened the folder")
+			}
+			if err := env.tt.Click("INBOX mail 104"); err != nil {
+				t.Fatal(err, env.tt.Texts())
+			}
+			uitest.Wait(t, env.tt, "read updates count", func() bool {
+				return env.tt.HasExactText("104") && !env.tt.HasExactText("105") && env.tt.HasExactText("7")
+			})
+		})
+	}
+}
+
+func TestSidebarSyncModeAndLastSuccess(t *testing.T) {
+	for _, mode := range []string{"IMAP IDLE", "IMAP 轮询"} {
+		t.Run(mode, func(t *testing.T) {
+			caps := []string{"IMAP4rev1"}
+			if mode == "IMAP IDLE" {
+				caps = append(caps, "IDLE")
+			}
+			env := newSyncEnv(t, caps, false, false, map[string][]imapmock.Message{"INBOX": {imapmock.NewMessage("hello", "body")}}, mockPolicy())
+			uitest.Wait(t, env.tt, "sync mode and time", func() bool {
+				account, ok := env.tt.AccessByRole(ui.RoleButton, "Mock")
+				if ok && strings.Contains(account.Description, mode) {
+					for _, line := range strings.Split(account.Description, "\n") {
+						if timestamp, ok := strings.CutPrefix(line, "上次同步成功："); ok {
+							_, err := time.Parse("2006-01-02 15:04:05", timestamp)
+							return err == nil && !env.tt.HasText(mode) && !env.tt.HasText(timestamp)
+						}
+					}
+				}
+				return false
+			})
+		})
+	}
 }

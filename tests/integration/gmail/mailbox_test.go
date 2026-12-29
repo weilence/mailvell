@@ -238,7 +238,13 @@ func TestCoordinatorStartsWithoutIMAP(t *testing.T) {
 			fmt.Fprint(w, `{"labels":[{"id":"INBOX","type":"system"}]}`)
 		case "/gmail/v1/users/me/profile":
 			fmt.Fprint(w, `{"emailAddress":"test@example.org","historyId":"first"}`)
+		case "/gmail/v1/users/me/labels/INBOX":
+			fmt.Fprint(w, `{"messagesUnread":0}`)
 		case "/gmail/v1/users/me/messages":
+			if r.URL.Query().Get("labelIds") == "UNREAD" {
+				fmt.Fprint(w, "{}")
+				return
+			}
 			if r.URL.Query().Get("labelIds") != "INBOX" {
 				t.Error("wrong folder")
 			}
@@ -477,7 +483,13 @@ func TestAccountHistoryProjectsLabelsAndReusesMetadata(t *testing.T) {
 			fmt.Fprint(w, `{"labels":[{"id":"INBOX","type":"system"}]}`)
 		case "profile":
 			fmt.Fprint(w, `{"emailAddress":"test@example.org","historyId":"1"}`)
+		case "labels/INBOX":
+			fmt.Fprint(w, `{"messagesUnread":5}`)
 		case "messages":
+			if q.Get("labelIds") == "UNREAD" {
+				fmt.Fprint(w, "{}")
+				return
+			}
 			lists.Add(1)
 			if q.Get("labelIds") == "SENT" {
 				fmt.Fprint(w, `{"messages":[{"id":"sent-elsewhere"}]}`)
@@ -583,5 +595,36 @@ func TestAccountHistoryProjectsLabelsAndReusesMetadata(t *testing.T) {
 	inbox, err := db.LoadFolder(ctx, a, "INBOX")
 	if err != nil || len(inbox.Items) != 0 {
 		t.Fatal(inbox, err)
+	}
+}
+
+func TestGmailUnreadCounts(t *testing.T) {
+	c, a := mailbox(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me/") {
+		case "labels/INBOX":
+			fmt.Fprint(w, `{"messagesUnread":142,"threadsUnread":10}`)
+		case "labels/Label_2":
+			fmt.Fprint(w, `{"messagesUnread":0}`)
+		case "labels/Label_3":
+			w.WriteHeader(404)
+		case "messages":
+			if q.Get("labelIds") != "UNREAD" || q.Get("includeSpamTrash") == "true" {
+				t.Error(q)
+			}
+			if q.Get("pageToken") == "" {
+				fmt.Fprint(w, `{"messages":[{"id":"a"}],"resultSizeEstimate":200,"nextPageToken":"two"}`)
+			} else {
+				fmt.Fprint(w, `{"messages":[{"id":"b"},{"id":"c"}]}`)
+			}
+		default:
+			t.Error(r.URL.Path)
+			w.WriteHeader(500)
+		}
+	})
+	counts := c.Backend(a).(mc.UnreadSession).UnreadCounts(t.Context(), []string{"INBOX", "ALL", "Label_2", "Label_3"})
+	_, zero := counts["Label_2"]
+	if counts["INBOX"] != 142 || counts["ALL"] != 3 || !zero || len(counts) != 3 {
+		t.Fatal(counts)
 	}
 }

@@ -282,8 +282,14 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 					a.Message.Set(&cp)
 				}
 			}
+			before := s
+			if at >= 0 {
+				before = next.Items[at]
+			}
 			switch action {
 			case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
+				s.SetLabel(target, action == mailcache.ActionAddLabel)
+				boxChanged = next.AdjustUnread(before, s, b.Folder)
 				if action == mailcache.ActionRemoveLabel && target == b.Folder {
 					if at >= 0 {
 						next.Items = append([]mc.Summary(nil), next.Items...)
@@ -298,19 +304,14 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 					}
 					break
 				}
-				s.SetLabel(target, action == mailcache.ActionAddLabel)
 				publishLabels()
 			case mailcache.ActionSeen:
+				s.Seen = seen
+				boxChanged = next.AdjustUnread(before, s, b.Folder)
 				if at >= 0 {
 					next.Items = append([]mc.Summary(nil), next.Items...)
-					if next.Items[at].Seen != seen {
-						if seen {
-							next.AdjustUnread(next.Folder, -1)
-						} else {
-							next.AdjustUnread(next.Folder, 1)
-						}
-						next.Items[at].Seen = seen
-					}
+					next.Items[at].Seen = seen
+
 					boxChanged = true
 				}
 				a.searchSetSeen(k, seen)
@@ -321,7 +322,9 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 					a.Message.Set(&cp)
 				}
 			case mailcache.ActionMove:
-				if s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == mc.Gmail && s.ApplyGmailMove(b.Folder, target) {
+				stays := s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == mc.Gmail && s.ApplyGmailMove(b.Folder, target)
+				boxChanged = next.AdjustUnread(before, s, target)
+				if stays {
 					publishLabels()
 					break
 				}
@@ -330,10 +333,6 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 				delete(a.cache, [2]string{next.Account.ID, target})
 				if at >= 0 {
 					next.Items = append([]mc.Summary(nil), next.Items...)
-					if !next.Items[at].Seen {
-						next.AdjustUnread(next.Folder, -1)
-						next.AdjustUnread(target, 1)
-					}
 					next.Items = append(next.Items[:at], next.Items[at+1:]...)
 					boxChanged = true
 				}

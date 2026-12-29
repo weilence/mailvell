@@ -46,15 +46,42 @@ func (b Mailbox) Find(k Key) int {
 	return -1
 }
 
-func (b *Mailbox) AdjustUnread(folder string, delta int) {
+// Count unread messages in every affected view, including other Gmail
+// labels on the same message. Parent folders do not aggregate children.
+func (b *Mailbox) AdjustUnread(before, after mc.Summary, dest string) bool {
+	membership := func(s mc.Summary, folder string) []string {
+		if s.Seen {
+			return nil
+		}
+		if s.IMAP != nil {
+			return s.IMAP.Views
+		}
+		if b.Account.Protocol() == mc.Gmail {
+			return s.GmailFolders()
+		}
+		return []string{folder}
+	}
+	old, current := membership(before, b.Folder), membership(after, dest)
+	changed := false
 	for i, f := range b.Folders {
-		if f.Name != folder || !f.CountKnown {
+		if !f.CountKnown {
 			continue
 		}
-		b.Folders = slices.Clone(b.Folders)
-		b.Folders[i].Unseen = uint32(max(0, int(f.Unseen)+delta))
-		return
+		was, now := slices.Contains(old, f.Name), slices.Contains(current, f.Name)
+		if was == now {
+			continue
+		}
+		if !changed {
+			b.Folders = slices.Clone(b.Folders)
+			changed = true
+		}
+		if now {
+			b.Folders[i].Unseen++
+		} else if f.Unseen > 0 {
+			b.Folders[i].Unseen--
+		}
 	}
+	return changed
 }
 
 // SearchView is the list shown while a query is active. Mailbox.Items stays

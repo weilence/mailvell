@@ -106,6 +106,7 @@ func TestMessageListRefreshOnScroll(t *testing.T) {
 			t.Fatal("unexpected pagination")
 		}
 		refreshes++
+		state.RefreshRequest.Set(uint64(refreshes))
 	}})
 	tt := ui.NewTester(func() { v.messageList(v.threadGroups(), nil) }, 360, 600)
 	list, ok := tt.Find("邮件列表")
@@ -123,14 +124,59 @@ func TestMessageListRefreshOnScroll(t *testing.T) {
 	if refreshes != 0 || state.ListScroll.Y() != 0 {
 		t.Fatal("reaching the top", refreshes, state.ListScroll.Y())
 	}
-	for range 3 {
-		tt.SendScroll(at, ui.ScrollEvent{DY: -20, Precise: true, Phase: ui.ScrollMoved})
+	move := func(dy float32) float32 {
+		tt.SendScroll(at, ui.ScrollEvent{DY: dy, Precise: true, Phase: ui.ScrollMoved})
+		tt.Frame()
+		rect, _ := tt.Find("邮件列表")
+		return rect.Y - list.Y
 	}
+	first := move(-30)
+	second := move(-30)
+	if first <= 0 || second <= first || second-first >= first || refreshes != 0 || !tt.HasExactText("松开刷新") {
+		t.Fatal("pull resistance or premature refresh", first, second, refreshes, tt.Texts())
+	}
+	if move(30) != first || !tt.HasExactText("下拉刷新") {
+		t.Fatal("reversing pull", tt.Texts())
+	}
+	tt.SendScroll(at, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+	tt.Advance(time.Second)
+	if rect, _ := tt.Find("邮件列表"); rect != list || refreshes != 0 {
+		t.Fatal("short pull must retract", rect, list, refreshes)
+	}
+	pull := func() {
+		tt.SendScroll(at, ui.ScrollEvent{Precise: true, Phase: ui.ScrollBegan})
+		move(-90)
+		if refreshes != 0 {
+			t.Fatal("refresh before release")
+		}
+	}
+	pull()
+	tt.SendScroll(at, ui.ScrollEvent{Precise: true, Phase: ui.ScrollCanceled})
+	tt.Advance(time.Second)
+	if rect, _ := tt.Find("邮件列表"); rect != list || refreshes != 0 {
+		t.Fatal("cancel must retract", rect, list, refreshes)
+	}
+	pull()
 	tt.SendScroll(at, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
 	tt.SendScroll(at, ui.ScrollEvent{DY: -30, Precise: true, Momentum: true})
 	if refreshes != 1 {
 		t.Fatal("expected one refresh for the touchpad gesture", refreshes)
 	}
+	tt.Frame()
+	if !tt.HasExactText("正在刷新邮件…") {
+		t.Fatal(tt.Texts())
+	}
+	tt.SendScroll(at, ui.ScrollEvent{DY: -20, Precise: true, Phase: ui.ScrollBegan})
+	if refreshes != 1 {
+		t.Fatal("duplicate refresh while loading")
+	}
+	tt.Advance(180 * time.Millisecond)
+	tt.SendScroll(at, ui.ScrollEvent{DY: 60, Precise: true})
+	if state.ListScroll.Y() <= 0 {
+		t.Fatal("refresh blocked list scrolling")
+	}
+	state.ListScroll.ScrollTo(0, 0)
+	state.RefreshRequest.Set(0)
 	state.Search.Set(&SearchView{})
 	tt.Frame()
 	tt.Scroll(at, 0, -40)
@@ -150,7 +196,7 @@ func TestMessageListRefreshOnScroll(t *testing.T) {
 	}
 }
 
-func TestRefreshKeepsListInPlace(t *testing.T) {
+func TestRefreshPushesListAndSpringsBack(t *testing.T) {
 	box := &Mailbox{
 		Account: mc.Account{ID: "test"}, Folder: "INBOX",
 		Items: []mc.Summary{{UID: 1, Subject: "已加载邮件"}},
@@ -175,16 +221,31 @@ func TestRefreshKeepsListInPlace(t *testing.T) {
 			before := list()
 			tt.Scroll(before.Center(), 0, -40)
 			tt.Advance(80 * time.Millisecond)
-			if state.RefreshRequest.Peek() == 0 || list() != before {
-				t.Fatal("refresh did not start in place", tt.Texts())
+			if state.RefreshRequest.Peek() == 0 || list().Y <= before.Y || !tt.HasExactText("正在刷新邮件…") {
+				t.Fatal("refresh did not push list down", before, list(), tt.Texts())
 			}
-			tt.Advance(120 * time.Millisecond)
-			if list() != before || tt.HasExactText("正在刷新邮件…") {
-				t.Fatal("refresh moved list", tt.Texts())
+			if !reducedMotion {
+				state.RefreshRequest.Set(0)
+				tt.Frame()
+				tt.Advance(90 * time.Millisecond)
+				if list().Y <= before.Y {
+					t.Fatal("fast response cut off the reveal")
+				}
+				state.RefreshRequest.Set(2)
+				tt.Frame()
+			}
+			tt.Advance(time.Second)
+			badge, ok := tt.Find("刷新提示")
+			if !ok || badge.Y != before.Y || badge.Y+badge.H != list().Y || list().Y-before.Y != refreshHeight || list().Y+list().H != before.Y+before.H {
+				t.Fatal("expected refresh header above the displaced list", before, badge, list())
 			}
 			state.RefreshRequest.Set(0)
 			tt.Frame()
-			tt.Advance(160 * time.Millisecond)
+			tt.Advance(80 * time.Millisecond)
+			if !reducedMotion && (list().Y <= before.Y || list().Y >= before.Y+refreshHeight) {
+				t.Fatal("missing spring return", list(), before)
+			}
+			tt.Advance(time.Second)
 			if list() != before || tt.HasExactText("正在刷新邮件…") || !tt.HasExactText("已加载邮件") {
 				t.Fatal(before, list(), tt.Texts())
 			}
@@ -249,6 +310,36 @@ func TestCompactSidebarRowsKeepTheirBackgroundOnHover(t *testing.T) {
 	tt.Frame()
 	if bounds("Projects").H < projects.H {
 		t.Fatal("large text must fit the row")
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestSidebarOnlyCallsAttentionToFailures(t *testing.T) {
+	active := mc.Account{ID: "one", Name: "工作"}
+	other := mc.Account{ID: "two", Name: "个人", Grant: mailauth.Grant{ID: "grant", Provider: mailauth.Google}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{active, other}}, &Mailbox{Account: active, Folder: "INBOX"})
+	var opened string
+	v := NewView(state, Actions{OpenAccounts: func(id string) { opened = id }})
+	tt := ui.NewTester(v.sidebar, 216, 700)
+	defer tt.Close()
+	status := state.AccountStatus(other)
+	status.Set(SyncStatus{Failed: true})
+	tt.Frame()
+	if !tt.HasExactText("同步异常") || tt.HasText("授权失效") {
+		t.Fatal(tt.Texts())
+	}
+	state.ExpiredGrants.Add(other.Grant.ID)
+	tt.Frame()
+	if err := tt.Click("授权失效，重新授权"); err != nil || opened != other.ID {
+		t.Fatal(err, opened, tt.Texts())
+	}
+	state.ExpiredGrants.Delete(other.Grant.ID)
+	status.Set(SyncStatus{Mode: "IMAP IDLE", LastCheck: time.Now()})
+	tt.Frame()
+	if tt.HasText("授权失效") || tt.HasText("同步异常") || tt.HasText("IMAP IDLE") {
+		t.Fatal(tt.Texts())
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())

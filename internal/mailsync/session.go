@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/weilence/mailvell/internal/mailcache"
@@ -14,8 +15,13 @@ func (w *accountSyncWorker) newSession(ac mc.Account) error {
 	if w.coord == nil || w.coord.client == nil {
 		return errors.New("邮件客户端不可用")
 	}
-	session, err := w.coord.client().Backend(ac).Open(w.ctx)
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.mu.Lock()
+	w.sessionCancel = cancel
+	w.mu.Unlock()
+	session, err := w.coord.client().Backend(ac).Open(ctx)
 	if err != nil {
+		w.dropSession()
 		return err
 	}
 	w.session = session
@@ -29,6 +35,12 @@ func (w *accountSyncWorker) newSession(ac mc.Account) error {
 }
 
 func (w *accountSyncWorker) dropSession() {
+	w.mu.Lock()
+	if w.sessionCancel != nil {
+		w.sessionCancel()
+		w.sessionCancel = nil
+	}
+	w.mu.Unlock()
 	if w.session != nil {
 		_ = w.session.Close()
 		w.session = nil
@@ -133,7 +145,14 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 		w.coord.emit(FolderErrorEvent{Account: ac, Folder: folder, Err: err, LoadMore: req.more, RefreshID: req.refreshID, FolderListErr: folderListErr})
 		return
 	}
-	w.recordSuccess(folder, at)
+	if !update.more {
+		// The complete folder snapshot supplies its own unread total.
+		w.unreadPending = slices.DeleteFunc(w.unreadPending, func(f string) bool { return f == folder })
+	}
+	if !req.more {
+		w.lastCheck = at
+		w.recordSuccess(folder, at)
+	}
 	w.setLoaded(folder, len(update.items))
 	w.coord.emit(FolderUpdateEvent{
 		Account: ac, Folder: folder, Items: update.items, More: update.more, LoadMore: req.more, RefreshID: req.refreshID, FolderListErr: folderListErr,
@@ -211,6 +230,12 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) e
 	if combined {
 		w.reconcileFolderStatuses(ctx, ac, statuses, now)
 	}
+	w.unreadPending = nil
+	for _, f := range folders {
+		if f.Selectable && !f.CountKnown {
+			w.unreadPending = append(w.unreadPending, f.Name)
+		}
+	}
 	w.coord.emit(FoldersEvent{Account: ac, Folders: folders})
 	if cache := w.cache(); cache != nil {
 		if err = cache.SaveFolders(ctx, ac, folders); err != nil {
@@ -283,6 +308,51 @@ func (w *accountSyncWorker) refreshFoldersOnly() {
 		}
 	}
 	if err := w.refreshFolders(jobCtx, ac); err != nil && !IsCacheError(err) {
+		w.dropSession()
+	}
+}
+
+// Fill missing counts after the initial mail page. Yield to interactive
+// work between batches and keep count failures separate from mail sync.
+func (w *accountSyncWorker) refreshUnread() {
+	ac, ok := w.currentAccount()
+	reader, supported := w.session.(mc.UnreadSession)
+	if !ok || !supported {
+		w.unreadPending = nil
+		return
+	}
+	n := min(4, len(w.unreadPending))
+	batch := w.unreadPending[:n]
+	w.unreadPending = w.unreadPending[n:]
+	ctx, cancel := context.WithTimeout(w.ctx, w.policyNow().JobTimeout)
+	defer cancel()
+	// A large All Mail count may span multiple API pages. Let an explicit
+	// navigation or refresh interrupt HTTP reads without closing IMAP.
+	if ac.Protocol() == mc.Gmail {
+		w.mu.Lock()
+		w.unreadCancel = cancel
+		if len(w.requests) > 0 {
+			cancel()
+		}
+		w.mu.Unlock()
+	}
+	counts := reader.UnreadCounts(ctx, batch)
+	if ac.Protocol() == mc.Gmail {
+		w.mu.Lock()
+		w.unreadCancel = nil
+		w.mu.Unlock()
+		if ctx.Err() == context.Canceled {
+			for _, f := range batch {
+				if _, ok := counts[f]; !ok {
+					w.unreadPending = append(w.unreadPending, f)
+				}
+			}
+		}
+	}
+	if len(counts) > 0 {
+		w.coord.emit(UnreadEvent{Account: ac, Counts: counts})
+	}
+	if ctx.Err() != nil && ac.Protocol() == mc.IMAP {
 		w.dropSession()
 	}
 }
