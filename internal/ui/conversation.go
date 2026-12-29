@@ -62,7 +62,7 @@ func (v *View) conversationHeader(rows *ui.Memo[[]Row], c *conversation) {
 			}
 			return "\u3000" // Reserve the title line under the empty-state cover.
 		}
-		ui.Text(subject).Label("邮件主题").Style(v.heading(), grow, s.MaxLines(1)).Tooltip(subject).Selectable()
+		ui.Text(subject).Label("邮件主题").Style(v.heading(), grow, s.LineHeight(1.5), s.MaxLines(1)).Tooltip(subject).Selectable()
 	})
 }
 

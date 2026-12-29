@@ -137,8 +137,8 @@ func run() {
 </form>
 <p id=hero class=brand style="padding:7px">Synthetic</p>
 <img id=cid src="cid:logo">
-<img id=a src="HOST/a">
-<img id=b src="HOST/b">
+<img id=a width=3 height=2 src="HOST/a">
+<img id=b width=3 height=2 src="HOST/b">
 <img id=local src="LOCAL_FILE" srcset="LOCAL_FILE 1x">
 <a target=_blank href="HOST/link">link</a>
 </body>
@@ -153,7 +153,6 @@ func run() {
 	state := view.NewState(&cfg, box)
 	state.Chosen.Set(box.Key(item))
 	state.Message.Set(&mc.Message{Summary: item, Body: "Plain fallback", HTML: raw, InlineImages: map[string][]byte{"logo": pic.Bytes()}})
-	var win *mygo.Window
 	type mounted struct {
 		web  *mygo.WebView
 		host *ui.Context
@@ -181,13 +180,17 @@ func run() {
 			}
 		}
 	}, CacheAvailable: func() bool { return true }, NewReaderView: func(p mc.ImageProxySettings) (*mygo.WebView, error) {
-		web, e := mailhtml.NewView(win, p)
+		web, e := mailhtml.NewView(p)
 		check(e == nil, "create", e)
 		created <- mounted{web, ui.Current()}
 		return web, e
 	}})
 	mygo.App.WhenReady(func() {
-		win = mygo.NewWindow(mygo.WindowOptions{Title: "Synthetic reader", Width: 1100, Height: 720, Hidden: true, Content: ui.View(v.Root)})
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "Synthetic reader", Width: 1100, Height: 720, Hidden: true, Frameless: view.CustomTitleBar, Content: ui.View(v.Root)})
+		if view.CustomTitleBar {
+			view.HideWindowBorder(win.NativeHandle())
+		}
+
 		go func() {
 			time.AfterFunc(35*time.Second, func() { check(false, "smoke timeout") })
 			// Hidden windows need a frame to place the native WebView. Discard
@@ -198,6 +201,7 @@ func run() {
 				time.Sleep(120 * time.Millisecond)
 			}
 			m := <-created
+			check(m.web.Window() == win, "wrong reader window")
 			eval := func(code string) (any, error) {
 				return m.web.Page().Eval("(() => {const f=document.querySelector('iframe');if(!f || !f.contentDocument)return false;const documentBody=f.contentDocument;return ((document,window,getComputedStyle)=>(" + code + "))(documentBody,f.contentWindow,f.contentWindow.getComputedStyle.bind(f.contentWindow))})()")
 			}

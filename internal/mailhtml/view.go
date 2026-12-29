@@ -1,6 +1,7 @@
 package mailhtml
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -28,7 +29,13 @@ func ExitAfterRun() {
 // sandboxed message further restricts image access through its own CSP.
 // Windows WebView2 does not intercept WebSockets. The leading CSP also
 // denies scripts and all connection APIs.
-func NewView(win *mygo.Window, proxy mc.ImageProxySettings) (*mygo.WebView, error) {
+func NewView(proxy mc.ImageProxySettings) (*mygo.WebView, error) {
+	// NativeHandle can trigger the first frame before the window factory
+	// returns. Resolve the owner from the view being built, even on that frame.
+	win := mygo.CurrentWindow()
+	if win == nil {
+		return nil, errors.New("native HTML preview is unavailable")
+	}
 	opts := mygo.SessionOptions{Ephemeral: true}
 	id := "mailvell-local"
 	rules := `[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},

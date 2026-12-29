@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mailhtml"
 )
 
 func TestReaderLayoutPreview(t *testing.T) {
@@ -275,6 +276,25 @@ func TestMailListScrollbarGutter(t *testing.T) {
 	row, found := tt.AccessNamed("sender@example.org Message 1")
 	if !ok || !found || row.Bounds.W <= 0 || row.Bounds.X+row.Bounds.W > list.X+list.W-mailScrollbarGutter+1 {
 		t.Fatal("mail list rows should clear the scrollbar track", list, row.Bounds, tt.Texts())
+	}
+}
+
+func TestHTMLReaderWithoutNativeWindow(t *testing.T) {
+	ac := mc.Account{ID: "test", Email: "owner@example.org"}
+	row := mc.Summary{UID: 1, Validity: 1, Subject: "HTML", Seen: true}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{row}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	state.Chosen.Set(box.Key(row))
+	state.Message.Set(&mc.Message{Summary: row, Body: "Plain fallback", HTML: "<b>Rich</b>"})
+	v := NewView(state, Actions{NewReaderView: mailhtml.NewView})
+	tt := ui.NewTester(v.Root, 1280, 820)
+	defer tt.Close()
+	tt.Frame()
+	if !tt.HasText("Plain fallback") || !tt.HasText("HTML 预览不可用，显示纯文本") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }
 

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/mailhtml"
 )
 
 // selectionChanged loads the chosen mail. Read and navigation stay in the
@@ -53,13 +51,6 @@ func (a *app) saveFile(f mc.Attachment) {
 		}
 		return nil, os.WriteFile(path, f.Data, 0600)
 	})
-}
-
-func (a *app) newReaderView(proxy mc.ImageProxySettings) (*mygo.WebView, error) {
-	if a.mainWin == nil || a.mainWin.raw() == nil {
-		return nil, errors.New("native HTML preview is unavailable")
-	}
-	return mailhtml.NewView(a.mainWin.raw(), proxy)
 }
 
 // Saving a decision must survive navigation without interrupting active reads.

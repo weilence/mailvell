@@ -12,6 +12,7 @@ import (
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mailhtml"
 	"github.com/weilence/mailvell/internal/mailsync"
 	"github.com/weilence/mailvell/internal/outbox"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -133,7 +134,7 @@ func (a *app) actions() view.Actions {
 		RetryArchive:     a.retryArchive,
 		SaveAttachment:   a.saveFile,
 		CopyMIME:         a.copyMIME,
-		NewReaderView:    a.newReaderView,
+		NewReaderView:    mailhtml.NewView,
 		SetImageSender:   a.setImageSender,
 		GrantImages:      a.grantImages,
 		SaveImageProxy:   a.saveImageProxy,
