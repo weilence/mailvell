@@ -12,6 +12,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
@@ -66,16 +67,16 @@ func TestExplicitSeenAndMove(t *testing.T) {
 	current := items[1]
 	bad := current
 	bad.Validity++
-	if err = c.SetSeen(ctx, a, "INBOX", bad, false); !errors.Is(err, mailcore.ErrMailboxChanged) || !mailcore.IsPermanent(err) {
+	if err = c.SetSeen(ctx, a, "INBOX", bad, false); !errors.Is(err, protocol.ErrMailboxChanged) || !protocol.IsPermanent(err) {
 		t.Fatalf("stale UIDVALIDITY must be permanent: %v", err)
 	}
-	if err = c.Move(ctx, a, "INBOX", bad, "Archive"); !errors.Is(err, mailcore.ErrMailboxChanged) || !mailcore.IsPermanent(err) {
+	if err = c.Move(ctx, a, "INBOX", bad, "Archive"); !errors.Is(err, protocol.ErrMailboxChanged) || !protocol.IsPermanent(err) {
 		t.Fatalf("stale move validity must be permanent: %v", err)
 	}
-	if err = c.Move(ctx, a, "INBOX", current, "NoSuchFolder"); !errors.Is(err, mailcore.ErrFolderMissing) || !mailcore.IsPermanent(err) {
+	if err = c.Move(ctx, a, "INBOX", current, "NoSuchFolder"); !errors.Is(err, protocol.ErrFolderMissing) || !protocol.IsPermanent(err) {
 		t.Fatalf("missing destination must be permanent: %v", err)
 	}
-	if err = c.Move(ctx, a, "INBOX", current, "INBOX"); !errors.Is(err, mailcore.ErrInvalidTarget) || !mailcore.IsPermanent(err) {
+	if err = c.Move(ctx, a, "INBOX", current, "INBOX"); !errors.Is(err, protocol.ErrInvalidTarget) || !protocol.IsPermanent(err) {
 		t.Fatalf("same-folder move must be permanent: %v", err)
 	}
 	// Missing source UIDs complete without side effects: this covers a retry
@@ -123,7 +124,7 @@ func TestMoveUnsupportedAndFallback(t *testing.T) {
 			t.Fatal(items, err)
 		}
 		err = c.Move(t.Context(), a, "INBOX", items[0], "Archive")
-		if !errors.Is(err, mailcore.ErrUnsupportedMove) || !mailcore.IsPermanent(err) {
+		if !errors.Is(err, protocol.ErrUnsupportedMove) || !protocol.IsPermanent(err) {
 			t.Fatalf("missing MOVE and UIDPLUS must be permanent: %v", err)
 		}
 		inbox, err := c.List(t.Context(), a, "INBOX", 0, 10)

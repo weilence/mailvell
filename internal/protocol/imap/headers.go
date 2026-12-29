@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"github.com/emersion/go-imap/v2"

@@ -6,7 +6,8 @@ import (
 
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
+
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -118,7 +119,7 @@ func (a *app) searchChanged(raw string) {
 // Only this explicit action sends a user query to the provider.
 func (a *app) searchRemote(raw string) {
 	b := *a.Box.Peek()
-	provider, ok := a.client.Backend(b.Account).(mc.RemoteSearcher)
+	provider, ok := a.client.Backend(b.Account).(protocol.RemoteSearcher)
 	if !ok || a.Win == nil || strings.TrimSpace(raw) == "" {
 		return
 	}

@@ -6,7 +6,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 func TestGmailOneRowAcrossViewsAndHistoryReset(t *testing.T) {
@@ -41,7 +41,7 @@ func TestGmailOneRowAcrossViewsAndHistoryReset(t *testing.T) {
 	for _, label := range []string{"SPAM", "TRASH"} {
 		changed := s
 		changed.Labels += " " + label
-		must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 1, Cursor: "2", Added: []mail.Summary{changed}}))
+		must(t, c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{Validity: 1, Cursor: "2", Added: []mail.Summary{changed}}))
 		check("ALL", 0)
 		check("INBOX", 0)
 		check("Label_1", 0)
@@ -56,7 +56,7 @@ func TestGmailOneRowAcrossViewsAndHistoryReset(t *testing.T) {
 	}
 	check("ALL", 1)
 	check("TRASH", 0)
-	must(t, c.ApplySync(ctx, a, "ALL", mc.SyncChanges{Validity: 1, Cursor: "4", Removed: []mail.LocalID{s.UID}}))
+	must(t, c.ApplySync(ctx, a, "ALL", protocol.SyncChanges{Validity: 1, Cursor: "4", Removed: []mail.LocalID{s.UID}}))
 	check("ALL", 0)
 	check("INBOX", 0)
 	must(t, c.db.QueryRow("SELECT count(*) FROM gmail_labels").Scan(&count))

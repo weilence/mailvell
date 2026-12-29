@@ -12,7 +12,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 const (
@@ -48,7 +48,7 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder 
 	switch action {
 	case ActionAddLabel, ActionRemoveLabel:
 		if a.Protocol() == account.IMAP || target == "" || strings.ContainsAny(target, " \r\n\t") {
-			return Operation{}, mc.ErrInvalidTarget
+			return Operation{}, protocol.ErrInvalidTarget
 		}
 	case ActionSeen:
 		seen, err := strconv.ParseBool(target)
@@ -78,7 +78,7 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder 
 	}
 	if s.IMAP != nil {
 		if s.RemoteID == "" {
-			return Operation{}, mc.ErrInvalidTarget
+			return Operation{}, protocol.ErrInvalidTarget
 		}
 		op.IMAPRemote = s.RemoteID
 		if _, err = tx.ExecContext(ctx, "INSERT INTO gmail_imap_operations VALUES(?,?)", op.Seq, s.RemoteID); err != nil {

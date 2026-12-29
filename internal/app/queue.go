@@ -9,6 +9,8 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/protocol"
+
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -187,7 +189,7 @@ func (a *app) move(target key, dest, role string) {
 		return
 	}
 	if role != "" {
-		dest = mc.Special(b.Folders, role)
+		dest = protocol.Special(b.Folders, role)
 		if dest == "" {
 			a.setStatus(statusPlain, "未识别目标文件夹，请手动选择移动位置")
 			return

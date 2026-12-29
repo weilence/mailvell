@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
@@ -25,7 +25,7 @@ func capture(t *testing.T, tt *ui.Tester, name string) {
 	}
 }
 
-type fakeSecrets struct{ mc.SecretStore }
+type fakeSecrets struct{ account.SecretStore }
 
 func (fakeSecrets) Get(string) (string, error) { return "test", nil }
 

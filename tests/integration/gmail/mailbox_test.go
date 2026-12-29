@@ -17,6 +17,8 @@ import (
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/protocol"
+
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
 	"github.com/weilence/mailvell/internal/testutil"
@@ -138,19 +140,19 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 		t.Fatal("protocol collision")
 	}
 	folders, err := client.Folders(ctx, a)
-	if err != nil || len(folders) != 5 || folders[0].Name != "INBOX" || folders[3].Display != "News" || folders[3].Name != "Label_2" || folders[3].ParentID != folders[4].Name || folders[4].Display != "Team" || folders[4].Selectable || mc.Special(folders, "archive") != "ALL" {
+	if err != nil || len(folders) != 5 || folders[0].Name != "INBOX" || folders[3].Display != "News" || folders[3].Name != "Label_2" || folders[3].ParentID != folders[4].Name || folders[4].Display != "Team" || folders[4].Selectable || protocol.Special(folders, "archive") != "ALL" {
 		t.Fatal(folders, err)
 	}
 	session, err := client.Backend(a).Open(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := session.Page(ctx, "INBOX", mc.PageRequest{Limit: 1})
+	first, err := session.Page(ctx, "INBOX", protocol.PageRequest{Limit: 1})
 	if err != nil || len(first.Items) != 1 || first.Items[0].RemoteID != id || first.Items[0].RemoteThread != "same" || first.Items[0].Seen || first.Items[0].MessageID != "abc@example.org" {
 		t.Fatal(first, err)
 	}
 	s := first.Items[0]
-	store := func(p mc.FolderPage, first bool) {
+	store := func(p protocol.FolderPage, first bool) {
 		t.Helper()
 		if err := db.StorePage(ctx, a, "INBOX", mailcache.Page{Items: p.Items, More: p.More, Validity: p.Validity, Cursor: p.Cursor, NextPage: p.NextPage}, first); err != nil {
 			t.Fatal(err)
@@ -164,7 +166,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 	if err = db.PutBody(ctx, a, "INBOX", s, msg.Raw); err != nil {
 		t.Fatal(err)
 	}
-	hits, err := client.Backend(a).(mc.RemoteSearcher).Search(ctx, "Label_2", "from:team is:unread")
+	hits, err := client.Backend(a).(protocol.RemoteSearcher).Search(ctx, "Label_2", "from:team is:unread")
 	if err != nil || len(hits.Items) != 1 || hits.Items[0].UID != s.UID {
 		t.Fatal(hits, err)
 	}
@@ -184,7 +186,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	older, err := session.Page(ctx, "INBOX", mc.PageRequest{Offset: 1, Token: token})
+	older, err := session.Page(ctx, "INBOX", protocol.PageRequest{Offset: 1, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +412,7 @@ func TestProviderErrorDoesNotExposeDataOrAdvanceCursor(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "private") || delta.Cursor != "" || delta.Full {
 		t.Fatal(delta, err)
 	}
-	if err = db.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 1, Cursor: "next", Added: []mail.Summary{{Validity: 2}}}); err == nil {
+	if err = db.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{Validity: 1, Cursor: "next", Added: []mail.Summary{{Validity: 2}}}); err == nil {
 		t.Fatal("accepted invalid delta")
 	}
 	state, ok, err = db.State(ctx, a, "INBOX")
@@ -624,7 +626,7 @@ func TestGmailUnreadCounts(t *testing.T) {
 			w.WriteHeader(500)
 		}
 	})
-	counts := c.Backend(a).(mc.UnreadSession).UnreadCounts(t.Context(), []string{"INBOX", "ALL", "Label_2", "Label_3"})
+	counts := c.Backend(a).(protocol.UnreadSession).UnreadCounts(t.Context(), []string{"INBOX", "ALL", "Label_2", "Label_3"})
 	_, zero := counts["Label_2"]
 	if counts["INBOX"] != 142 || counts["ALL"] != 3 || !zero || len(counts) != 3 {
 		t.Fatal(counts)

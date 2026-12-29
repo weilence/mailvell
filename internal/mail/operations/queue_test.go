@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 func TestOperationTargetAcrossFolders(t *testing.T) {
@@ -35,12 +35,12 @@ func TestQueueFailureReasons(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&mc.PermanentError{Err: mc.ErrMailboxChanged}, "文件夹「INBOX」已更新（UIDVALIDITY 已变化），请刷新后重试"},
-		{&mc.PermanentError{Err: mc.ErrUnsupportedMove}, "服务器不支持安全移动（需要 MOVE 或 UIDPLUS）"},
-		{&mc.PermanentError{Err: mc.ErrFolderMissing}, "目标文件夹不存在：Archive"},
-		{&mc.PermanentError{Err: mc.ErrSourceFolderMissing}, "源文件夹不存在或已更名：INBOX"},
-		{&mc.PermanentError{Err: mc.ErrAuthFailed}, "登录失败，请检查账户设置和授权码"},
-		{&mc.PermanentError{Err: mc.ErrInvalidTarget}, "邮件标识或目标无效：invalid message target"},
+		{&protocol.PermanentError{Err: protocol.ErrMailboxChanged}, "文件夹「INBOX」已更新（UIDVALIDITY 已变化），请刷新后重试"},
+		{&protocol.PermanentError{Err: protocol.ErrUnsupportedMove}, "服务器不支持安全移动（需要 MOVE 或 UIDPLUS）"},
+		{&protocol.PermanentError{Err: protocol.ErrFolderMissing}, "目标文件夹不存在：Archive"},
+		{&protocol.PermanentError{Err: protocol.ErrSourceFolderMissing}, "源文件夹不存在或已更名：INBOX"},
+		{&protocol.PermanentError{Err: protocol.ErrAuthFailed}, "登录失败，请检查账户设置和授权码"},
+		{&protocol.PermanentError{Err: protocol.ErrInvalidTarget}, "邮件标识或目标无效：invalid message target"},
 		{errors.New("smtp unavailable"), "服务器拒绝操作 · smtp unavailable"},
 	}
 	for _, tc := range cases {

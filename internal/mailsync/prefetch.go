@@ -8,7 +8,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 // enqueuePrefetch schedules one low-priority 100-message / 25 MiB batch after
@@ -101,7 +101,7 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mail.Summary)
 	}
 	w.mu.Unlock()
 	w.coord.endPrefetch(runKey)
-	yielded := errors.Is(err, mc.ErrPrefetchYield)
+	yielded := errors.Is(err, protocol.ErrPrefetchYield)
 	canceled := ctx.Err() != nil || yielded
 	cancel()
 	if !canceled && err != nil && !IsCacheError(err) {
@@ -153,7 +153,7 @@ func (w *accountSyncWorker) prefetchShouldYield() bool {
 	if w.ctx.Err() != nil {
 		return true
 	}
-	if idle, ok := w.session.(mc.IdleSession); ok && idle.TakePendingEvent() {
+	if idle, ok := w.session.(protocol.IdleSession); ok && idle.TakePendingEvent() {
 		w.addRequest("INBOX", Request{Force: true, Priority: 3})
 		return true
 	}

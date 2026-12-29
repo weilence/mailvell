@@ -1,6 +1,8 @@
 package mailcore
 
 import (
+	smtpclient "github.com/weilence/mailvell/internal/protocol/smtp"
+
 	"context"
 	"errors"
 	"fmt"
@@ -9,15 +11,17 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/protocol"
+	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
 )
 
 // LOGIN can succeed even when the provider denies mailbox access.
 // EXAMINE opens the inbox read-only without fetching any messages.
 func (c Client) VerifyPreset(ctx context.Context, p account.Preset, secret string) error {
-	return c.verifyMailbox(ctx, p, login{secret: secret})
+	return c.verifyMailbox(ctx, p, protocol.Login{Secret: secret})
 }
 
-func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth login) error {
+func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth protocol.Login) error {
 	if err := p.Incoming.Validate(); err != nil {
 		return err
 	}
@@ -26,9 +30,9 @@ func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth login)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	im, err := c.loginIMAP(ctx, p.Incoming, auth, nil, false)
+	im, err := imapadapter.Client(c).Login(ctx, p.Incoming, auth, nil, false)
 	if err != nil {
-		if auth.oauth {
+		if auth.OAuth {
 			return fmt.Errorf("请确认登录账号与邮箱一致且已启用 IMAP · %w", err)
 		}
 		return fmt.Errorf("收信登录失败，请检查服务是否开启和授权码是否正确 · %w", err)
@@ -38,9 +42,9 @@ func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth login)
 	if err != nil {
 		return fmt.Errorf("已登录，但无法打开收件箱 · %w", err)
 	}
-	sc, err := c.loginSMTP(ctx, p.Outgoing, auth)
+	sc, err := smtpclient.Client(c).Login(ctx, p.Outgoing, auth)
 	if err != nil {
-		if auth.oauth {
+		if auth.OAuth {
 			return fmt.Errorf("请确认已允许 SMTP AUTH · %w", err)
 		}
 		return fmt.Errorf("发信登录失败，请检查 SMTP 服务或手动设置发信凭证 · %w", err)

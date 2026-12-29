@@ -13,6 +13,8 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/protocol"
+
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -193,7 +195,7 @@ func TestIncrementalCacheSync(t *testing.T) {
 	}
 
 	s4 := mail.Summary{UID: 13, Validity: 4, Subject: "thirteen"}
-	changes := mc.SyncChanges{
+	changes := protocol.SyncChanges{
 		Validity: 4,
 		Added:    []mail.Summary{s4},
 		Existing: map[mail.LocalID]bool{11: true, 12: false},
@@ -229,10 +231,10 @@ func TestIncrementalCacheSync(t *testing.T) {
 	if !ok || !slices.Equal(state.UIDs, []mail.LocalID{11, 12, 13}) {
 		t.Fatalf("state after sync: %+v", state)
 	}
-	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Full: true}); err == nil {
+	if err = c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{Validity: 4, Full: true}); err == nil {
 		t.Fatal("full resync applied incrementally")
 	}
-	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Added: []mail.Summary{{UID: 14, Validity: 5}}}); err == nil {
+	if err = c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{Validity: 4, Added: []mail.Summary{{UID: 14, Validity: 5}}}); err == nil {
 		t.Fatal("stale validity accepted")
 	}
 }
@@ -255,7 +257,7 @@ func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
 	}
 	// A failed merge must leave both messages and the modseq/UIDNEXT baseline
 	// untouched. The caller can retry from the last complete pass.
-	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{
+	if err = c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{
 		Validity: 99, UIDNext: 30, HighestModSeq: 999,
 		Added: []mail.Summary{{UID: 12, Validity: 99}},
 	}); err == nil {
@@ -267,7 +269,7 @@ func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
 		!slices.Equal(state.UIDs, []mail.LocalID{10, 11}) {
 		t.Fatalf("baseline changed after failed merge: %+v", state)
 	}
-	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{
+	must(t, c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{
 		Validity: 4, UIDNext: 13, HighestModSeq: 55,
 		Added:    []mail.Summary{{UID: 12, Validity: 4, Subject: "twelve"}},
 		Existing: map[mail.LocalID]bool{11: true},
@@ -288,7 +290,7 @@ func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
 	if !ok || state.Validity != 9 || state.UIDNext != 1 || state.HighestModSeq != 7 || len(state.UIDs) != 0 {
 		t.Fatalf("empty mailbox state: %+v ok=%v", state, ok)
 	}
-	must(t, c.ApplySync(ctx, empty, "INBOX", mc.SyncChanges{
+	must(t, c.ApplySync(ctx, empty, "INBOX", protocol.SyncChanges{
 		Validity: 9, UIDNext: 2, HighestModSeq: 8,
 		Added: []mail.Summary{{UID: 1, Validity: 9, Subject: "first"}},
 	}))

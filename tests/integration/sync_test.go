@@ -3,7 +3,6 @@ package integration_test
 import (
 	"context"
 	"fmt"
-	"github.com/weilence/mailvell/internal/mail"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +10,10 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/protocol"
+
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
@@ -97,14 +99,14 @@ func TestIncrementalSync(t *testing.T) {
 	}
 
 	// A cache holding only the newest message still knows older mail exists.
-	partial, err := c.Sync(ctx, a, "INBOX", mc.SyncState{Validity: state.Validity, UIDs: []mail.LocalID{added.UID}}, 100)
+	partial, err := c.Sync(ctx, a, "INBOX", protocol.SyncState{Validity: state.Validity, UIDs: []mail.LocalID{added.UID}}, 100)
 	if err != nil || partial.Full || len(partial.Added) != 0 || !partial.More {
 		t.Fatalf("partial cache: %+v %v", partial, err)
 	}
 
 	// A changed UIDVALIDITY and a burst larger than the limit require a full
 	// page refresh instead of an incremental update.
-	if full, err := c.Sync(ctx, a, "INBOX", mc.SyncState{Validity: state.Validity + 1, UIDs: state.UIDs}, 100); err != nil || !full.Full {
+	if full, err := c.Sync(ctx, a, "INBOX", protocol.SyncState{Validity: state.Validity + 1, UIDs: state.UIDs}, 100); err != nil || !full.Full {
 		t.Fatalf("validity change: %+v %v", full, err)
 	}
 	for j := 0; j < 2; j++ {

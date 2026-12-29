@@ -9,7 +9,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 type folderSyncState struct {
@@ -43,7 +43,7 @@ type accountSyncWorker struct {
 	wakeAt        time.Time
 
 	unreadPending     []string
-	session           mc.MailboxSession
+	session           protocol.MailboxSession
 	lastCheck         time.Time
 	reported          AccountStatusEvent
 	foldersAt         time.Time

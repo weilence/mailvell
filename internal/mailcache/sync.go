@@ -8,15 +8,15 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 // State returns the cached UIDs and synchronization baseline of a folder.
 // ok is false when the folder has no cached state or its rows disagree about
 // UIDVALIDITY; the caller then reloads the newest page. An empty mailbox with
 // a recorded UIDVALIDITY is valid state and can be synced incrementally.
-func (c *Cache) State(ctx context.Context, a account.Account, folder string) (mc.SyncState, bool, error) {
-	var state mc.SyncState
+func (c *Cache) State(ctx context.Context, a account.Account, folder string) (protocol.SyncState, bool, error) {
+	var state protocol.SyncState
 	key := Scope(a)
 	if a.Protocol() == account.Gmail {
 		return c.gmailState(ctx, key, folder)
@@ -52,7 +52,7 @@ func (c *Cache) State(ctx context.Context, a account.Account, folder string) (mc
 		if len(state.UIDs) == 0 {
 			state.Validity = validity
 		} else if state.Validity != validity {
-			return mc.SyncState{}, false, nil
+			return protocol.SyncState{}, false, nil
 		}
 		state.UIDs = append(state.UIDs, mail.LocalID(uid))
 		if !headersFetched {
@@ -64,11 +64,11 @@ func (c *Cache) State(ctx context.Context, a account.Account, folder string) (mc
 	}
 	if len(state.UIDs) == 0 {
 		if !rowFound || rowValidity == 0 {
-			return mc.SyncState{}, false, nil
+			return protocol.SyncState{}, false, nil
 		}
 		state.Validity = rowValidity
 	} else if rowFound && rowValidity != 0 && rowValidity != state.Validity {
-		return mc.SyncState{}, false, nil
+		return protocol.SyncState{}, false, nil
 	}
 	if rowFound {
 		state.UIDNext = mail.LocalID(uidNext)
@@ -79,7 +79,7 @@ func (c *Cache) State(ctx context.Context, a account.Account, folder string) (mc
 
 // ApplySync merges an incremental refresh into the cache. Flag changes keep
 // the stored hash, preview and attachment marker of each message.
-func (c *Cache) ApplySync(ctx context.Context, a account.Account, folder string, changes mc.SyncChanges) error {
+func (c *Cache) ApplySync(ctx context.Context, a account.Account, folder string, changes protocol.SyncChanges) error {
 	if changes.Full || changes.Validity == 0 {
 		return errors.New("incremental sync result required")
 	}

@@ -1,6 +1,8 @@
 package mailcore
 
 import (
+	smtpclient "github.com/weilence/mailvell/internal/protocol/smtp"
+
 	"bufio"
 	"crypto/tls"
 	"encoding/base64"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/protocol"
+	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
 	"github.com/weilence/mailvell/internal/testutil"
 )
 
@@ -66,7 +70,7 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	if _, err = st.PutAccount(cfg, ac, "", ""); err == nil {
 		t.Fatal("allowed changing OAuth server")
 	}
-	if _, err = (Client{}).credentials(t.Context(), ac.Grant, ac.Outgoing, false, ""); err == nil {
+	if _, err = (protocol.Connection{}).Credentials(t.Context(), ac.Grant, ac.Outgoing, false, ""); err == nil {
 		t.Fatal("allowed token to leave provider")
 	}
 }
@@ -76,15 +80,15 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 	st := Store{Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: keys}
 	a := account.Account{Email: "test@example.org"}
 	cfg := Config{}
-	for _, protocol := range []account.Protocol{account.Gmail, account.IMAP, account.Gmail} {
-		p, err := account.OAuthPresetFor(mailauth.Google, protocol, a.Email)
+	for _, mode := range []account.Protocol{account.Gmail, account.IMAP, account.Gmail} {
+		p, err := account.OAuthPresetFor(mailauth.Google, mode, a.Email)
 		if err != nil {
 			t.Fatal(err)
 		}
 		oldID := a.ID
 		previous := a.Grant
 		a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
-		a.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: protocol, ID: NewID()}
+		a.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: mode, ID: NewID()}
 		if oldID != "" {
 			if _, err := st.PutAccount(cfg, a, "", ""); err == nil {
 				t.Fatal("changed protocol without authorization")
@@ -99,14 +103,14 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 			t.Fatal(err)
 		}
 		a = cfg.Accounts[0]
-		if a.Protocol() != protocol || (oldID != "" && oldID != a.ID) || len(keys) != 1 || keys[previous.Key()] != "" || a.DefaultSender().Grant != a.Grant {
+		if a.Protocol() != mode || (oldID != "" && oldID != a.ID) || len(keys) != 1 || keys[previous.Key()] != "" || a.DefaultSender().Grant != a.Grant {
 			t.Fatal("protocol or credential mismatch")
 		}
-		if protocol == account.IMAP {
+		if mode == account.IMAP {
 			if a.Incoming.Address() != "imap.gmail.com:993" || a.Outgoing.Address() != "smtp.gmail.com:587" || a.Outgoing.Security != "STARTTLS" {
 				t.Fatal("wrong Google servers")
 			}
-			if _, err := (Client{}).credentials(t.Context(), previous, a.Incoming, true, ""); err == nil {
+			if _, err := (protocol.Connection{}).Credentials(t.Context(), previous, a.Incoming, true, ""); err == nil {
 				t.Fatal("API grant accepted for IMAP")
 			}
 		}
@@ -119,7 +123,7 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 func TestXOAUTH2Wire(t *testing.T) {
 	cfg, roots := testutil.TLS()
 	client := Client{Roots: roots}
-	auth := login{secret: "test-access", oauth: true}
+	auth := protocol.Login{Secret: "test-access", OAuth: true}
 	const user = "test@example.org"
 	payload := base64.StdEncoding.EncodeToString([]byte("user=" + user + "\x01auth=Bearer test-access\x01\x01"))
 	for _, protocol := range []string{"IMAP", "SMTP"} {
@@ -173,13 +177,13 @@ func TestXOAUTH2Wire(t *testing.T) {
 				ok = true
 			}()
 			if protocol == "SMTP" {
-				sc, err := client.loginSMTP(t.Context(), ep, auth)
+				sc, err := smtpclient.Client(client).Login(t.Context(), ep, auth)
 				if err != nil {
 					t.Fatal(err)
 				}
 				sc.Close()
 			} else {
-				im, err := client.loginIMAP(t.Context(), ep, auth, nil, false)
+				im, err := imapadapter.Client(client).Login(t.Context(), ep, auth, nil, false)
 				if err != nil {
 					t.Fatal(err)
 				}

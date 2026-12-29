@@ -6,9 +6,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
+	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
+
 	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
+
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -53,7 +56,7 @@ func TestGmailIMAPSidebar(t *testing.T) {
 	for _, path := range []string{"INBOX", "[Gmail]", "[Gmail]/已发邮件", "[Gmail]/草稿", "[Gmail]/已删除邮件", "[Gmail]/重要", "[Google Mail]/All Mail", "[Gmail]/Spam", "Projects/Work"} {
 		list = append(list, &imap.ListData{Mailbox: path, Delim: '/'})
 	}
-	box.Folders = mc.IMAPFolders(ac.Incoming.Host, list)
+	box.Folders = imapadapter.IMAPFolders(ac.Incoming.Host, list)
 	state := NewState(&mc.Config{Accounts: []acct.Account{ac}}, box)
 	var opened string
 	v := NewView(state, Actions{OpenFolder: func(_ acct.Account, path string) { opened = path }})
@@ -75,7 +78,7 @@ func TestGmailIMAPSidebar(t *testing.T) {
 	if list[2].Mailbox != "[Gmail]/已发邮件" {
 		t.Fatal("modified server folders")
 	}
-	if canMove(&Mailbox{Account: ac, Folder: "INBOX", Folders: mc.IMAPFolders(ac.Incoming.Host, list[:2])}) {
+	if canMove(&Mailbox{Account: ac, Folder: "INBOX", Folders: imapadapter.IMAPFolders(ac.Incoming.Host, list[:2])}) {
 		t.Fatal("Gmail container offered as a destination")
 	}
 }

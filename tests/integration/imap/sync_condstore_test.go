@@ -11,6 +11,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
@@ -30,8 +31,8 @@ func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, mailcore.C
 	return srv, client, ac
 }
 
-func syncStateFromPage(page mailcore.FolderPage) mailcore.SyncState {
-	state := mailcore.SyncState{
+func syncStateFromPage(page protocol.FolderPage) protocol.SyncState {
+	state := protocol.SyncState{
 		Validity: page.Validity, UIDNext: page.UIDNext,
 		HighestModSeq: page.HighestModSeq,
 	}

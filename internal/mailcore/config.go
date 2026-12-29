@@ -186,12 +186,6 @@ func (c Config) EffectiveSync() SyncSettings {
 	return c.Sync.Effective()
 }
 
-type SecretStore interface {
-	Get(string) (string, error)
-	Set(string, string) error
-	Delete(string) error
-}
-
 type Keyring struct{}
 
 func (Keyring) Delete(id string) error        { return keyring.Delete(service, id) }
@@ -208,7 +202,7 @@ func NewID() string {
 
 type Store struct {
 	Path    string
-	Secrets SecretStore
+	Secrets account.SecretStore
 }
 
 func DefaultStore() (Store, error) {

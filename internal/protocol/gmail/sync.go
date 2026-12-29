@@ -1,4 +1,4 @@
-package mailcore
+package gmail
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 var headerSpaces = strings.NewReplacer("\r", " ", "\n", " ")
@@ -129,19 +130,19 @@ func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string,
 	return items, removed, nil
 }
 
-func (g *gmailBackend) Page(ctx context.Context, folder string, p PageRequest) (FolderPage, error) {
+func (g *gmailBackend) Page(ctx context.Context, folder string, p protocol.PageRequest) (protocol.FolderPage, error) {
 	return g.list(ctx, folder, p, "")
 }
-func (g *gmailBackend) Search(ctx context.Context, folder, query string) (FolderPage, error) {
+func (g *gmailBackend) Search(ctx context.Context, folder, query string) (protocol.FolderPage, error) {
 	if strings.TrimSpace(query) == "" || len(query) > 4096 || g.client.IDs == nil {
-		return FolderPage{}, ErrInvalidTarget
+		return protocol.FolderPage{}, protocol.ErrInvalidTarget
 	}
-	return g.list(ctx, folder, PageRequest{Limit: 100}, query)
+	return g.list(ctx, folder, protocol.PageRequest{Limit: 100}, query)
 }
-func (g *gmailBackend) list(ctx context.Context, folder string, p PageRequest, query string) (FolderPage, error) {
-	var page FolderPage
+func (g *gmailBackend) list(ctx context.Context, folder string, p protocol.PageRequest, query string) (protocol.FolderPage, error) {
+	var page protocol.FolderPage
 	if folder == "" || p.Offset != 0 && p.Token == "" {
-		return page, ErrInvalidTarget
+		return page, protocol.ErrInvalidTarget
 	}
 	if p.Limit == 0 || p.Limit > 200 {
 		p.Limit = 100
@@ -184,7 +185,7 @@ func (g *gmailBackend) list(ctx context.Context, folder string, p PageRequest, q
 	}
 	items, _, err := g.resolve(ctx, folder, ids, p.Cursor != "")
 	if err != nil {
-		return FolderPage{}, err
+		return protocol.FolderPage{}, err
 	}
 	page.Items = items
 	page.Validity = gmailGeneration
@@ -204,8 +205,8 @@ type gmailHistory struct {
 
 // History is mailbox-wide. Recheck the final label set of each changed
 // message, including removals; filtering the history itself loses moves.
-func (g *gmailBackend) Sync(ctx context.Context, folder string, state SyncState, limit uint32) (SyncChanges, error) {
-	full := SyncChanges{Full: true}
+func (g *gmailBackend) Sync(ctx context.Context, folder string, state protocol.SyncState, limit uint32) (protocol.SyncChanges, error) {
+	full := protocol.SyncChanges{Full: true}
 	if state.Cursor == "" || state.Validity != gmailGeneration {
 		return full, nil
 	}
@@ -228,7 +229,7 @@ func (g *gmailBackend) Sync(ctx context.Context, folder string, state SyncState,
 			return full, nil
 		}
 		if err != nil {
-			return SyncChanges{}, err
+			return protocol.SyncChanges{}, err
 		}
 		for _, h := range data.History {
 			for _, m := range h.Messages {
@@ -245,18 +246,18 @@ func (g *gmailBackend) Sync(ctx context.Context, folder string, state SyncState,
 		}
 		if data.NextPageToken != "" {
 			if data.NextPageToken == q.Get("pageToken") {
-				return SyncChanges{}, errGmailResponse
+				return protocol.SyncChanges{}, errGmailResponse
 			}
 			q.Set("pageToken", data.NextPageToken)
 			continue
 		}
 		if data.HistoryID == "" {
-			return SyncChanges{}, errGmailResponse
+			return protocol.SyncChanges{}, errGmailResponse
 		}
 		items, removed, err := g.resolve(ctx, "", ids, false)
 		if err != nil {
-			return SyncChanges{}, err
+			return protocol.SyncChanges{}, err
 		}
-		return SyncChanges{Validity: gmailGeneration, Added: items, Removed: removed, Cursor: data.HistoryID, NextPage: state.NextPage, More: state.NextPage != ""}, nil
+		return protocol.SyncChanges{Validity: gmailGeneration, Added: items, Removed: removed, Cursor: data.HistoryID, NextPage: state.NextPage, More: state.NextPage != ""}, nil
 	}
 }

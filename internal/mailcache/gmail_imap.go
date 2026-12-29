@@ -9,7 +9,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 type rowReader interface {
@@ -57,9 +57,9 @@ func (c *Cache) GmailIMAPState(ctx context.Context, a account.Account, source, f
 	return depth, known, rows.Err()
 }
 
-func (c *Cache) StoreGmailIMAP(ctx context.Context, a account.Account, folder string, page mc.GmailIMAPPage, known []mail.Summary) error {
+func (c *Cache) StoreGmailIMAP(ctx context.Context, a account.Account, folder string, page protocol.GmailIMAPPage, known []mail.Summary) error {
 	if a.Protocol() != account.IMAP || page.Source == "" || page.Validity == 0 {
-		return mc.ErrInvalidTarget
+		return protocol.ErrInvalidTarget
 	}
 	key := Scope(a)
 	tx, err := c.db.BeginTx(ctx, nil)
@@ -87,7 +87,7 @@ func (c *Cache) StoreGmailIMAP(ctx context.Context, a account.Account, folder st
 	}
 	for _, s := range page.Items {
 		if s.IMAP == nil || s.IMAP.Folder != page.Source || s.IMAP.Validity != page.Validity || s.IMAP.UID == 0 || s.RemoteID == "" {
-			return mc.ErrInvalidTarget
+			return protocol.ErrInvalidTarget
 		}
 		old, exists := previous[s.RemoteID]
 		delete(previous, s.RemoteID)

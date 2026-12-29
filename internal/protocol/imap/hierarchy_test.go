@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"slices"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 func TestIMAPFolderMetadata(t *testing.T) {
@@ -32,17 +33,10 @@ func TestIMAPFolderMetadata(t *testing.T) {
 	if byID["Projects"].Selectable || byID["Projects/Work"].Selectable || byID["Projects/Work"].ParentID != "Projects" || byID["Projects/Work/News"].Unseen != count {
 		t.Fatal(fs)
 	}
-	if byID["Team.News"].ParentID != "Team" || byID["Team/News"].ParentID != "" || Special(fs, "sent") != "Projects/Logs" || Special(fs, "trash") != "" {
+	if byID["Team.News"].ParentID != "Team" || byID["Team/News"].ParentID != "" || protocol.Special(fs, "sent") != "Projects/Logs" || protocol.Special(fs, "trash") != "" {
 		t.Fatal(fs)
 	}
 	if !slices.Equal(fs, IMAPFolders("imap.example.org", data)) {
 		t.Fatal("renamed ordinary folder")
-	}
-}
-
-func TestGmailLabelParents(t *testing.T) {
-	fs := gmailLabelHierarchy([]mail.Folder{{Name: "Label_2", Display: "Team/Work/News", Selectable: true}, {Name: "Label_1", Display: "Team", Selectable: true}, {Name: "Label_3", Display: "Team/Work/Other", Selectable: true}})
-	if len(fs) != 4 || fs[0].ParentID != fs[3].Name || fs[2].ParentID != fs[3].Name || fs[3].ParentID != "Label_1" || fs[3].Selectable || fs[0].Display != "News" || fs[0].Name != "Label_2" {
-		t.Fatal(fs)
 	}
 }

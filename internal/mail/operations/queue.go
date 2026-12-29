@@ -12,6 +12,8 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/protocol"
+
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -248,7 +250,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			result.accountID, result.err = op.AccountID, ctx.Err()
 			break
 		}
-		if mc.IsPermanent(err) {
+		if protocol.IsPermanent(err) {
 			reason := queueFailureReason(err, op)
 			if fe := cache.FailOperation(ctx, op, reason); fe != nil {
 				result.accountID, result.err = op.AccountID, fmt.Errorf("记录未完成操作失败 · %w", fe)
@@ -283,37 +285,37 @@ func (s *Service) applyOperation(ctx context.Context, ac account.Account, op mai
 	x := mail.Summary{UID: op.UID, Validity: op.Validity, RemoteID: op.IMAPRemote}
 	switch op.Action {
 	case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
-		editor, ok := s.clientNow().Backend(ac).(mc.LabelEditor)
+		editor, ok := s.clientNow().Backend(ac).(protocol.LabelEditor)
 		if !ok {
-			return &mc.PermanentError{Err: mc.ErrInvalidTarget}
+			return &protocol.PermanentError{Err: protocol.ErrInvalidTarget}
 		}
 		return editor.SetLabel(ctx, x, op.Target, op.Action == mailcache.ActionAddLabel)
 	case mailcache.ActionSeen:
 		seen, err := strconv.ParseBool(op.Target)
 		if err != nil {
-			return &mc.PermanentError{Err: fmt.Errorf("已读状态目标无效：%q", op.Target)}
+			return &protocol.PermanentError{Err: fmt.Errorf("已读状态目标无效：%q", op.Target)}
 		}
 		return s.clientNow().SetSeen(ctx, ac, op.Folder, x, seen)
 	case mailcache.ActionMove:
 		return s.clientNow().Move(ctx, ac, op.Folder, x, op.Target)
 	default:
-		return &mc.PermanentError{Err: fmt.Errorf("无法识别的待同步操作：%s", op.Action)}
+		return &protocol.PermanentError{Err: fmt.Errorf("无法识别的待同步操作：%s", op.Action)}
 	}
 }
 
 func queueFailureReason(err error, op mailcache.Operation) string {
 	switch {
-	case errors.Is(err, mc.ErrMailboxChanged):
+	case errors.Is(err, protocol.ErrMailboxChanged):
 		return fmt.Sprintf("文件夹「%s」已更新（UIDVALIDITY 已变化），请刷新后重试", op.Folder)
-	case errors.Is(err, mc.ErrUnsupportedMove):
+	case errors.Is(err, protocol.ErrUnsupportedMove):
 		return "服务器不支持安全移动（需要 MOVE 或 UIDPLUS）"
-	case errors.Is(err, mc.ErrFolderMissing):
+	case errors.Is(err, protocol.ErrFolderMissing):
 		return "目标文件夹不存在：" + op.Target
-	case errors.Is(err, mc.ErrSourceFolderMissing):
+	case errors.Is(err, protocol.ErrSourceFolderMissing):
 		return "源文件夹不存在或已更名：" + op.Folder
-	case errors.Is(err, mc.ErrAuthFailed):
+	case errors.Is(err, protocol.ErrAuthFailed):
 		return "登录失败，请检查账户设置和授权码"
-	case errors.Is(err, mc.ErrInvalidTarget):
+	case errors.Is(err, protocol.ErrInvalidTarget):
 		return "邮件标识或目标无效：" + err.Error()
 	default:
 		return "服务器拒绝操作 · " + err.Error()

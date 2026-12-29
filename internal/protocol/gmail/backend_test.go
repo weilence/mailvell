@@ -1,8 +1,10 @@
-package mailcore
+package gmail
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestGmailAccessError(t *testing.T) {
@@ -24,5 +26,12 @@ func TestGmailAccessError(t *testing.T) {
 		if !strings.Contains(got, tc.want) || strings.Contains(got, "private") {
 			t.Errorf("wanted %q, got %q", tc.want, got)
 		}
+	}
+}
+
+func TestGmailLabelParents(t *testing.T) {
+	fs := gmailLabelHierarchy([]mail.Folder{{Name: "Label_2", Display: "Team/Work/News", Selectable: true}, {Name: "Label_1", Display: "Team", Selectable: true}, {Name: "Label_3", Display: "Team/Work/Other", Selectable: true}})
+	if len(fs) != 4 || fs[0].ParentID != fs[3].Name || fs[2].ParentID != fs[3].Name || fs[3].ParentID != "Label_1" || fs[3].Selectable || fs[0].Display != "News" || fs[0].Name != "Label_2" {
+		t.Fatal(fs)
 	}
 }

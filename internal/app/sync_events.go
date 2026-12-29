@@ -7,17 +7,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/weilence/mailvell/internal/protocol"
+
 	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
+
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func (a *app) noteGrantFailure(current, source acct.Account, err error) {
-	if current.Grant.ID == "" || current.Grant != source.Grant || (!errors.Is(err, mailauth.ErrReauthorize) && !errors.Is(err, mc.ErrAuthFailed)) {
+	if current.Grant.ID == "" || current.Grant != source.Grant || (!errors.Is(err, mailauth.ErrReauthorize) && !errors.Is(err, protocol.ErrAuthFailed)) {
 		return
 	}
 	a.ExpiredGrants.Add(current.Grant.ID)

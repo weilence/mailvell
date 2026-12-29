@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"context"
@@ -10,20 +10,11 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
-func (c Client) Read(ctx context.Context, a account.Account, folder string, s mail.Summary) (mail.Message, error) {
-	raw, err := c.PeekRaw(ctx, a, folder, s)
-	if err != nil {
-		return mail.Message{Summary: s}, err
-	}
-	v, err := codec.DecodeMessage(s, raw)
-	v.Raw = raw
-	return v, err
-}
-
-// PeekRaw retrieves the original MIME without decoding or marking it read.
-func (c Client) imapRaw(ctx context.Context, a account.Account, folder string, s mail.Summary) ([]byte, error) {
+// Raw retrieves the original MIME without decoding or marking it read.
+func (c Client) Raw(ctx context.Context, a account.Account, folder string, s mail.Summary) ([]byte, error) {
 	folder, s = s.Source(folder)
 	if s.Size > mail.MaxMessageSize {
 		return nil, errors.New("message exceeds the 25 MiB preview limit")
@@ -88,7 +79,7 @@ func (s *Session) ReadMessages(ctx context.Context, folder string, items []mail.
 			}
 			name, ref := item.Source(folder)
 			if name != source || ref.UID == 0 || ref.Validity == 0 || ref.Validity != sel.UIDValidity {
-				return ErrMailboxChanged
+				return protocol.ErrMailboxChanged
 			}
 			if item.Size > mail.MaxMessageSize {
 				deliver(item, mail.Message{}, errors.New("message exceeds the 25 MiB preview limit"))

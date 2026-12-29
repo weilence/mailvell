@@ -7,10 +7,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/weilence/mailvell/internal/protocol"
+
 	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func (w *accountSyncWorker) newSession(ac acct.Account) error {
@@ -27,11 +28,11 @@ func (w *accountSyncWorker) newSession(ac acct.Account) error {
 		return err
 	}
 	w.session = session
-	if ext, ok := session.(*mc.Session); ok && (ext.HasGmailExtension() || len(w.sharedFolders) > 0) {
+	if ext, ok := session.(protocol.GmailIMAPSession); ok && (ext.HasGmailExtension() || len(w.sharedFolders) > 0) {
 		w.foldersAt = time.Time{}
 		w.foldersNext = time.Time{}
 	}
-	idle, ok := session.(mc.IdleSession)
+	idle, ok := session.(protocol.IdleSession)
 	w.idleUsable.Store(ok && idle.SupportsIdle() && !w.idleRejected.Load())
 	return nil
 }
@@ -171,7 +172,7 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 // flags reliably with EXAMINE instead of trusting MESSAGES/UNSEEN counts.
 func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac acct.Account, folder string) (bool, error) {
 	cache := w.cache()
-	probe, supported := w.session.(mc.StatusSession)
+	probe, supported := w.session.(protocol.StatusSession)
 	if cache == nil || !supported || !probe.SupportsCondStore() {
 		return false, nil
 	}
@@ -182,7 +183,7 @@ func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac acct.Accoun
 	if !ok || state.Validity == 0 || state.UIDNext == 0 || state.HighestModSeq == 0 {
 		return false, nil
 	}
-	var status mc.FolderStatus
+	var status protocol.FolderStatus
 	status, err = probe.Status(ctx, folder)
 	if err != nil {
 		// Never treat a failed probe as "unchanged". Fall back to the
@@ -200,10 +201,10 @@ func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac acct.Accoun
 
 func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac acct.Account) error {
 	var folders []mail.Folder
-	var statuses map[string]mc.FolderStatus
+	var statuses map[string]protocol.FolderStatus
 	var combined bool
 	var err error
-	if probe, ok := w.session.(mc.StatusSession); ok {
+	if probe, ok := w.session.(protocol.StatusSession); ok {
 		folders, statuses, combined, err = probe.FoldersWithStatus(ctx)
 	} else {
 		folders, err = w.session.Folders(ctx)
@@ -251,7 +252,7 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac acct.Account)
 // probe timestamp. Unchanged folders are marked verified; any change, missing
 // CONDSTORE/NOMODSEQ baseline or incomplete status queues a safe EXAMINE pass.
 // Selected folders, INBOX and the currently executing folder are excluded.
-func (w *accountSyncWorker) reconcileFolderStatuses(ctx context.Context, ac acct.Account, statuses map[string]mc.FolderStatus, now time.Time) {
+func (w *accountSyncWorker) reconcileFolderStatuses(ctx context.Context, ac acct.Account, statuses map[string]protocol.FolderStatus, now time.Time) {
 	cache := w.cache()
 	if len(statuses) == 0 || cache == nil {
 		return
@@ -318,7 +319,7 @@ func (w *accountSyncWorker) refreshFoldersOnly() {
 // work between batches and keep count failures separate from mail sync.
 func (w *accountSyncWorker) refreshUnread() {
 	ac, ok := w.currentAccount()
-	reader, supported := w.session.(mc.UnreadSession)
+	reader, supported := w.session.(protocol.UnreadSession)
 	if !ok || !supported {
 		w.unreadPending = nil
 		return
@@ -373,7 +374,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, fol
 		if req.more {
 			return update, cacheError(errors.New("本地缓存不可用"))
 		}
-		page, err := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
+		page, err := w.session.Page(ctx, folder, protocol.PageRequest{Limit: 100})
 		if err != nil {
 			return update, err
 		}
@@ -387,10 +388,10 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, fol
 		if blocked != nil && (accountID == "" || accountID == ac.ID) {
 			return cacheError(fmt.Errorf("待同步操作未完成 · %w", blocked))
 		}
-		if session, ok := w.session.(*mc.Session); ok && session.HasGmailExtension() && !session.GmailListReady() {
+		if session, ok := w.session.(protocol.GmailIMAPSession); ok && session.HasGmailExtension() && !session.GmailListReady() {
 			return errors.New("尚未取得 Gmail 目录，保留现有缓存")
 		}
-		if session, ok := w.session.(*mc.Session); ok && session.GmailSource(folder) != "" {
+		if session, ok := w.session.(protocol.GmailIMAPSession); ok && session.GmailSource(folder) != "" {
 			source := session.GmailSource(folder)
 			depth, known, err := cache.GmailIMAPState(ctx, ac, source, folder, req.more)
 			if err != nil {
@@ -412,7 +413,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, fol
 			if offset < 0 {
 				offset = 0
 			}
-			page, err := w.session.Page(ctx, folder, mc.PageRequest{Offset: uint32(offset), Limit: 100})
+			page, err := w.session.Page(ctx, folder, protocol.PageRequest{Offset: uint32(offset), Limit: 100})
 			if err != nil {
 				return err
 			}
@@ -425,7 +426,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, fol
 				return cacheError(err)
 			}
 			if !ok {
-				page, err := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
+				page, err := w.session.Page(ctx, folder, protocol.PageRequest{Limit: 100})
 				if err != nil {
 					return err
 				}
@@ -444,7 +445,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, fol
 				if changes.Full {
 					page := changes.FullPage
 					if page == nil {
-						loaded, listErr := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
+						loaded, listErr := w.session.Page(ctx, folder, protocol.PageRequest{Limit: 100})
 						if listErr != nil {
 							return listErr
 						}
@@ -493,7 +494,7 @@ func (w *accountSyncWorker) syncGmail(ctx context.Context, cache *mailcache.Cach
 	if err != nil {
 		return cacheError(err)
 	}
-	request := mc.PageRequest{Limit: 100}
+	request := protocol.PageRequest{Limit: 100}
 	reset := !ok
 	if ok {
 		delta, err := w.session.Sync(ctx, folder, state, 100)
@@ -537,7 +538,7 @@ func (w *accountSyncWorker) waitIdle(wait time.Duration) {
 	if wait > p.IdleWait {
 		wait = p.IdleWait
 	}
-	idle, ok := w.session.(mc.IdleSession)
+	idle, ok := w.session.(protocol.IdleSession)
 	if !ok {
 		return
 	}
@@ -563,7 +564,7 @@ func (w *accountSyncWorker) waitIdle(wait time.Duration) {
 
 func (w *accountSyncWorker) canIdle() bool {
 	p := w.policyNow()
-	idle, ok := w.session.(mc.IdleSession)
+	idle, ok := w.session.(protocol.IdleSession)
 	if !ok || w.idleRejected.Load() || !w.idleUsable.Load() || p.IdleWait <= 0 || !idle.SupportsIdle() {
 		return false
 	}
@@ -577,12 +578,7 @@ func (w *accountSyncWorker) handleIdleError(err error) {
 	if w.ctx.Err() != nil {
 		return
 	}
-	if errors.Is(err, mc.ErrIdleUnsupported) {
-		w.idleRejected.Store(true)
-		w.idleUsable.Store(false)
-		return
-	}
-	if mc.IdleRejected(err) {
+	if errors.Is(err, protocol.ErrIdleUnsupported) || errors.Is(err, protocol.ErrIdleRejected) {
 		// A server that advertises IDLE but rejects it falls back to polling.
 		w.idleRejected.Store(true)
 		w.idleUsable.Store(false)

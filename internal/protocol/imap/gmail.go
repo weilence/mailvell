@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"context"
@@ -13,14 +13,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/weilence/mailvell/internal/protocol"
+
 	wire "github.com/emersion/go-imap"
+
 	legacy "github.com/emersion/go-imap/client"
 	"github.com/emersion/go-imap/responses"
 	"github.com/emersion/go-imap/utf7"
 	"github.com/emersion/go-imap/v2"
+
 	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 )
+
+var errGmailResponse = errors.New("Gmail 返回了无效数据")
 
 const gmailExt = "X-GM-EXT-1"
 
@@ -50,7 +56,7 @@ func (g *gmailReader) open(ctx context.Context, lifetime context.Context) error 
 	if err := ep.Validate(); err != nil {
 		return err
 	}
-	auth, err := g.client.credentials(ctx, g.account.Grant, ep, true, g.account.SecretKey())
+	auth, err := protocol.Connection(g.client).Credentials(ctx, g.account.Grant, ep, true, g.account.SecretKey())
 	if err != nil {
 		return err
 	}
@@ -58,7 +64,7 @@ func (g *gmailReader) open(ctx context.Context, lifetime context.Context) error 
 	if err != nil {
 		return err
 	}
-	conn := guardLifetime(lifetime, raw)
+	conn := protocol.GuardLifetime(lifetime, raw)
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	defer func() {
@@ -87,20 +93,20 @@ func (g *gmailReader) open(ctx context.Context, lifetime context.Context) error 
 			return err
 		}
 	}
-	if auth.oauth {
-		err = cl.Authenticate(xoauth2{ep.Username, auth.secret})
+	if auth.OAuth {
+		err = cl.Authenticate(protocol.XOAUTH2{User: ep.Username, Token: auth.Secret})
 	} else {
-		err = cl.Login(ep.Username, auth.secret)
+		err = cl.Login(ep.Username, auth.Secret)
 	}
 	if err != nil {
-		return ErrAuthFailed
+		return protocol.ErrAuthFailed
 	}
 	ok, err := cl.Support(gmailExt)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return ErrMailboxChanged
+		return protocol.ErrMailboxChanged
 	}
 	g.conn = cl
 	return nil
@@ -124,7 +130,7 @@ func (g *gmailReader) search(key string, value any) ([]uint32, error) {
 func (c Client) gmailTarget(ctx context.Context, a acct.Account, folder string, s mail.Summary) (mail.Summary, error) {
 	id, err := strconv.ParseUint(s.RemoteID, 10, 64)
 	if err != nil || id == 0 {
-		return mail.Summary{}, permanent(ErrInvalidTarget)
+		return mail.Summary{}, protocol.Permanent(protocol.ErrInvalidTarget)
 	}
 	g := gmailReader{client: c, account: a}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -145,7 +151,7 @@ func (c Client) gmailTarget(ctx context.Context, a acct.Account, folder string, 
 		return mail.Summary{}, nil
 	}
 	if len(ids) != 1 || ids[0] == 0 || box.UidValidity == 0 {
-		return mail.Summary{}, permanent(ErrInvalidTarget)
+		return mail.Summary{}, protocol.Permanent(protocol.ErrInvalidTarget)
 	}
 	return mail.Summary{UID: mail.LocalID(ids[0]), Validity: box.UidValidity}, nil
 }
@@ -236,14 +242,6 @@ func (g *gmailReader) views(source string, m *wire.Message) ([]string, error) {
 	return views, nil
 }
 
-type GmailIMAPPage struct {
-	Validity uint32
-	Source   string
-	Items    []mail.Summary
-	More     bool
-	Depth    int
-}
-
 func (g *gmailReader) fetch(set *wire.SeqSet, byUID bool, out map[uint32]*wire.Message) error {
 	if set.Empty() {
 		return nil
@@ -266,12 +264,12 @@ func (g *gmailReader) fetch(set *wire.SeqSet, byUID bool, out map[uint32]*wire.M
 
 // Refresh the recent source window and all previously indexed UIDs.
 // Sparse labels can reach further back than All Mail's first page.
-func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known []mail.Summary) (GmailIMAPPage, error) {
+func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known []mail.Summary) (protocol.GmailIMAPPage, error) {
 	g := s.gm
 	source := s.GmailSource(folder)
-	page := GmailIMAPPage{Source: source, Depth: depth}
+	page := protocol.GmailIMAPPage{Source: source, Depth: depth}
 	if source == "" || depth < 1 {
-		return page, ErrInvalidTarget
+		return page, protocol.ErrInvalidTarget
 	}
 	if err := g.open(ctx, s.lifetime); err != nil {
 		return page, err
@@ -286,7 +284,7 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 	validity, total := box.UidValidity, box.Messages
 	page.Validity = validity
 	if validity == 0 {
-		return page, ErrMailboxChanged
+		return page, protocol.ErrMailboxChanged
 	}
 	byUID := map[uint32]*wire.Message{}
 	if total > 0 {
@@ -361,7 +359,7 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 				return e
 			}
 			if sel.UIDValidity != validity {
-				return ErrMailboxChanged
+				return protocol.ErrMailboxChanged
 			}
 			for chunk := range slices.Chunk(missing, 100) {
 				data, e := s.client.Fetch(imap.UIDSetNum(chunk...), summaryFetchOptions()).Collect()
@@ -389,7 +387,7 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 				return page, errors.New("Gmail 邮件已变化，请重试同步")
 			}
 		} else if uint32(item.IMAP.UID) != uid {
-			return page, ErrMailboxChanged
+			return page, protocol.ErrMailboxChanged
 		}
 		views, e := g.views(source, m)
 		if e != nil {

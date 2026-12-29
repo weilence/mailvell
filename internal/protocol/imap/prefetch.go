@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"context"
@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 // Prefetch uses EXAMINE + BODY.PEEK on the existing read-only session.
@@ -38,7 +38,7 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 		}
 		for _, item := range items {
 			if yield != nil && yield() {
-				return ErrPrefetchYield
+				return protocol.ErrPrefetchYield
 			}
 			if err = ctx.Err(); err != nil {
 				return err
@@ -59,24 +59,18 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 	})
 }
 
-func (c Client) Prefetch(ctx context.Context, a account.Account, folder string, items []mail.Summary, save func(mail.Summary, []byte) error) error {
-	if len(items) == 0 {
-		return nil
-	}
-	session, err := c.Backend(a).Open(ctx)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	return session.PrefetchWithYield(ctx, folder, items, save, nil)
-}
-
 // Idle waits for server events, a wake signal, cancellation, or max. The
 // selected mailbox must already have been opened with EXAMINE. It returns
 // (true, nil) when the server reported an unsolicited mailbox/flag event.
-func (s *Session) Idle(ctx context.Context, wake <-chan struct{}, max time.Duration) (bool, error) {
+func (s *Session) Idle(ctx context.Context, wake <-chan struct{}, max time.Duration) (changed bool, err error) {
+	defer func() {
+		var rejection *imap.Error
+		if errors.As(err, &rejection) {
+			err = errors.Join(protocol.ErrIdleRejected, err)
+		}
+	}()
 	if !s.client.Caps().Has(imap.CapIdle) {
-		return false, ErrIdleUnsupported
+		return false, protocol.ErrIdleUnsupported
 	}
 	if max <= 0 {
 		max = time.Minute

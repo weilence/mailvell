@@ -1,4 +1,4 @@
-package mailcore
+package smtp
 
 import (
 	"net/smtp"

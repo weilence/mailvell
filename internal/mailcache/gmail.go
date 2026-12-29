@@ -8,7 +8,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 // Gmail IDs identify a message across the account. The empty folder is
@@ -27,8 +27,8 @@ func folderFilter(shared bool) string {
 	return "scope=? AND folder=?"
 }
 
-func (c *Cache) gmailState(ctx context.Context, key, folder string) (mc.SyncState, bool, error) {
-	var s mc.SyncState
+func (c *Cache) gmailState(ctx context.Context, key, folder string) (protocol.SyncState, bool, error) {
+	var s protocol.SyncState
 	err := c.db.QueryRowContext(ctx, `SELECT cursor,validity,p.folder IS NULL,COALESCE(next_page,'')
  FROM gmail_history h LEFT JOIN gmail_pages p ON p.scope=h.scope AND p.folder=? WHERE h.scope=?`, folder, key).Scan(&s.Cursor, &s.Validity, &s.NeedsPage, &s.NextPage)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -81,7 +81,7 @@ func storeGmailPage(ctx context.Context, tx *sql.Tx, key, folder string, p Page,
 	}
 	for _, s := range p.Items {
 		if p.Validity != 0 && s.Validity != p.Validity {
-			return mc.ErrInvalidTarget
+			return protocol.ErrInvalidTarget
 		}
 		if err := putGmailSummary(ctx, tx, key, s); err != nil {
 			return err
@@ -102,7 +102,7 @@ func storeGmailPage(ctx context.Context, tx *sql.Tx, key, folder string, p Page,
 	return nil
 }
 
-func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d mc.SyncChanges) error {
+func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d protocol.SyncChanges) error {
 	if d.Cursor == "" {
 		return errors.New("missing history cursor")
 	}
@@ -113,7 +113,7 @@ func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d mc.SyncCha
 	}
 	for _, s := range d.Added {
 		if s.Validity != d.Validity {
-			return mc.ErrInvalidTarget
+			return protocol.ErrInvalidTarget
 		}
 		if err := putGmailSummary(ctx, tx, key, s); err != nil {
 			return err
@@ -132,7 +132,7 @@ func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d mc.SyncCha
 
 func putGmailSummary(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
 	if s.UID == 0 || s.Validity == 0 || s.RemoteID == "" {
-		return mc.ErrInvalidTarget
+		return protocol.ErrInvalidTarget
 	}
 	data, err := json.Marshal(s)
 	if err != nil {

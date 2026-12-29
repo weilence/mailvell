@@ -1,27 +1,12 @@
-package mailcore
+package imap
 
 import (
-	"cmp"
-	"slices"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/protocol"
 )
-
-var folderPriority = map[mail.FolderRole]int{
-	mail.RoleInbox: 1, mail.RoleStarred: 2, mail.RoleImportant: 3, mail.RoleSent: 4, mail.RoleDrafts: 5, mail.RoleArchive: 6, mail.RoleAll: 7, mail.RoleJunk: 8, mail.RoleTrash: 9,
-	"": 10,
-}
-
-func orderFolders(fs []mail.Folder) {
-	slices.SortStableFunc(fs, func(a, b mail.Folder) int {
-		if d := cmp.Compare(folderPriority[a.DisplayRole()], folderPriority[b.DisplayRole()]); d != 0 {
-			return d
-		}
-		return strings.Compare(cmp.Or(a.Display, a.Name), cmp.Or(b.Display, b.Name))
-	})
-}
 
 func imapRole(name string, attrs []imap.MailboxAttr) mail.FolderRole {
 	if strings.EqualFold(name, "INBOX") {
@@ -107,30 +92,6 @@ func IMAPFolders(host string, data []*imap.ListData) []mail.Folder {
 			f = mail.Folder{Name: f.ParentID}
 		}
 	}
-	orderFolders(fs)
+	protocol.OrderFolders(fs)
 	return fs
-}
-
-// Gmail's label names carry the path, but only opaque label IDs may be
-// sent to the API. Resolve all real parents before creating missing ones.
-func gmailLabelHierarchy(labels []mail.Folder) []mail.Folder {
-	ids := map[string]string{}
-	for _, f := range labels {
-		ids[f.Display] = f.Name
-	}
-	for i := 0; i < len(labels); i++ {
-		path := labels[i].Display
-		j := strings.LastIndexByte(path, '/')
-		if j <= 0 || j == len(path)-1 {
-			continue
-		}
-		parent := path[:j]
-		if ids[parent] == "" {
-			ids[parent] = "\x00label:" + parent
-			labels = append(labels, mail.Folder{Name: ids[parent], Display: parent})
-		}
-		labels[i].ParentID = ids[parent]
-		labels[i].Display = path[j+1:]
-	}
-	return labels
 }

@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"context"
@@ -6,50 +6,9 @@ import (
 	"sort"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/protocol"
 )
-
-// SyncState identifies the cached messages of one folder at a UIDVALIDITY.
-type SyncState struct {
-	NeedsPage        bool // Account history exists but this label has no pagination baseline.
-	Validity         uint32
-	UIDNext          mail.LocalID
-	HighestModSeq    uint64
-	Cursor, NextPage string
-	UIDs             []mail.LocalID
-	HeaderUIDs       []mail.LocalID
-}
-
-// SyncChanges describes what an incremental refresh found. Full asks the
-// caller to reload the newest page instead: the folder's UIDVALIDITY changed
-// or more than limit messages are new. Existing holds the seen flag for every
-// cached UID still present; Removed lists cached UIDs that vanished.
-type SyncChanges struct {
-	Validity         uint32
-	Full             bool
-	More             bool
-	Added            []mail.Summary
-	Existing         map[mail.LocalID]bool
-	Removed          []mail.LocalID
-	UIDNext          mail.LocalID
-	HighestModSeq    uint64
-	Cursor, NextPage string
-	FullPage         *FolderPage
-	Headers          map[mail.LocalID]mail.HeaderUpdate
-}
-
-// Sync compares the cached UIDs with the mailbox without downloading
-// envelopes for messages already cached. It fetches flags for the cached
-// UIDs and envelopes only for UIDs newer than the highest cached one.
-func (c Client) Sync(ctx context.Context, a account.Account, folder string, state SyncState, limit uint32) (SyncChanges, error) {
-	session, err := c.Backend(a).Open(ctx)
-	if err != nil {
-		return SyncChanges{Validity: state.Validity}, err
-	}
-	defer session.Close()
-	return session.Sync(ctx, folder, state, limit)
-}
 
 // Sync performs a read-only incremental refresh. When CONDSTORE is
 // advertised and the mailbox has a nonzero HIGHESTMODSEQ, changed flags are
@@ -57,8 +16,8 @@ func (c Client) Sync(ctx context.Context, a account.Account, folder string, stat
 // search: sparse CHANGEDSINCE results are never interpreted as deletion.
 // Without CONDSTORE, or when the server reports NOMODSEQ (represented by the
 // library as HighestModSeq == 0), it performs a full flag/UId reconciliation.
-func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limit uint32) (SyncChanges, error) {
-	changes := SyncChanges{Validity: state.Validity}
+func (s *Session) Sync(ctx context.Context, folder string, state protocol.SyncState, limit uint32) (protocol.SyncChanges, error) {
+	changes := protocol.SyncChanges{Validity: state.Validity}
 	if limit == 0 || limit > 200 {
 		limit = 100
 	}

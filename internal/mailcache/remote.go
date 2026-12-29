@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/weilence/mailvell/internal/account"
-	"github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 // TransientIDs keeps online reading available when SQLite can't open.
@@ -37,7 +37,7 @@ func (t *TransientIDs) RemoteID(ctx context.Context, a account.Account, local ui
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if local == 0 || uint64(local) > uint64(len(t.ids)) || t.ids[local-1].scope != Scope(a) {
-		return "", mailcore.ErrInvalidTarget
+		return "", protocol.ErrInvalidTarget
 	}
 	return t.ids[local-1].id, ctx.Err()
 }
@@ -46,7 +46,7 @@ func (t *TransientIDs) RemoteID(ctx context.Context, a account.Account, local ui
 // the offline queue is replayed. IDs are shared by all labels of an account.
 func (c *Cache) LocalID(ctx context.Context, a account.Account, remote string) (uint32, error) {
 	if remote == "" {
-		return 0, mailcore.ErrInvalidTarget
+		return 0, protocol.ErrInvalidTarget
 	}
 	scope := Scope(a)
 	var local uint32
@@ -62,7 +62,7 @@ func (c *Cache) RemoteID(ctx context.Context, a account.Account, local uint32) (
 	var id string
 	err := c.db.QueryRowContext(ctx, "SELECT remote FROM remote_ids WHERE scope=? AND local=?", Scope(a), local).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", mailcore.ErrInvalidTarget
+		return "", protocol.ErrInvalidTarget
 	}
 	return id, err
 }

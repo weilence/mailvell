@@ -7,7 +7,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
 func rawMail(t *testing.T, body string) []byte {
@@ -76,10 +76,10 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 	must(t, c.Update(ctx, a, "INBOX", updated, false))
 	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 
-	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 11, Existing: map[mail.LocalID]bool{9: true}}))
+	must(t, c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{Validity: 11, Existing: map[mail.LocalID]bool{9: true}}))
 	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 	added := mail.Summary{UID: 12, Validity: 11, Subject: "新摘要"}
-	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 11, Added: []mail.Summary{added}}))
+	must(t, c.ApplySync(ctx, a, "INBOX", protocol.SyncChanges{Validity: 11, Added: []mail.Summary{added}}))
 	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 	expectSearch(t, c, a, "INBOX", "新摘要", []mail.LocalID{12})
 

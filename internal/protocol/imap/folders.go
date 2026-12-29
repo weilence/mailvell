@@ -1,4 +1,4 @@
-package mailcore
+package imap
 
 import (
 	"context"
@@ -7,23 +7,13 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/weilence/mailvell/internal/account"
+
 	mailmodel "github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/protocol"
 )
 
-// FolderStatus is the mailbox metadata returned by STATUS or LIST-STATUS.
-// UIDNEXT alone is not sufficient to prove flags unchanged; callers must also
-// require a reliable UIDVALIDITY and nonzero HIGHESTMODSEQ as appropriate.
-type FolderStatus struct {
-	Validity      uint32
-	UIDNext       mailmodel.LocalID
-	NumMessages   uint32
-	NumUnseen     uint32
-	HighestModSeq uint64
-}
-
-func folderStatusFromData(data *imap.StatusData) FolderStatus {
-	var status FolderStatus
+func folderStatusFromData(data *imap.StatusData) protocol.FolderStatus {
+	var status protocol.FolderStatus
 	if data == nil {
 		return status
 	}
@@ -42,7 +32,7 @@ func folderStatusFromData(data *imap.StatusData) FolderStatus {
 // Status issues one STATUS command for a non-selected mailbox. The caller
 // must not use it for the currently selected mailbox; selected mailboxes are
 // checked with EXAMINE/NOOP/IDLE instead.
-func (s *Session) Status(ctx context.Context, folder string) (FolderStatus, error) {
+func (s *Session) Status(ctx context.Context, folder string) (protocol.FolderStatus, error) {
 	opts := &imap.StatusOptions{NumMessages: true, UIDNext: true, UIDValidity: true, NumUnseen: true}
 	if s.SupportsCondStore() {
 		opts.HighestModSeq = true
@@ -54,7 +44,7 @@ func (s *Session) Status(ctx context.Context, folder string) (FolderStatus, erro
 		return statusErr
 	})
 	if err != nil {
-		return FolderStatus{}, err
+		return protocol.FolderStatus{}, err
 	}
 	return folderStatusFromData(data), nil
 }
@@ -68,8 +58,8 @@ func (s *Session) SelectReadOnly(ctx context.Context, folder string) error {
 	})
 }
 
-func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (FolderPage, error) {
-	page := FolderPage{Validity: sel.UIDValidity, UIDNext: mailmodel.LocalID(sel.UIDNext), HighestModSeq: sel.HighestModSeq}
+func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (protocol.FolderPage, error) {
+	page := protocol.FolderPage{Validity: sel.UIDValidity, UIDNext: mailmodel.LocalID(sel.UIDNext), HighestModSeq: sel.HighestModSeq}
 	if offset >= sel.NumMessages {
 		return page, nil
 	}
@@ -118,9 +108,9 @@ func (s *Session) Folders(ctx context.Context) ([]mailmodel.Folder, error) {
 // FoldersWithStatus lists mailboxes and hierarchy containers and, when the server supports
 // LIST-STATUS, returns status metadata for every listed mailbox from that one
 // command. A rejected RETURN (STATUS ...) falls back once to plain LIST.
-func (s *Session) FoldersWithStatus(ctx context.Context) ([]mailmodel.Folder, map[string]FolderStatus, bool, error) {
+func (s *Session) FoldersWithStatus(ctx context.Context) ([]mailmodel.Folder, map[string]protocol.FolderStatus, bool, error) {
 	var out []mailmodel.Folder
-	var statuses map[string]FolderStatus
+	var statuses map[string]protocol.FolderStatus
 	combined := false
 	err := s.run(ctx, func() error {
 		var opts imap.ListOptions
@@ -141,7 +131,7 @@ func (s *Session) FoldersWithStatus(ctx context.Context) ([]mailmodel.Folder, ma
 		out = s.listedFolders(data)
 		if opts.ReturnStatus != nil {
 			combined = true
-			statuses = make(map[string]FolderStatus, len(data))
+			statuses = make(map[string]protocol.FolderStatus, len(data))
 			for _, item := range data {
 				if item.Status != nil {
 					statuses[item.Mailbox] = folderStatusFromData(item.Status)
@@ -151,15 +141,6 @@ func (s *Session) FoldersWithStatus(ctx context.Context) ([]mailmodel.Folder, ma
 		return nil
 	})
 	return out, statuses, combined, err
-}
-
-func (c Client) Folders(ctx context.Context, a account.Account) ([]mailmodel.Folder, error) {
-	session, err := c.Backend(a).Open(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	return session.Folders(ctx)
 }
 
 func firstAddress(as []imap.Address) string {
@@ -173,27 +154,11 @@ func firstAddress(as []imap.Address) string {
 	return (&mail.Address{Name: a.Name, Address: a.Mailbox + "@" + a.Host}).String()
 }
 
-func (c Client) List(ctx context.Context, a account.Account, folder string, offset, limit uint32) ([]mailmodel.Summary, error) {
-	page, err := c.ListPage(ctx, a, folder, offset, limit)
-	return page.Items, err
-}
-
-// FolderPage is a read-only page plus the mailbox synchronization metadata
-// observed when the page was selected.
-type FolderPage struct {
-	Cursor, NextPage string
-	Validity         uint32
-	UIDNext          mailmodel.LocalID
-	HighestModSeq    uint64
-	Items            []mailmodel.Summary
-	More             bool
-}
-
-func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uint32) (FolderPage, error) {
+func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uint32) (protocol.FolderPage, error) {
 	if limit == 0 || limit > 200 {
 		limit = 100
 	}
-	var page FolderPage
+	var page protocol.FolderPage
 	err := s.run(ctx, func() error {
 		sel, err := s.examineLocked(folder)
 		if err != nil {
@@ -203,15 +168,6 @@ func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uin
 		return err
 	})
 	return page, err
-}
-
-func (c Client) ListPage(ctx context.Context, a account.Account, folder string, offset, limit uint32) (FolderPage, error) {
-	session, err := c.Backend(a).Open(ctx)
-	if err != nil {
-		return FolderPage{}, err
-	}
-	defer session.Close()
-	return session.Page(ctx, folder, PageRequest{Offset: offset, Limit: limit})
 }
 
 func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) mailmodel.Summary {
@@ -236,4 +192,23 @@ func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) mailmod
 	v.ApplyHeaders(headersFromFetch(m))
 	v.Seen = flagsSeen(m.Flags)
 	return v
+}
+
+func (s *Session) UnreadCounts(ctx context.Context, folders []string) map[string]uint32 {
+	counts := make(map[string]uint32)
+	// Pipeline STATUS so a batch needs only one round-trip on most servers.
+	_ = s.run(ctx, func() error {
+		cmds := make([]*imapclient.StatusCommand, len(folders))
+		for i, f := range folders {
+			cmds[i] = s.client.Status(f, &imap.StatusOptions{NumUnseen: true})
+		}
+		for i, cmd := range cmds {
+			data, err := cmd.Wait()
+			if err == nil && data.NumUnseen != nil {
+				counts[folders[i]] = *data.NumUnseen
+			}
+		}
+		return nil
+	})
+	return counts
 }
