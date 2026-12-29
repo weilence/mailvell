@@ -75,7 +75,7 @@ macOS 和 Windows 可运行 `CGO_ENABLED=0 go run -tags reader_smoke ./tests/e2e
 
 ## 交互回归
 
-使用合成邮件和 MyGo 无头测试，覆盖空账户、多账户、长主题、键盘导航和浅色、深色界面。检查 Untracked 和 StaticEffects。
+使用合成邮件和 MyGo 无头测试，覆盖空账户、多账户、长主题、键盘导航和浅色、深色界面。检查 Untracked 和 StaticEffects。原生阅读器冒烟测试还检查深色文字、白底表格、按钮保色、单封配色还原和超长表格回退，并记录表格就绪耗时。
 
 | 场景 | 范围 | 主要验收场景 |
 | --- | --- | --- |

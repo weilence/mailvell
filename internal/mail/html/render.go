@@ -95,15 +95,6 @@ func imageURL(data []byte) string {
 	return "data:image/" + kind + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// A light email canvas often relies on the browser's default dark text.
-// Choose the root defaults as a pair so explicit sender colors still inherit
-// normally, including through nested tables. Ignore inline button styling.
-const lightChannel = `(?:1[89][0-9]|2[0-4][0-9]|25[0-5])`
-const lightColor = `(?:white|whitesmoke|ivory|snow|#(?:[c-f]{3}|(?:[bcdef][a-f0-9]){3})|rgb\(\s*` + lightChannel + `(?:\s*,\s*` + lightChannel + `){2}\s*\))`
-
-var lightBackground = regexp.MustCompile(`(?i)(?:^|[;{])\s*background(?:-color)?\s*:\s*` + lightColor + `(?:[;\s!}]|$)`)
-var lightBGColor = regexp.MustCompile(`(?i)^\s*` + lightColor + `\s*$`)
-
 var cssImage = regexp.MustCompile(`(?i)(url|image-set)\s*\(\s*["']?https?://`)
 var cssCID = regexp.MustCompile(`(?i)url\(\s*["']?cid:([^"')\s]+)["']?\s*\)`)
 
@@ -149,7 +140,6 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		}
 		return cssCID.ReplaceAllStringFunc(raw, func(match string) string { return "url(" + cid(cssCID.FindStringSubmatch(match)[1]) + ")" })
 	}
-	useDark := dark
 	var head *html.Node
 	var clean func(*html.Node)
 	clean = func(n *html.Node) {
@@ -168,23 +158,12 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			case "style":
 				if n.FirstChild != nil {
 					n.FirstChild.Data = css(n.FirstChild.Data)
-					useDark = useDark && !lightBackground.MatchString(n.FirstChild.Data)
 				}
 			}
 			attrs := n.Attr[:0]
 			for _, a := range n.Attr {
 				if a.Namespace != "" || strings.HasPrefix(a.Key, "on") || strings.HasPrefix(a.Key, "data-mailvell-") {
 					continue
-				}
-				if useDark && (a.Key == "bgcolor" || a.Key == "style") {
-					switch tag {
-					case "html", "body", "main", "section", "article", "center", "div", "table", "tr", "td":
-						if a.Key == "bgcolor" {
-							useDark = !lightBGColor.MatchString(a.Val)
-						} else {
-							useDark = !lightBackground.MatchString(a.Val)
-						}
-					}
 				}
 				switch a.Key {
 				case "target", "ping", "download", "referrerpolicy", "attributionsrc", "srcdoc", "action", "formaction", "autofocus", "contenteditable", "manifest", "nonce", "is", "poster", "lowsrc", "dynsrc":
@@ -262,7 +241,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	}
 	folded := foldQuotes(root)
 	theme := "color-scheme:light;background:#ffffff;color:#18181b"
-	if useDark {
+	if dark {
 		theme = "color-scheme:dark;background:#18181b;color:#f4f4f5"
 	}
 	network := ""

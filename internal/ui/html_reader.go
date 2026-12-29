@@ -23,7 +23,12 @@ import (
 var readerHTML string
 
 //go:embed reader/reader.js
-var readerJS string
+var readerSource string
+
+//go:embed reader/darkmode.js
+var readerColors string
+
+var readerJS = "(" + readerSource + ")(" + readerColors + ")"
 
 // Snapshots contain immutable references. Only the wire types below are
 // serialized. In particular, raw MIME and attachment bytes never cross.

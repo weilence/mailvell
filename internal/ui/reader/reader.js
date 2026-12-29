@@ -1,4 +1,4 @@
-(() => {
+(adaptColors) => {
   "use strict";
   const host = document.getElementById("conversation");
   if (!host) return false;
@@ -200,6 +200,12 @@
         doc.documentElement.style.fontSize = (16 * parseFloat(document.documentElement.style.fontSize) / 14)+"px";
       };
       card.scale();
+      if (document.documentElement.classList.contains("dark")) {
+        // Unsupported sender styles must not prevent first layout.
+        try { card.colors = adaptColors(doc, card.original); }
+        catch { card.colors = null; }
+        card.palette.hidden = !card.colors;
+      }
       let changedAt = 0, burst = 0;
       const measure = () => {
         if (disposed || !frame.isConnected) return;
@@ -290,7 +296,8 @@
       clearTimeout(imageTimer);
       cancelAnimationFrame(imageFrame);
       observer?.disconnect();
-      card.scale = card.cleanup = null;
+      card.palette.hidden = true;
+      card.colors = card.scale = card.cleanup = null;
     };
     return slot;
   }
@@ -401,6 +408,15 @@
       more.textContent = details.hidden ? "详情" : "收起";
       more.setAttribute("aria-expanded", String(!details.hidden));
     });
+    const palette = button("查看原始配色", () => {
+      if (!card.colors) return;
+      const restore = anchor();
+      card.original = !card.original;
+      card.colors(card.original);
+      palette.textContent = card.original ? "使用深色配色" : "查看原始配色";
+      restore();
+    });
+    palette.hidden = true;
     details.hidden = true;
     first.append(from,date);
     sub.append(preview,more);
@@ -414,7 +430,8 @@
       if (!e.target.closest("button,a,summary")) send(id,"select");
     });
     el.append(header,content);
-    return {id,el,avatar,from,date,preview,toggle,more,details,content,body};
+    const card = {id,el,avatar,from,date,preview,toggle,more,details,content,body,palette};
+    return card;
   }
 
   function update(c, r) {
@@ -436,6 +453,7 @@
       row.append(node("span",null,label),node("span",null,value));
       c.details.append(row);
     }
+    c.details.append(c.palette);
     if (!r.Open) {
       c.el.classList.remove("waiting");
       c.cleanup?.();
@@ -535,4 +553,4 @@
     return true;
   };
   return true;
-})()
+}

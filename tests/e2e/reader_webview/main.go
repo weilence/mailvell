@@ -316,7 +316,7 @@ func run() {
 				}
 				check(err == nil && text == wantText, "wrong thread body", text, err)
 				colors, err := eval(`[getComputedStyle(document.querySelector("table")).backgroundColor,getComputedStyle(document.querySelector("td")).color].join("/")`)
-				check(err == nil && colors == "rgb(255, 255, 255)/rgb(24, 24, 27)", "mail contrast", colors, err)
+				check(err == nil && colors == "rgb(24, 24, 27)/rgb(244, 244, 245)", "mail contrast", colors, err)
 				m.host.Post(func() { state.Message.Set(threadMail(r)) })
 				layout()
 				check(!m.web.IsDestroyed() && len(created) == 0, "duplicate thread mount", r.Subject)
@@ -330,7 +330,7 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(mixed)
 				state.Chosen.Set(mixed.Key(current))
-				state.Message.Set(&mail.Message{Summary: current, HTML: `<style>body{color:green!important}</style><img src="` + server.URL + `/blocked"><p style="height:1200px">After</p>`})
+				state.Message.Set(&mail.Message{Summary: current, HTML: `<style>body{color:green!important;--ink:#2b2b2b}p{color:var(--ink)!important}</style><img src="` + server.URL + `/blocked"><p style="height:1200px">After<a style="background:#1464ca;color:white">Manage</a><span style="color:#eee;background:#222">Dark</span></p>`})
 			})
 			layout()
 			select {
@@ -357,6 +357,21 @@ func run() {
       && fs[0].contentWindow.getComputedStyle(fs[0].contentDocument.body).color==='rgb(255, 0, 0)'
       && fs[1].contentWindow.getComputedStyle(fs[1].contentDocument.body).color==='rgb(0, 128, 0)'
       && document.querySelectorAll('.notice').length===1;
+   })()`)
+			waitFor(`(() => {
+     const card=document.querySelector('article.selected'), frame=card.querySelector('iframe');
+     const doc=frame.contentDocument, style=selector=>getComputedStyle(doc.querySelector(selector));
+     const toggle=card.querySelector('.details button');
+     if (!toggle || toggle.hidden || style('p').color!=='rgb(244, 244, 245)') return false;
+     card.querySelector('.sub button').click();
+     toggle.click();
+     const light=style('html').backgroundColor==='rgb(255, 255, 255)' && style('p').color==='rgb(43, 43, 43)'
+       && getComputedStyle(document.querySelector('iframe').contentDocument.documentElement).backgroundColor==='rgb(24, 24, 27)';
+     toggle.click();
+     card.querySelector('.sub button').click();
+     return light && frame.contentDocument===doc && style('p').color==='rgb(244, 244, 245)'
+       && style('a').color==='rgb(255, 255, 255)' && style('a').backgroundColor==='rgb(20, 100, 202)'
+       && style('span').color==='rgb(238, 238, 238)' && toggle.textContent==='查看原始配色';
    })()`)
 			waitFor(`innerWidth - document.querySelector('article.selected').getBoundingClientRect().right >= 18 && document.documentElement.scrollWidth <= innerWidth`)
 			waitFor(`(window.dispatchEvent(new Event('wheel')),window.scrollBy(0,130),true)`)

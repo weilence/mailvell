@@ -21,6 +21,10 @@ go tool mygo build -skip-installer .
 
 点击「添加邮箱」，按[账户配置](accounts.zh-CN.md)完成验证。首次同步需要联网。准备[离线使用](offline.zh-CN.md)前打开需要缓存的邮件。重启后默认继续阅读，可在「设置 → 阅读与外观 → 启动时」修改。
 
+## 深色阅读
+
+深色主题下，Mailvell 会调整 HTML 邮件的背景、文字和边框。若图片或文字显示不合适，展开该封邮件的「详情」，点击「查看原始配色」。点击「使用深色配色」可恢复自动调整。切换只对当前邮件临时生效。特别长或复杂的邮件可能保留原配色。
+
 ## 阅读器故障
 
 所有正文，包括纯文本和已缓存邮件，都需要系统 WebView。阅读器失败时自动重建一次，之后可点击「重试阅读器」。Windows 请安装或修复 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，macOS 请通过系统更新升级 WebKit。单封 HTML 邮件可以在阅读器内回退到纯文本。

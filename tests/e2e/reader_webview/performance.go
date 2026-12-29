@@ -5,12 +5,14 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/html"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -71,8 +73,33 @@ func measureReader(host *ui.Context, web *mygo.WebView, state *view.State, ac ac
 			check(err == nil && ok == true, "missing initial header")
 		}
 	}
-	ok, err = page.Eval(`(window.fixtureObserver.disconnect(),window.firstHeader===document.querySelector("article strong") && document.querySelectorAll("article").length===27)`)
+	ok, err = page.Eval(`window.firstHeader===document.querySelector("article strong") && document.querySelectorAll("article").length===27`)
 	check(err == nil && ok == true, "unchanged message header was rebuilt")
+	for _, rows := range []int{500, 2200} {
+		raw := "<table bgcolor=#fff>" + strings.Repeat("<tr><td style='color:#333'>Example</td></tr>", rows) + "</table>"
+		doc, err := mailhtml.Render(raw, nil, false, true)
+		check(err == nil, err)
+		start := time.Now()
+		ok, err := page.Eval(fmt.Sprintf(`window.renderConversation({Reset:true,Dark:true,Scale:1,Order:[%d],Selected:%d,
+			Cards:[{ID:%d,Open:true,Body:{HTML:%q}}]})`, rows, rows, rows, doc.HTML))
+		check(err == nil && ok == true, "long table", err)
+		select {
+		case end := <-ready:
+			fmt.Println("table rows", rows, "ready", end.Sub(start))
+		case <-time.After(3 * time.Second):
+			check(false, "long table timed out")
+		}
+		colors, err := page.Eval(`(() => {
+			const d=document.querySelector('article.selected iframe').contentDocument;
+			return getComputedStyle(d.querySelector('table')).backgroundColor+'/'+getComputedStyle(d.querySelector('td')).color;
+		})()`)
+		want := "rgb(24, 24, 27)/rgb(244, 244, 245)"
+		if rows == 2200 {
+			want = "rgb(255, 255, 255)/rgb(51, 51, 51)"
+		}
+		check(err == nil && colors == want, "long table contrast", colors, err)
+	}
+	waitFor("window.fixtureObserver.disconnect(),true")
 	// Exercise the same focus change as the native collapse-all command.
 	// Scroll away from the selection first so restoring the previous anchor
 	// would leave its header outside the viewport.

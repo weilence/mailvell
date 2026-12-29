@@ -26,7 +26,9 @@ func TestConversationReader(t *testing.T) {
 	msg := func(r mailmodel.Summary) *mailmodel.Message {
 		return &mailmodel.Message{Summary: r, HTML: `<style>body{background:url(https://example.org/pixel)}</style><a href="https://example.org/read">Read</a>`, Raw: []byte("secret"), Attachments: []mailmodel.Attachment{{Name: "file", Data: []byte("secret")}}}
 	}
-	state.Message.Set(msg(reply))
+	notification := msg(reply)
+	notification.HTML += `<p style="color:#2a2a2a">Notification</p>`
+	state.Message.Set(notification)
 	var grant, respond Key
 	var saved, opened string
 	var pending func(Key, *mailmodel.Message, error)
@@ -52,6 +54,8 @@ func TestConversationReader(t *testing.T) {
 		ui.Button("送达").OnClick(func() { pending(box.Key(first), msg(first), nil) })
 	}, 600, 400)
 	defer tt.Close()
+	tt.SetDark(true)
+	tt.Frame()
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -71,11 +75,30 @@ func TestConversationReader(t *testing.T) {
 	patch, prev, urls := snap.patch(nil)
 	c.links = urls
 	for _, r := range patch.Cards {
+		if !patch.Dark || !strings.Contains(r.Body.HTML, "color-scheme:dark") || strings.Contains(r.Body.HTML, "#2a2a2a") != (r.ID == id) {
+			t.Fatal("reader must receive dark defaults and the original per-message styles")
+		}
 		if !r.Body.Sender || r.Body.Notice != "远程图片未加载" || !strings.Contains(r.Body.HTML, "img-src data:;") {
 			t.Fatal("missing per-message protection")
 		}
 	}
 	data, _ := json.Marshal(patch)
+	tt.SetDark(false)
+	tt.Frame()
+	light, lightVersion, _ := snap.patch(prev)
+	if light.Dark || len(light.Cards) != 2 {
+		t.Fatal("switching theme must refresh both HTML documents")
+	}
+	for _, r := range light.Cards {
+		if r.Body == nil || !strings.Contains(r.Body.HTML, "color-scheme:light") {
+			t.Fatal("missing light defaults")
+		}
+	}
+	tt.SetDark(true)
+	tt.Frame()
+	if dark, _, _ := snap.patch(lightVersion); !dark.Dark || len(dark.Cards) != 2 {
+		t.Fatal("failed to restore dark theme")
+	}
 	if strings.Contains(string(data), "secret") || strings.Contains(string(data), "c2VjcmV0") {
 		t.Fatal("raw bytes passed to web page")
 	}
