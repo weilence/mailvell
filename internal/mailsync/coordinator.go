@@ -251,6 +251,26 @@ func (c *Coordinator) Request(accountID, folder string, req Request) {
 	w.addRequest(folder, req)
 }
 
+// InitialSyncPending distinguishes a first load from a cache hit or a
+// background refresh. Requests skipped for freshness or backoff have no
+// completion event for the UI to wait for.
+func (c *Coordinator) InitialSyncPending(accountID, folder string) bool {
+	if c.Stopped() {
+		return false
+	}
+	c.mu.Lock()
+	w := c.workers[accountID]
+	c.mu.Unlock()
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, queued := w.requests[folder]
+	st := w.states[folder]
+	return (queued || w.inflight == folder) && (st == nil || st.lastSuccess.IsZero() && st.lastError == nil)
+}
+
 func (c *Coordinator) StopPrefetch() {
 	if c == nil {
 		return

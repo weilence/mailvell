@@ -48,10 +48,10 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	if a.ListScroll != nil {
 		a.ListScroll.ScrollTo(0, 0)
 	}
+	if a.StatusKind.Peek() == statusSyncing || a.StatusKind.Peek() == statusSyncFailed {
+		a.setStatus(statusPlain, "就绪")
+	}
 	if !hadCached {
-		if a.syncs != nil {
-			a.setStatus(statusSyncing, "正在同步…")
-		}
 		// A folder not visited in this window reads SQLite off the UI thread.
 		// A frame already in memory is shown without any I/O at all.
 		a.loadLocalFolder(ac, folder)
@@ -66,6 +66,11 @@ func (a *app) openNow(ac mc.Account, folder string) {
 		a.syncs.SetSelected(ac.ID, folder)
 	}
 	a.requestFolderSync(ac, folder, false)
+	// Label views query SQLite even when the worker skips a fresh folder.
+	// A local read alone will never generate a sync completion event.
+	if !hadCached && a.syncs.InitialSyncPending(ac.ID, folder) {
+		a.setStatus(statusSyncing, "正在同步…")
+	}
 }
 
 func (a *app) publish(b *mailbox) {

@@ -44,7 +44,11 @@ func mockPolicy() mailsync.Policy {
 
 func newSyncEnv(t *testing.T, caps []string, noModSeq, prefetch bool, msgs map[string][]imapmock.Message, policy mailsync.Policy) *syncEnv {
 	t.Helper()
-	srv, roots := imapmock.Scripted(t, imapmock.Options{Caps: caps, NoModSeq: noModSeq})
+	return newSyncEnvWithOptions(t, imapmock.Options{Caps: caps, NoModSeq: noModSeq}, prefetch, msgs, policy)
+}
+func newSyncEnvWithOptions(t *testing.T, options imapmock.Options, prefetch bool, msgs map[string][]imapmock.Message, policy mailsync.Policy) *syncEnv {
+	t.Helper()
+	srv, roots := imapmock.Scripted(t, options)
 	host, port, err := net.SplitHostPort(srv.Addr())
 	if err != nil {
 		t.Fatal(err)
@@ -1182,4 +1186,35 @@ func TestPrefetchYieldsToManualRefreshWithoutReconnect(t *testing.T) {
 		t.Fatalf("prefetch yield/restart opened another connection: %v", env.srv.Commands())
 	}
 	uitest.CheckClean(t, env.tt)
+}
+
+func TestGmailEmptyViewsDoNotStaySyncing(t *testing.T) {
+	env := newSyncEnvWithOptions(t, imapmock.Options{
+		Caps:           []string{"IMAP4rev1", "X-GM-EXT-1"},
+		ListAttributes: map[string]string{"All": "\\All", "Stars": "\\Flagged", "Drafts": "\\Drafts"},
+	}, false, map[string][]imapmock.Message{
+		"All":   {{Subject: "Inbox", GmailID: "51", GmailThread: "52", GmailLabels: "\\Inbox"}},
+		"INBOX": nil, "Stars": nil, "Drafts": nil,
+	}, mockPolicy())
+	uitest.Wait(t, env.tt, "initial inbox", func() bool { return env.tt.HasText("Inbox") })
+	for i, folder := range []string{"Stars", "Drafts", "Stars", "Drafts"} {
+		if i == 2 {
+			env.srv.ResetCommands()
+		}
+		label := map[string]string{"Stars": "已加星标", "Drafts": "草稿箱"}[folder]
+		if err := env.tt.Click(label); err != nil {
+			t.Fatal(err, env.tt.Texts())
+		}
+		if i < 2 {
+			uitest.Wait(t, env.tt, "first sync "+folder, func() bool {
+				return env.app.Snapshot().Box.Folder == folder && env.tt.HasText("当前文件夹为空") && env.app.Snapshot().Status == "同步完成" && countCommands(env.srv, "FETCH") >= i+2
+			})
+		} else {
+			env.tt.Frame()
+			if env.app.Snapshot().Box.Folder != folder || !env.tt.HasText("当前文件夹为空") || env.tt.HasText("正在同步…") || env.tt.HasText("正在同步邮件…") {
+				t.Fatal(folder, env.tt.Texts())
+			}
+		}
+	}
+	assertNoCommands(t, env.srv, "EXAMINE", "FETCH", "UID FETCH", "UID SEARCH")
 }
