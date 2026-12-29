@@ -8,6 +8,27 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
+func TestOperationTargetAcrossFolders(t *testing.T) {
+	first := mailcache.Operation{Scope: "a", Folder: "INBOX", Validity: 1, UID: 2}
+	second := first
+	second.Folder = "Archive"
+	if operationTarget(first, false) == operationTarget(second, false) {
+		t.Fatal("ordinary IMAP UIDs are folder-local")
+	}
+	if operationTarget(first, true) != operationTarget(second, true) {
+		t.Fatal("Gmail API labels should share a target")
+	}
+	first.IMAPRemote, second.IMAPRemote = "123", "123"
+	second.Validity, second.UID = 3, 4
+	if operationTarget(first, false) != operationTarget(second, false) {
+		t.Fatal("Gmail IMAP views should share the provider message ID")
+	}
+	second.Scope = "b"
+	if operationTarget(first, false) == operationTarget(second, false) {
+		t.Fatal("different accounts should never share a target")
+	}
+}
+
 func TestQueueFailureReasons(t *testing.T) {
 	op := mailcache.Operation{Folder: "INBOX", Target: "Archive"}
 	cases := []struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -168,14 +169,17 @@ func (s *Service) RetryArchive(ctx context.Context) error {
 	if target == nil {
 		return nil
 	}
-	ac, i := target.Account, target.Identity
-	if cfg := s.configNow(); cfg != nil {
-		if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
-			ac = latest
-		}
-		if latest, ok := senderByID(*cfg, ac, i.ID); ok {
-			i = latest
-		}
+	cfg := s.configNow()
+	if cfg == nil {
+		return errors.New("无法读取邮箱配置，已保留待归档副本")
+	}
+	ac, ok := accountByID(cfg.Accounts, target.Account.ID)
+	if !ok || !mailcache.SameSentMailbox(target.Account, ac) {
+		return errors.New("原邮箱已删除或变更，请恢复原邮箱设置后重试归档")
+	}
+	i, ok := senderByID(*cfg, ac, target.Identity.ID)
+	if !ok {
+		return errors.New("原发件身份不存在，已保留待归档副本")
 	}
 	raw := target.Raw
 	cache := s.cacheNow()

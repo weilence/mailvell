@@ -204,10 +204,16 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			result.accountID, result.err = op.AccountID, ctx.Err()
 			break
 		}
+		ac, found := accountByID(cfg.Accounts, op.AccountID)
+		target := operationTarget(op, found && ac.Protocol() == mc.Gmail)
 		if op.Failed {
+			// Preserve the first failure, including across restarts. Later
+			// blocked rows already include its reason.
+			if _, exists := blocked[target]; !exists {
+				blocked[target] = op.Reason
+			}
 			continue
 		}
-		target := queueTarget{scope: op.Scope, folder: op.Folder, validity: op.Validity, uid: uint32(op.UID)}
 		if earlier, ok := blocked[target]; ok {
 			if err := cache.FailOperation(ctx, op, "前序操作未完成（"+earlier+"）"); err != nil {
 				result.accountID, result.err = op.AccountID, err
@@ -215,8 +221,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			}
 			continue
 		}
-		ac, ok := accountByID(cfg.Accounts, op.AccountID)
-		if !ok {
+		if !found {
 			if err := cache.FailOperation(ctx, op, "账户已被删除，无法同步此操作"); err != nil {
 				result.accountID, result.err = op.AccountID, err
 				return result
@@ -322,6 +327,20 @@ type queueTarget struct {
 	folder   string
 	validity uint32
 	uid      uint32
+	remote   string
+}
+
+func operationTarget(op mailcache.Operation, gmailAPI bool) queueTarget {
+	// A Gmail message may be edited through several labels. The IMAP
+	// extension stores its provider ID; the API uses a shared local key.
+	if op.IMAPRemote != "" {
+		return queueTarget{scope: op.Scope, remote: op.IMAPRemote}
+	}
+	target := queueTarget{scope: op.Scope, validity: op.Validity, uid: uint32(op.UID)}
+	if !gmailAPI {
+		target.folder = op.Folder
+	}
+	return target
 }
 
 // Enqueue persists an offline operation in the same transaction that updates

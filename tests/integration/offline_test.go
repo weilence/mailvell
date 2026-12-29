@@ -11,6 +11,54 @@ import (
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
+func TestFailedOperationBlocksLaterIntentAcrossRestart(t *testing.T) {
+	srv := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}}, false, "INBOX")
+	imapmock.Append(t, srv.User, "INBOX", "First", "Body")
+	imapmock.Append(t, srv.User, "INBOX", "Second", "Body")
+	ac, client := mailbox(t, srv)
+	ctx, dir := deadline(t), t.TempDir()
+	items, err := client.List(ctx, ac, "INBOX", 0, 100)
+	if err != nil || len(items) != 2 {
+		t.Fatal("list fixtures", err)
+	}
+	withMailbox(t, dir, ac, client, func(db *mailcache.Cache, _ *outbox.Service) {
+		op, err := db.EnqueueOperation(ctx, ac, "INBOX", items[0], mailcache.ActionSeen, "false")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.FailOperation(ctx, op, "模拟服务器拒绝"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	withMailbox(t, dir, ac, client, func(db *mailcache.Cache, queue *outbox.Service) {
+		for _, item := range items {
+			if err := queue.Enqueue(ctx, ac, "INBOX", item, mailcache.ActionSeen, "true"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		queue.Flush(ctx)
+		ops, err := db.Operations(ctx)
+		if err != nil || len(ops) != 2 || !ops[0].Failed || !ops[1].Failed || ops[1].UID != items[0].UID {
+			t.Fatalf("expected both changes to the first message blocked, got %v, %v", ops, err)
+		}
+		remote, err := client.List(ctx, ac, "INBOX", 0, 100)
+		if err != nil || len(remote) != 2 || remote[0].Seen || !remote[1].Seen {
+			t.Fatal("only the independent message should have changed", err)
+		}
+		if err := queue.RetryFailed(ctx); err != nil {
+			t.Fatal(err)
+		}
+		queue.Flush(ctx)
+		remote, err = client.List(ctx, ac, "INBOX", 0, 100)
+		if err != nil || len(remote) != 2 || !remote[0].Seen || !remote[1].Seen {
+			t.Fatal("retry must preserve the latest intent", err)
+		}
+		if ops, err := db.Operations(ctx); err != nil || len(ops) != 0 {
+			t.Fatal("queue not drained", err)
+		}
+	})
+}
+
 func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 	srv := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, false, "INBOX")
 	imapmock.Append(t, srv.User, "INBOX", "Queued", "Body")

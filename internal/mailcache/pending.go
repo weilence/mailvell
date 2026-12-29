@@ -28,6 +28,12 @@ func (c *Cache) HasPendingWork(ctx context.Context, a mc.Account) (bool, error) 
 func sentScope(a mc.Account) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(Scope(a)+"\x00"+a.Email)))
 }
+
+// SameSentMailbox applies the durable archive scope to session-only copies too.
+func SameSentMailbox(original, current mc.Account) bool {
+	return sentScope(original) == sentScope(current)
+}
+
 func (c *Cache) QueueSent(ctx context.Context, a mc.Account, i mc.Identity, raw []byte) (string, error) {
 	id := mc.NewID()
 	_, err := c.db.ExecContext(ctx, "INSERT INTO pending_sent VALUES(?,?,?,?,?)", id, sentScope(a), i.ID, time.Now().UnixNano(), raw)

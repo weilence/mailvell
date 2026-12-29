@@ -49,6 +49,63 @@ func TestPendingArchiveStackAndRestore(t *testing.T) {
 	}
 }
 
+func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
+	for _, durable := range []bool{false, true} {
+		name := "memory"
+		if durable {
+			name = "disk"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}}, false, "INBOX", "Sent")
+			ac, client := mailbox(t, srv)
+			sender := mc.Identity{ID: "alias", AccountID: ac.ID, Email: "alias@example.org", SentFolder: "Sent"}
+			cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{sender}}
+			ctx := deadline(t)
+			raw, _, err := mc.BuildMessage(sender, mc.Draft{To: "recipient@example.org", Subject: "Pending", Body: "Test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			withMailbox(t, t.TempDir(), ac, client, func(db *mailcache.Cache, service *outbox.Service) {
+				var id string
+				if durable {
+					id, err = db.QueueSent(ctx, ac, sender, raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				service.RecordArchiveFailure(id, ac, sender, raw)
+				other := ac
+				other.Email = "replacement@example.org"
+				renamed := ac
+				renamed.Incoming.Username = "other"
+				for _, changed := range []mc.Config{
+					{Accounts: []mc.Account{other}, Identities: cfg.Identities},
+					{Accounts: []mc.Account{renamed}, Identities: cfg.Identities},
+					{Accounts: cfg.Accounts},
+					{},
+				} {
+					service.UpdateConfig(changed)
+					if err := service.RetryArchive(ctx); err == nil || !service.HasPending() {
+						t.Fatal("retry must reject a changed mailbox or missing sender and keep the copy")
+					}
+				}
+				items, err := client.List(ctx, ac, "Sent", 0, 100)
+				if err != nil || len(items) != 0 {
+					t.Fatal("unexpected archive before restoring configuration", err)
+				}
+				service.UpdateConfig(cfg)
+				if err := service.RetryArchive(ctx); err != nil || service.HasPending() {
+					t.Fatal("retry with original configuration", err)
+				}
+				items, err = client.List(ctx, ac, "Sent", 0, 100)
+				if err != nil || len(items) != 1 {
+					t.Fatal("expected one archived copy", err)
+				}
+			})
+		})
+	}
+}
+
 func TestArchiveRetryAfterRestart(t *testing.T) {
 	srv := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}}, false, "INBOX")
 	ac, client := mailbox(t, srv)

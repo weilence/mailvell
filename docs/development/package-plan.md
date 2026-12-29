@@ -62,4 +62,4 @@
 | 5 | 调整同步、存储、草稿和 HTML 包归属 | 逐包迁移，同版本重启、事务边界与阅读安全约束保持一致。用双账户回环测试单独评估同步并发 |
 | 6 | 试拆写信界面，回看 app 和 ui 的剩余职责 | 多窗口焦点、恢复草稿、发送期间关闭保护和切换账户场景通过。无新增可写全局状态 |
 
-每步用 [代码地图中的命令](code-map.md#依赖核对)检查生产依赖，按[测试分层](testing.md#测试分层)验证，并同步更新实际代码地图。重点覆盖现有的 `TestOfflineReplayBeforeFirstSync`、`TestArchiveRetryAfterRestart` 和 `TestSwitchRequiresEmptyMailboxQueue`。第一步的新回归场景仍需加入正式测试。
+每步用 [代码地图中的命令](code-map.md#依赖核对)检查生产依赖，按[测试分层](testing.md#测试分层)验证，并同步更新实际代码地图。重点覆盖现有的 `TestOfflineReplayBeforeFirstSync`、`TestArchiveRetryAfterRestart` 和 `TestSwitchRequiresEmptyMailboxQueue`。第一步的回归用例为 `TestArchiveRetryRequiresOriginalMailboxAndSender`、`TestFailedOperationBlocksLaterIntentAcrossRestart` 和 `TestOperationTargetAcrossFolders`。
