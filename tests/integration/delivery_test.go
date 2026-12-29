@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
@@ -25,20 +27,20 @@ func localDelivery(t *testing.T, start bool) {
 	}
 	srv := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}, cap: {}}, start, "INBOX", "Sent", "Archive", "Trash")
 	ep := endpoint(t, srv.Addr, "user", start)
-	a := mc.Account{ID: "a", Email: "inbox@example.org", Incoming: ep}
-	i := mc.Identity{ID: "b", AccountID: a.ID, Email: "alias@example.net"}
-	c := mc.Client{Secrets: testutil.Secrets{mc.IdentitySecret(i.ID): "out", mc.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
+	a := account.Account{ID: "a", Email: "inbox@example.org", Incoming: ep}
+	i := account.Identity{ID: "b", AccountID: a.ID, Email: "alias@example.net"}
+	c := mc.Client{Secrets: testutil.Secrets{account.IdentitySecret(i.ID): "out", account.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	probe, transmitted := smtpSink(t, srv.TLS, start, "test")
-	p := mc.Preset{Incoming: ep, Outgoing: probe}
+	p := account.Preset{Incoming: ep, Outgoing: probe}
 	if err := c.VerifyPreset(ctx, p, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if _, sent := <-transmitted; sent {
 		t.Fatal("login probe sent a message")
 	}
-	if err := c.VerifyPreset(ctx, mc.Preset{Incoming: ep}, "test"); err == nil {
+	if err := c.VerifyPreset(ctx, account.Preset{Incoming: ep}, "test"); err == nil {
 		t.Fatal(err)
 	}
 	badSMTP, _ := smtpSink(t, srv.TLS, start, "other")
@@ -46,7 +48,7 @@ func localDelivery(t *testing.T, start bool) {
 	if err := c.VerifyPreset(ctx, p, "test"); err == nil || !strings.Contains(err.Error(), "发信登录失败") {
 		t.Fatal("expected SMTP failure", err)
 	}
-	d := mc.Draft{To: "one@example.org", Bcc: "private@example.org", Subject: "测试", Body: "example", Attachments: []mc.Attachment{{Name: "文件.dat", Data: bytes.Repeat([]byte{42}, 123)}}}
+	d := mail.Draft{To: "one@example.org", Bcc: "private@example.org", Subject: "测试", Body: "example", Attachments: []mail.Attachment{{Name: "文件.dat", Data: bytes.Repeat([]byte{42}, 123)}}}
 	for _, folder := range []string{"", "missing"} {
 		out, got := smtpSink(t, srv.TLS, start, "out")
 		i.Outgoing = out

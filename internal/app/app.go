@@ -8,7 +8,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/delivery"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailauth"
@@ -23,7 +25,7 @@ type app struct {
 	sessions  *sessionStore
 	resumeKey key
 
-	directories      map[string][]mc.Folder
+	directories      map[string][]mail.Folder
 	disk             *mailcache.Cache
 	diskFailure      bool
 	imageWrites      sync.WaitGroup
@@ -34,7 +36,7 @@ type app struct {
 	client           mc.Client
 	searchSerial     int
 	searchCancel     context.CancelFunc
-	searchCache      func(context.Context, mc.Account, string, string, int) (mailcache.SearchResult, error)
+	searchCache      func(context.Context, account.Account, string, string, int) (mailcache.SearchResult, error)
 	cancel           context.CancelFunc
 	serial           int
 	cache            map[[2]string]*mailbox
@@ -46,7 +48,7 @@ type app struct {
 	cacheUsageSerial int
 	cacheUsageCancel context.CancelFunc
 	applyTheme       func(string)
-	deliverMail      func(context.Context, mc.Account, mc.Identity, mc.Draft) (string, []byte, error, error)
+	deliverMail      func(context.Context, account.Account, account.Identity, mail.Draft) (string, []byte, error, error)
 	openComposer     func(*composer)
 	openBrowser      func(string) error
 	composers        []*composer
@@ -71,7 +73,7 @@ func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 	}
 	a := &app{
 		State:          view.NewState(&c, b),
-		directories:    make(map[string][]mc.Folder),
+		directories:    make(map[string][]mail.Folder),
 		store:          st,
 		client:         mc.Client{IDs: &mailcache.TransientIDs{}, Secrets: st.Secrets, OAuth: mailauth.New(st.Secrets)},
 		cache:          map[[2]string]*mailbox{},
@@ -165,7 +167,7 @@ func (a *app) actions() view.Actions {
 		SetLabel: a.setLabel,
 		Move:     a.move,
 		Respond:  a.respondToMessage,
-		Folders: func(accountID string) []mc.Folder {
+		Folders: func(accountID string) []mail.Folder {
 			return a.directories[accountID]
 		},
 		CancelAuthorization: a.cancelAuthorization,

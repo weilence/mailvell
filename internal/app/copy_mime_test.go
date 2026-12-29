@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
@@ -14,12 +16,12 @@ func TestCopyOriginalMIME(t *testing.T) {
 	const original = "Subject: Original\r\nX-Trace: first\r\n\tsecond\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=sample\r\n\r\n--sample\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=3E=3E Quote\r\n--sample\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=test.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--sample--\r\n"
 	for _, thread := range []bool{false, true} {
 		ac := cacheTestAccount()
-		item := mc.Summary{UID: 1, Validity: 3, Subject: "Original", From: "a@example.org", MessageID: "root", Seen: thread, Cached: true}
+		item := mail.Summary{UID: 1, Validity: 3, Subject: "Original", From: "a@example.org", MessageID: "root", Seen: thread, Cached: true}
 		selected := item
-		items := []mc.Summary{item}
+		items := []mail.Summary{item}
 		if thread {
-			selected = mc.Summary{UID: 2, Validity: 3, Subject: "Re: Original", Parent: "root", MessageID: "reply", Seen: true, Cached: true}
-			items = []mc.Summary{selected, item}
+			selected = mail.Summary{UID: 2, Validity: 3, Subject: "Re: Original", Parent: "root", MessageID: "reply", Seen: true, Cached: true}
+			items = []mail.Summary{selected, item}
 		}
 		disk, err := mailcache.Open(t.TempDir())
 		if err != nil {
@@ -38,11 +40,11 @@ func TestCopyOriginalMIME(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{ac}})
+		a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []account.Account{ac}})
 		a.disk = disk
 		box := &mailbox{Account: ac, Folder: "INBOX", Items: items}
 		a.Box.Set(box)
-		a.Message.Set(&mc.Message{Summary: selected, Body: "Decoded only"})
+		a.Message.Set(&mail.Message{Summary: selected, Body: "Decoded only"})
 		a.Chosen.Set(box.Key(selected))
 		tt := ui.NewTester(a.view, 1200, 750)
 		defer tt.Close()

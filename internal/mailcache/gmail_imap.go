@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -14,8 +16,8 @@ type rowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func usesLabels(ctx context.Context, q rowReader, a mc.Account) (bool, error) {
-	if a.Protocol() == mc.Gmail {
+func usesLabels(ctx context.Context, q rowReader, a account.Account) (bool, error) {
+	if a.Protocol() == account.Gmail {
 		return true, nil
 	}
 	var active bool
@@ -25,7 +27,7 @@ func usesLabels(ctx context.Context, q rowReader, a mc.Account) (bool, error) {
 
 // GmailIMAPState returns the previously indexed physical UIDs, including
 // older messages reached via a sparse label rather than an All Mail page.
-func (c *Cache) GmailIMAPState(ctx context.Context, a mc.Account, source, folder string, more bool) (int, []mc.Summary, error) {
+func (c *Cache) GmailIMAPState(ctx context.Context, a account.Account, source, folder string, more bool) (int, []mail.Summary, error) {
 	key := Scope(a)
 	var depth int
 	err := c.db.QueryRowContext(ctx, "SELECT depth FROM gmail_imap_pages WHERE scope=? AND folder=? AND source=?", key, folder, source).Scan(&depth)
@@ -40,13 +42,13 @@ func (c *Cache) GmailIMAPState(ctx context.Context, a mc.Account, source, folder
 		return 0, nil, err
 	}
 	defer rows.Close()
-	var known []mc.Summary
+	var known []mail.Summary
 	for rows.Next() {
 		var data []byte
 		if err = rows.Scan(&data); err != nil {
 			return 0, nil, err
 		}
-		var s mc.Summary
+		var s mail.Summary
 		if err = json.Unmarshal(data, &s); err != nil {
 			return 0, nil, err
 		}
@@ -55,8 +57,8 @@ func (c *Cache) GmailIMAPState(ctx context.Context, a mc.Account, source, folder
 	return depth, known, rows.Err()
 }
 
-func (c *Cache) StoreGmailIMAP(ctx context.Context, a mc.Account, folder string, page mc.GmailIMAPPage, known []mc.Summary) error {
-	if a.Protocol() != mc.IMAP || page.Source == "" || page.Validity == 0 {
+func (c *Cache) StoreGmailIMAP(ctx context.Context, a account.Account, folder string, page mc.GmailIMAPPage, known []mail.Summary) error {
+	if a.Protocol() != account.IMAP || page.Source == "" || page.Validity == 0 {
 		return mc.ErrInvalidTarget
 	}
 	key := Scope(a)
@@ -79,7 +81,7 @@ func (c *Cache) StoreGmailIMAP(ctx context.Context, a mc.Account, folder string,
 	if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO gmail_imap_pages VALUES(?,?,?,?,?,?)", key, folder, page.Source, page.Validity, page.Depth, page.More); err != nil {
 		return err
 	}
-	previous := map[string]mc.Summary{}
+	previous := map[string]mail.Summary{}
 	for _, s := range known {
 		previous[s.RemoteID] = s
 	}
@@ -97,7 +99,7 @@ func (c *Cache) StoreGmailIMAP(ctx context.Context, a mc.Account, folder string,
 		if err != nil {
 			return err
 		}
-		s.UID = mc.LocalID(id)
+		s.UID = mail.LocalID(id)
 		s.Validity = page.Validity
 		if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder='' AND uid=? AND validity<>?", key, id, page.Validity); err != nil {
 			return err
@@ -114,12 +116,12 @@ func (c *Cache) StoreGmailIMAP(ctx context.Context, a mc.Account, folder string,
 	return tx.Commit()
 }
 
-func projectIMAPMove(ctx context.Context, tx *sql.Tx, op Operation, s *mc.Summary) error {
+func projectIMAPMove(ctx context.Context, tx *sql.Tx, op Operation, s *mail.Summary) error {
 	var data []byte
 	if err := tx.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", op.Scope).Scan(&data); err != nil {
 		return err
 	}
-	var folders []mc.Folder
+	var folders []mail.Folder
 	if err := json.Unmarshal(data, &folders); err != nil {
 		return err
 	}

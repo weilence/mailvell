@@ -5,8 +5,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func setupHint(address string) string {
@@ -14,7 +14,7 @@ func setupHint(address string) string {
 	if email == "" {
 		return "填写邮件地址后，可使用浏览器登录或填写服务商授权码。"
 	}
-	if p, ok := mc.LookupPreset(email); ok {
+	if p, ok := account.LookupPreset(email); ok {
 		return p.Hint
 	}
 	_, domain, ok := strings.Cut(strings.ToLower(email), "@")
@@ -33,7 +33,7 @@ func (v *View) accounts() {
 					selected := v.state.SettingsID.Get()
 					_ = v.state.Config.Get()
 					if selected == NewAccountID && v.state.NewAccountEditor != nil {
-						v.accountEditor(v.state.NewAccountEditor, mc.Account{}, true)
+						v.accountEditor(v.state.NewAccountEditor, account.Account{}, true)
 						return
 					}
 					ac, ok := v.settingsAccount()
@@ -63,7 +63,7 @@ func (v *View) accounts() {
 
 // settingsAccount resolves the account whose details the account-management
 // window and its forms act on.
-func (v *View) settingsAccount() (mc.Account, bool) {
+func (v *View) settingsAccount() (account.Account, bool) {
 	cfg := v.state.Config.Peek()
 	for _, ac := range cfg.Accounts {
 		if ac.ID == v.state.SettingsID.Peek() {
@@ -78,7 +78,7 @@ func (v *View) settingsAccount() (mc.Account, bool) {
 	if len(cfg.Accounts) > 0 {
 		return cfg.Accounts[0], true
 	}
-	return mc.Account{}, false
+	return account.Account{}, false
 }
 
 func (v *View) accountsList() {
@@ -145,7 +145,7 @@ func (v *View) accountsList() {
 	})
 }
 
-func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
+func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew bool) {
 	ui.Column().Style(wide, grow, s.MinHeight(0), s.Gap(12)).Children(func() {
 		ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Column().Style(grow, s.Width(0), s.Gap(2)).Children(func() {
@@ -183,8 +183,8 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 					if ed.Manual.Get() {
 						return ""
 					}
-					p, _ := mc.LookupPreset(ed.Email.Get())
-					if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+					p, _ := account.LookupPreset(ed.Email.Get())
+					if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 						return mailauth.Google
 					}
 					if p.BrowserOnly || strings.TrimSpace(ed.Secret.Get()) == "" {
@@ -210,7 +210,7 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 					if ed.Manual.Get() || browser.Get() != "" {
 						return false
 					}
-					_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+					_, ok := account.LookupPreset(strings.TrimSpace(ed.Email.Get()))
 					return !ok || strings.TrimSpace(ed.Secret.Get()) == ""
 				}).OnClick(func() {
 					v.submitAccount(ed, isNew, !ed.Manual.Peek(), browser.Peek())
@@ -275,7 +275,7 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 							ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 								ui.Button("手动设置").OnClick(func() {
 									ed.Error.Set("")
-									if p, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Peek())); ok {
+									if p, ok := account.LookupPreset(strings.TrimSpace(ed.Email.Peek())); ok {
 										ed.applyPreset(p)
 									}
 									ed.Manual.Set(true)
@@ -310,7 +310,7 @@ func (v *View) accountEditor(ed *AccountEditor, saved mc.Account, isNew bool) {
 							})
 						}
 						ui.Dynamic(func() {
-							if googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+							if googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 								ui.Text("已发送副本由 Google 自动保存。").Style(v.muted(), wide)
 							} else {
 								ui.Collapsible("发信与已发送", ed.DeliveryOpen, func() { v.deliveryOptions(ed.SentFolder, ed.ServerSaves) })
@@ -353,7 +353,7 @@ func (v *View) stackedField(caption, label string, sig *ui.Signal[string], place
 	})
 }
 
-func (v *View) savedConnection(ed *AccountEditor, saved mc.Account) {
+func (v *View) savedConnection(ed *AccountEditor, saved account.Account) {
 	provider := saved.Grant.Provider
 	if provider == "" {
 		provider = saved.UpgradeProvider()
@@ -365,7 +365,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved mc.Account) {
 			}
 		})
 		if provider != "" {
-			preset, _ := mc.OAuthPreset(provider, saved.Email)
+			preset, _ := account.OAuthPreset(provider, saved.Email)
 			ui.Checkbox(ed.Upgrade, "改用 "+preset.Provider+" 登录").Disabled(func() bool { return ed.serverChanged(saved) }).Tooltip("请先保存或重置邮箱地址及服务器修改。授权后将替换收发密码。")
 			ui.Watch(ed.Upgrade.Get, func(next, prev bool) {
 				if !next && prev {
@@ -381,7 +381,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved mc.Account) {
 		if saved.Grant.ID == "" && !ed.Upgrade.Get() {
 			ui.Text("IMAP + SMTP · 密码 / 授权码").Style(v.muted())
 		} else {
-			preset, _ := mc.OAuthPreset(provider, saved.Email)
+			preset, _ := account.OAuthPreset(provider, saved.Email)
 			if provider == mailauth.Google {
 				ui.Text("Google · OAuth 2.0").Style(v.muted())
 				v.googleConnection(ed)
@@ -418,7 +418,7 @@ func (v *View) savedConnection(ed *AccountEditor, saved mc.Account) {
 			})
 		}
 	})
-	if saved.Protocol() == mc.IMAP {
+	if saved.Protocol() == account.IMAP {
 		ui.Show(func() bool { return !ed.needsAuthorization(saved) }, func() {
 			ui.Text(func() string {
 				return "收信 " + serverSummary(ed.Incoming) + "   ·   发信 " + serverSummary(ed.Outgoing)
@@ -433,7 +433,7 @@ func (v *View) googleConnection(ed *AccountEditor) {
 		ui.Select(ed.GoogleConnection, []string{gmailAPIOption, googleIMAPOption}).Label("Google 连接方式").Style(grow)
 	})
 	ui.Text(func() string {
-		if googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+		if googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 			return "支持 Gmail 标签、会话和在线搜索，需要启用 Gmail API。"
 		}
 		return "使用标准文件夹收发邮件。Google 登录需要完整邮件访问权限。"
@@ -442,10 +442,10 @@ func (v *View) googleConnection(ed *AccountEditor) {
 
 func (v *View) browserLoginOptions(ed *AccountEditor) {
 	ui.Show(func() bool {
-		p, known := mc.LookupPreset(ed.Email.Get())
+		p, known := account.LookupPreset(ed.Email.Get())
 		return p.Browser == mailauth.Google || (!known && strings.Contains(ed.Email.Get(), "@"))
 	}, func() { v.googleConnection(ed) })
-	ui.Show(func() bool { _, known := mc.LookupPreset(ed.Email.Get()); return !known }, func() {
+	ui.Show(func() bool { _, known := account.LookupPreset(ed.Email.Get()); return !known }, func() {
 		ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text("浏览器登录").Style(v.muted(), s.Width(96))
 			for _, option := range []struct {
@@ -460,12 +460,12 @@ func (v *View) browserLoginOptions(ed *AccountEditor) {
 			}
 		})
 	})
-	ui.Show(func() bool { p, known := mc.LookupPreset(ed.Email.Get()); return !known || p.Browser != "" }, func() {
+	ui.Show(func() bool { p, known := account.LookupPreset(ed.Email.Get()); return !known || p.Browser != "" }, func() {
 		ui.Text("通过系统浏览器授权收发邮件，无需提供登录密码。").Style(v.muted(), wide, v.font(12))
 	})
 	ui.Show(func() bool {
-		p, known := mc.LookupPreset(ed.Email.Get())
-		return known && !p.BrowserOnly && (p.Browser != mailauth.Google || googleProtocol(ed.GoogleConnection.Get()) == mc.IMAP)
+		p, known := account.LookupPreset(ed.Email.Get())
+		return known && !p.BrowserOnly && (p.Browser != mailauth.Google || googleProtocol(ed.GoogleConnection.Get()) == account.IMAP)
 	}, func() {
 		v.editorField("密码 / 授权码", ed.Secret, "服务商授权码或应用专用密码", true)
 	})
@@ -474,23 +474,23 @@ func (v *View) browserLoginOptions(ed *AccountEditor) {
 func (v *View) quickPresetHint(ed *AccountEditor) {
 	ui.Column().Style(wide, s.Padding(12), s.Gap(4), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
 		ui.Text(func() string {
-			if p, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get())); ok {
+			if p, ok := account.LookupPreset(strings.TrimSpace(ed.Email.Get())); ok {
 				return "已识别 · " + p.Provider
 			}
 			return "快速配置"
 		}).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent), v.font(13))
 		ui.Text(func() string { return setupHint(ed.Email.Get()) }).Style(wide, v.font(13))
 		ui.Show(func() bool {
-			_, ok := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+			_, ok := account.LookupPreset(strings.TrimSpace(ed.Email.Get()))
 			return ok
 		}, func() {
 			ui.Text(func() string {
-				p, _ := mc.LookupPreset(strings.TrimSpace(ed.Email.Get()))
-				if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == mc.Gmail {
+				p, _ := account.LookupPreset(strings.TrimSpace(ed.Email.Get()))
+				if p.Browser == mailauth.Google && googleProtocol(ed.GoogleConnection.Get()) == account.Gmail {
 					return "Google 登录 · 使用 Gmail API 收发邮件"
 				}
 				if p.Browser != "" && strings.TrimSpace(ed.Secret.Get()) == "" {
-					p, _ = mc.OAuthPresetFor(p.Browser, mc.IMAP, strings.TrimSpace(ed.Email.Get()))
+					p, _ = account.OAuthPresetFor(p.Browser, account.IMAP, strings.TrimSpace(ed.Email.Get()))
 				}
 				return "收信 " + p.Incoming.Address() + "（" + p.Incoming.Security + "） · 发信 " + p.Outgoing.Address() + "（" + p.Outgoing.Security + "）"
 			}).Style(v.muted(), wide, v.font(12))
@@ -560,7 +560,7 @@ func (v *View) deliveryOptions(sentFolder *ui.Signal[string], serverSaves *ui.Si
 	})
 }
 
-func (v *View) identitiesSection(ac mc.Account) {
+func (v *View) identitiesSection(ac account.Account) {
 	ui.Column().Style(wide, s.Gap(10)).Children(func() {
 		ui.Row().Style(wide, s.Align(s.Center)).Children(func() {
 			ui.Text("独立发件身份").Style(v.font(16), s.FontWeight(s.Bold), grow)
@@ -568,7 +568,7 @@ func (v *View) identitiesSection(ac mc.Account) {
 				v.state.BeginNewIdentity(ac.ID)
 			})
 		})
-		var identities []mc.Identity
+		var identities []account.Identity
 		for _, i := range v.state.Config.Peek().Identities {
 			if i.AccountID == ac.ID {
 				identities = append(identities, i)
@@ -592,7 +592,7 @@ func (v *View) submitAccount(ed *AccountEditor, isNew, quick bool, provider mail
 		return
 	}
 	email := strings.TrimSpace(ed.Email.Peek())
-	protocol := mc.IMAP
+	protocol := account.IMAP
 	if provider == mailauth.Google {
 		protocol = googleProtocol(ed.GoogleConnection.Peek())
 	}
@@ -635,14 +635,14 @@ func (v *View) cancelNewAccount() {
 	v.state.SettingsID.Set(next)
 }
 
-func endpointLabel(ep mc.Endpoint) string {
+func endpointLabel(ep account.Endpoint) string {
 	if ep.Host == "" {
 		return "未设置"
 	}
 	return ep.Address()
 }
 
-func (v *View) identityRow(i mc.Identity) {
+func (v *View) identityRow(i account.Identity) {
 	name := i.Name
 	if name == "" {
 		name = i.Email
@@ -658,7 +658,7 @@ func (v *View) identityRow(i mc.Identity) {
 	})
 }
 
-func (v *View) identityEditor(ed *IdentityEditor, ac mc.Account) {
+func (v *View) identityEditor(ed *IdentityEditor, ac account.Account) {
 	ui.Column().Style(wide, grow, s.MinHeight(0), s.Gap(12)).Children(func() {
 		ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
 			ui.Column().Style(grow, s.Width(0), s.Gap(2)).Children(func() {
@@ -699,7 +699,7 @@ func (v *View) identityEditor(ed *IdentityEditor, ac mc.Account) {
 				})
 				ui.Column().Style(wide, s.Gap(10)).Children(func() {
 					ui.Text("发信与已发送").Style(v.font(14), s.FontWeight(s.Bold))
-					if ac.Protocol() == mc.Gmail {
+					if ac.Protocol() == account.Gmail {
 						v.editorField("归档标签", ed.SentFolder, "留空保存到所有邮件，或输入自定义标签名称", false)
 						ui.Checkbox(ed.ServerSaves, "SMTP 服务商已保存副本，跳过 Gmail 归档")
 					} else {

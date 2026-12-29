@@ -6,15 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/mail"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/zalando/go-keyring"
 )
@@ -24,52 +22,6 @@ const service = "mailvell"
 // configWriteMu serializes read-modify-write updates to mailboxes.json across
 // concurrent cache-setting, account and sync-setting saves.
 var configWriteMu sync.Mutex
-
-type Endpoint struct {
-	Host     string
-	Port     string
-	Username string
-	Security string // TLS or STARTTLS; plaintext is deliberately unsupported.
-}
-
-func (e Endpoint) Address() string { return net.JoinHostPort(e.Host, e.Port) }
-func (e Endpoint) Validate() error {
-	if strings.TrimSpace(e.Host) == "" || strings.TrimSpace(e.Port) == "" || strings.TrimSpace(e.Username) == "" {
-		return errors.New("server, port and username are required")
-	}
-	if e.Security != "TLS" && e.Security != "STARTTLS" {
-		return errors.New("TLS or STARTTLS is required")
-	}
-	if p, err := strconv.ParseUint(e.Port, 10, 16); err != nil || p == 0 {
-		return fmt.Errorf("invalid port: %q", e.Port)
-	}
-	return nil
-}
-
-type Account struct {
-	Grant                          mailauth.Grant `json:",omitzero"`
-	ID, Name, Email                string
-	Incoming, Outgoing             Endpoint
-	IMAPCredential, SMTPCredential string
-	SentFolder                     string
-	ServerSaves                    bool
-	// OfflineDays is the automatic background prefetch window in days.
-	// A nil value uses DefaultOfflineDays; an explicit 0 disables automatic
-	// prefetch. Opening a message still caches its body on demand.
-	OfflineDays *int `json:"OfflineDays,omitempty"`
-	// CacheLimit is the per-account body cache budget in bytes. Zero uses
-	// DefaultCacheLimit.
-	CacheLimit int64 `json:"CacheLimit,omitempty"`
-}
-
-const (
-	// DefaultOfflineDays is the background prefetch window used when an
-	// account configuration has no explicit value.
-	DefaultOfflineDays = 90
-	// DefaultCacheLimit is the body cache budget in bytes used when an
-	// account has no explicit limit.
-	DefaultCacheLimit = int64(5 << 30)
-)
 
 // SyncSettings holds explicit overrides for global background-sync timing
 // and draft autosave debounce. Durations are stored as integer seconds or
@@ -217,56 +169,9 @@ func (s SyncSettings) Validate() error {
 	return nil
 }
 
-var (
-	offlineDayOptions = []int{0, 7, 30, 90, 180, 365}
-	cacheLimitOptions = []int64{64 << 20, 512 << 20, 1 << 30, 2 << 30, 5 << 30, 10 << 30}
-)
-
-// OfflineOptions returns the supported automatic offline windows in days.
-// Zero disables background prefetch.
-func OfflineOptions() []int { return slices.Clone(offlineDayOptions) }
-
-// CacheLimitOptions returns the supported per-account body cache budgets in
-// bytes.
-func CacheLimitOptions() []int64 { return slices.Clone(cacheLimitOptions) }
-
-// ValidOfflineDays reports whether days is one of the supported automatic
-// offline windows. Zero means disabled.
-func ValidOfflineDays(days int) bool { return slices.Contains(offlineDayOptions, days) }
-
-// ValidCacheLimit reports whether limit is one of the supported per-account
-// body cache budgets.
-func ValidCacheLimit(limit int64) bool { return slices.Contains(cacheLimitOptions, limit) }
-
-// OfflineWindow returns the effective automatic offline window in days.
-// Zero means background prefetch is disabled.
-func (a Account) OfflineWindow() int {
-	if a.OfflineDays == nil || !ValidOfflineDays(*a.OfflineDays) {
-		return DefaultOfflineDays
-	}
-	return *a.OfflineDays
-}
-
-// CacheLimitBytes returns the effective per-account body cache limit in bytes.
-func (a Account) CacheLimitBytes() int64 {
-	if a.CacheLimit <= 0 || !ValidCacheLimit(a.CacheLimit) {
-		return DefaultCacheLimit
-	}
-	return a.CacheLimit
-}
-
-type Identity struct {
-	Grant                      mailauth.Grant `json:",omitzero"`
-	Credential                 string
-	SentFolder                 string
-	ServerSaves                bool
-	ID, AccountID, Name, Email string
-	Outgoing                   Endpoint
-}
-
 type Config struct {
-	Accounts     []Account
-	Identities   []Identity
+	Accounts     []account.Account
+	Identities   []account.Identity
 	Sync         *SyncSettings       `json:"Sync,omitempty"`
 	ImageSenders []ImageSender       `json:"ImageSenders,omitempty"`
 	ImageProxy   *ImageProxySettings `json:"ImageProxy,omitempty"`
@@ -292,8 +197,7 @@ type Keyring struct{}
 func (Keyring) Delete(id string) error        { return keyring.Delete(service, id) }
 func (Keyring) Get(id string) (string, error) { return keyring.Get(service, id) }
 func (Keyring) Set(id, secret string) error   { return keyring.Set(service, id, secret) }
-func AccountSecret(id string) string          { return "imap:" + id }
-func IdentitySecret(id string) string         { return "smtp:" + id }
+
 func NewID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -362,34 +266,8 @@ func (s Store) saveUnlocked(c Config) error {
 	return os.Rename(f.Name(), s.Path)
 }
 
-func validateEmail(email string) error {
-	a, err := mail.ParseAddress(email)
-	if err != nil || a.Address != email {
-		return errors.New("enter one email address without a display name")
-	}
-	return nil
-}
-
-func (a Account) secretKey() string {
-	if a.IMAPCredential != "" {
-		return AccountSecret(a.IMAPCredential)
-	}
-	return AccountSecret(a.ID)
-}
-
-func (i Identity) secretKey() string {
-	if i.Credential != "" {
-		return IdentitySecret(i.Credential)
-	}
-	return IdentitySecret(i.ID)
-}
-
-// DefaultSender uses the account backend and needs no separate identity record.
-func (a Account) DefaultSender() Identity {
-	return Identity{Grant: a.Grant, ID: a.ID, AccountID: a.ID, Name: a.Name, Email: a.Email, Outgoing: a.Outgoing, Credential: a.SMTPCredential, SentFolder: a.SentFolder, ServerSaves: a.ServerSaves}
-}
-func (c Config) Senders(a Account) []Identity {
-	out := []Identity{a.DefaultSender()}
+func (c Config) Senders(a account.Account) []account.Identity {
+	out := []account.Identity{a.DefaultSender()}
 	for _, i := range c.Identities {
 		if i.AccountID == a.ID {
 			out = append(out, i)
@@ -399,23 +277,23 @@ func (c Config) Senders(a Account) []Identity {
 }
 
 // AccountByID looks up a mailbox in this configuration snapshot.
-func (c Config) AccountByID(id string) (Account, bool) {
+func (c Config) AccountByID(id string) (account.Account, bool) {
 	for _, ac := range c.Accounts {
 		if ac.ID == id {
 			return ac, true
 		}
 	}
-	return Account{}, false
+	return account.Account{}, false
 }
 
 // SenderByID resolves the default or an additional sender of this mailbox.
-func (c Config) SenderByID(ac Account, id string) (Identity, bool) {
+func (c Config) SenderByID(ac account.Account, id string) (account.Identity, bool) {
 	for _, i := range c.Senders(ac) {
 		if i.ID == id {
 			return i, true
 		}
 	}
-	return Identity{}, false
+	return account.Identity{}, false
 }
 
 // An old key without a replacement is retired only after the config is durable.
@@ -464,31 +342,13 @@ func (e *CleanupError) Error() string {
 	return "配置已保存，旧凭证清理失败: " + e.Err.Error()
 }
 
-func (s Store) PutAccount(c Config, a Account, inSecret, outSecret string) (Config, error) {
+func (s Store) PutAccount(c Config, a account.Account, inSecret, outSecret string) (Config, error) {
 	return s.putAccount(c, a, inSecret, outSecret, "")
 }
 
 // ValidatePasswordEdit checks a saved mailbox without touching its credentials.
-func (a Account) ValidatePasswordEdit(old Account, hasIncoming, hasOutgoing bool) error {
-	if validateEmail(a.Email) != nil {
-		return errors.New("请填写完整的邮箱地址")
-	}
-	if a.Incoming.Validate() != nil {
-		return errors.New("请检查 IMAP 服务器、端口和登录名")
-	}
-	if a.Outgoing.Validate() != nil {
-		return errors.New("请检查 SMTP 服务器、端口和登录名")
-	}
-	if !hasIncoming && (old.Incoming != a.Incoming || old.Email != a.Email) {
-		return errors.New("收信设置已更改，请重新输入收信密码")
-	}
-	if !hasOutgoing && (old.Outgoing != a.Outgoing || old.Email != a.Email) {
-		return errors.New("发信设置已更改，请重新输入发信密码")
-	}
-	return nil
-}
 
-func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh string) (Config, error) {
+func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refresh string) (Config, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 	if latest, exists, err := s.loadExisting(); err != nil {
@@ -500,16 +360,16 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 		c.ImageSenders = latest.ImageSenders
 		c.ImageProxy = latest.ImageProxy
 	}
-	if err := validateEmail(a.Email); err != nil {
+	if err := account.ValidateEmail(a.Email); err != nil {
 		return c, err
 	}
-	if a.OfflineDays != nil && !ValidOfflineDays(*a.OfflineDays) {
+	if a.OfflineDays != nil && !account.ValidOfflineDays(*a.OfflineDays) {
 		return c, errors.New("自动离线范围无效")
 	}
-	if a.CacheLimit < 0 || (a.CacheLimit != 0 && !ValidCacheLimit(a.CacheLimit)) {
+	if a.CacheLimit < 0 || (a.CacheLimit != 0 && !account.ValidCacheLimit(a.CacheLimit)) {
 		return c, errors.New("正文缓存上限无效")
 	}
-	if a.Protocol() == IMAP {
+	if a.Protocol() == account.IMAP {
 		if err := a.Incoming.Validate(); err != nil {
 			return c, fmt.Errorf("IMAP: %w", err)
 		}
@@ -528,7 +388,7 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 	next := c
 	next.Accounts = slices.Clone(c.Accounts)
 	if a.Grant != (mailauth.Grant{}) {
-		p, err := OAuthPresetFor(a.Grant.Provider, a.Protocol(), a.Email)
+		p, err := account.OAuthPresetFor(a.Grant.Provider, a.Protocol(), a.Email)
 		if err != nil || a.Grant.ID == "" || a.Incoming != p.Incoming || a.Outgoing != p.Outgoing || inSecret != "" || outSecret != "" {
 			return c, errors.New("OAuth 账号不能修改登录地址或使用密码")
 		}
@@ -540,7 +400,7 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 			a.ID = NewID()
 			next.Accounts = append(next.Accounts, a)
 		} else {
-			j := slices.IndexFunc(c.Accounts, func(v Account) bool { return v.ID == a.ID })
+			j := slices.IndexFunc(c.Accounts, func(v account.Account) bool { return v.ID == a.ID })
 			if j < 0 {
 				return c, errors.New("找不到授权邮箱")
 			}
@@ -549,7 +409,7 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 				return c, errors.New("授权账号不匹配")
 			}
 			if old.Grant.ID == "" && old.UpgradeProvider() == a.Grant.Provider {
-				oldKey, oldSMTP = old.secretKey(), old.DefaultSender().secretKey()
+				oldKey, oldSMTP = old.SecretKey(), old.DefaultSender().SecretKey()
 				a.IMAPCredential, a.SMTPCredential = "", ""
 			} else if old.Grant.Provider != a.Grant.Provider {
 				return c, errors.New("授权账号不匹配")
@@ -570,7 +430,7 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 		a.SMTPCredential = ""
 		next.Accounts = append(next.Accounts, a)
 	} else {
-		j := slices.IndexFunc(c.Accounts, func(v Account) bool { return v.ID == a.ID })
+		j := slices.IndexFunc(c.Accounts, func(v account.Account) bool { return v.ID == a.ID })
 		if j < 0 {
 			return c, errors.New("unknown mailbox")
 		}
@@ -584,16 +444,16 @@ func (s Store) putAccount(c Config, a Account, inSecret, outSecret, refresh stri
 		a.IMAPCredential = old.IMAPCredential
 		a.SMTPCredential = old.SMTPCredential
 		if inSecret != "" {
-			oldIn = old.secretKey()
+			oldIn = old.SecretKey()
 			a.IMAPCredential = NewID()
 		}
 		if outSecret != "" {
-			oldOut = old.DefaultSender().secretKey()
+			oldOut = old.DefaultSender().SecretKey()
 			a.SMTPCredential = NewID()
 		}
 		next.Accounts[j] = a
 	}
-	return s.commit(c, next, credentialWrite{a.secretKey(), oldIn, inSecret}, credentialWrite{a.DefaultSender().secretKey(), oldOut, outSecret})
+	return s.commit(c, next, credentialWrite{a.SecretKey(), oldIn, inSecret}, credentialWrite{a.DefaultSender().SecretKey(), oldOut, outSecret})
 }
 
 // PutSyncSettings persists only global scheduling and autosave timings. It
@@ -637,12 +497,12 @@ func (s Store) loadExisting() (Config, bool, error) {
 	return c, true, nil
 }
 
-func (s Store) AddIdentity(c Config, i Identity, secret string) (Config, error) {
+func (s Store) AddIdentity(c Config, i account.Identity, secret string) (Config, error) {
 	i.ID = ""
 	return s.PutIdentity(c, i, secret)
 }
 
-func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) {
+func (s Store) PutIdentity(c Config, i account.Identity, secret string) (Config, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 	if latest, exists, err := s.loadExisting(); err != nil {
@@ -655,7 +515,7 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 	if i.Grant != (mailauth.Grant{}) {
 		return c, errors.New("独立发件身份需要单独的 SMTP 凭证")
 	}
-	if err := validateEmail(i.Email); err != nil {
+	if err := account.ValidateEmail(i.Email); err != nil {
 		return c, err
 	}
 	if err := i.Outgoing.Validate(); err != nil {
@@ -664,7 +524,7 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 	if secret == "" {
 		return c, errors.New("请填写 SMTP 密码或授权码")
 	}
-	if !slices.ContainsFunc(c.Accounts, func(a Account) bool { return i.AccountID == a.ID }) {
+	if !slices.ContainsFunc(c.Accounts, func(a account.Account) bool { return i.AccountID == a.ID }) {
 		return c, errors.New("choose an existing mailbox")
 	}
 	next := c
@@ -676,13 +536,13 @@ func (s Store) PutIdentity(c Config, i Identity, secret string) (Config, error) 
 		i.Credential = ""
 		next.Identities = append(next.Identities, i)
 	} else {
-		j := slices.IndexFunc(c.Identities, func(v Identity) bool { return i.ID == v.ID && i.AccountID == v.AccountID })
+		j := slices.IndexFunc(c.Identities, func(v account.Identity) bool { return i.ID == v.ID && i.AccountID == v.AccountID })
 		if j < 0 {
 			return c, errors.New("unknown identity")
 		}
-		old = c.Identities[j].secretKey()
+		old = c.Identities[j].SecretKey()
 		i.Credential = NewID()
 		next.Identities[j] = i
 	}
-	return s.commit(c, next, credentialWrite{i.secretKey(), old, secret})
+	return s.commit(c, next, credentialWrite{i.SecretKey(), old, secret})
 }

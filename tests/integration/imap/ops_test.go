@@ -9,17 +9,19 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
-func startOperationServer(t *testing.T, caps imap.CapSet) (mailcore.Account, mailcore.Client, *imapmemserver.User) {
+func startOperationServer(t *testing.T, caps imap.CapSet) (account.Account, mailcore.Client, *imapmemserver.User) {
 	t.Helper()
 	srv := imapmock.NewMemory(t, caps, false, "INBOX", "Archive")
 	host, port, _ := net.SplitHostPort(srv.Addr)
-	a := mailcore.Account{ID: "a", Email: "user@example.org", Incoming: mailcore.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
-	c := mailcore.Client{Secrets: testutil.Secrets{mailcore.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
+	a := account.Account{ID: "a", Email: "user@example.org", Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	c := mailcore.Client{Secrets: testutil.Secrets{account.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
 	return a, c, srv.User
 }
 
@@ -78,7 +80,7 @@ func TestExplicitSeenAndMove(t *testing.T) {
 	}
 	// Missing source UIDs complete without side effects: this covers a retry
 	// after the server already executed the same intent.
-	missing := mailcore.Summary{UID: 99999, Validity: current.Validity}
+	missing := mail.Summary{UID: 99999, Validity: current.Validity}
 	if err = c.SetSeen(ctx, a, "INBOX", missing, false); err != nil {
 		t.Fatalf("missing source made seen permanent: %v", err)
 	}

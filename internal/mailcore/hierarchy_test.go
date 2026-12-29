@@ -1,9 +1,11 @@
 package mailcore
 
 import (
-	"github.com/emersion/go-imap/v2"
 	"slices"
 	"testing"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestIMAPFolderMetadata(t *testing.T) {
@@ -20,11 +22,11 @@ func TestIMAPFolderMetadata(t *testing.T) {
 		{Mailbox: "Team/News"},
 	}
 	fs := IMAPFolders("outlook.office365.com", data)
-	byID := map[string]Folder{}
+	byID := map[string]mail.Folder{}
 	for _, f := range fs {
 		byID[f.Name] = f
 	}
-	if len(fs) != len(data)+2 || fs[0].Role != RoleInbox || byID["Sync Issues"].Role != "" || fs[len(fs)-1].Name == "Sync Issues" || !byID["Sync Issues"].Selectable || byID["Sync Issues/Conflicts"].ParentID != "Sync Issues" {
+	if len(fs) != len(data)+2 || fs[0].Role != mail.RoleInbox || byID["Sync Issues"].Role != "" || fs[len(fs)-1].Name == "Sync Issues" || !byID["Sync Issues"].Selectable || byID["Sync Issues/Conflicts"].ParentID != "Sync Issues" {
 		t.Fatal(fs)
 	}
 	if byID["Projects"].Selectable || byID["Projects/Work"].Selectable || byID["Projects/Work"].ParentID != "Projects" || byID["Projects/Work/News"].Unseen != count {
@@ -39,7 +41,7 @@ func TestIMAPFolderMetadata(t *testing.T) {
 }
 
 func TestGmailLabelParents(t *testing.T) {
-	fs := gmailLabelHierarchy([]Folder{{Name: "Label_2", Display: "Team/Work/News", Selectable: true}, {Name: "Label_1", Display: "Team", Selectable: true}, {Name: "Label_3", Display: "Team/Work/Other", Selectable: true}})
+	fs := gmailLabelHierarchy([]mail.Folder{{Name: "Label_2", Display: "Team/Work/News", Selectable: true}, {Name: "Label_1", Display: "Team", Selectable: true}, {Name: "Label_3", Display: "Team/Work/Other", Selectable: true}})
 	if len(fs) != 4 || fs[0].ParentID != fs[3].Name || fs[2].ParentID != fs[3].Name || fs[3].ParentID != "Label_1" || fs[3].Selectable || fs[0].Display != "News" || fs[0].Name != "Label_2" {
 		t.Fatal(fs)
 	}

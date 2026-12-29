@@ -6,7 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // SearchLimit caps the hits returned to the interface. Search still reports
@@ -17,7 +18,7 @@ const SearchLimit = 200
 // Cached is the number of cached messages in that folder, not the number of
 // cached bodies.
 type SearchResult struct {
-	Items     []mc.Summary
+	Items     []mail.Summary
 	Total     int
 	Cached    int
 	Truncated bool
@@ -32,7 +33,7 @@ func NormalizeSearch(s string) string {
 
 // summarySearch combines normalized summary fields with a separator that a
 // normalized query cannot contain, so a match never spans two fields.
-func summarySearch(s mc.Summary) string {
+func summarySearch(s mail.Summary) string {
 	return NormalizeSearch(s.Subject) + "\n" + NormalizeSearch(s.From) + "\n" + NormalizeSearch(s.To) + "\n" + NormalizeSearch(s.Cc)
 }
 
@@ -45,7 +46,7 @@ func likePattern(query string) string {
 // Search reads only the local SQLite index. It matches subject, sender,
 // recipients, copies and the text decoded when a body was cached. A query
 // never touches the network or changes message flags.
-func (c *Cache) Search(ctx context.Context, a mc.Account, folder, query string, limit int) (SearchResult, error) {
+func (c *Cache) Search(ctx context.Context, a account.Account, folder, query string, limit int) (SearchResult, error) {
 	if limit <= 0 {
 		return SearchResult{}, errors.New("invalid search limit")
 	}
@@ -85,7 +86,7 @@ func (c *Cache) Search(ctx context.Context, a mc.Account, folder, query string, 
 	for rows.Next() {
 		var data []byte
 		var cached, hasAttachments bool
-		var s mc.Summary
+		var s mail.Summary
 		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments); err != nil {
 			return res, err
 		}

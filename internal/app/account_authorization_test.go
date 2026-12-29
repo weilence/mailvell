@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/oauthmock"
@@ -38,14 +39,14 @@ func TestSaveProtocolAndRefreshCredentials(t *testing.T) {
 	transport := http.DefaultTransport
 	http.DefaultTransport = accountTransport{transport}
 	defer func() { http.DefaultTransport = transport }()
-	p, err := mc.OAuthPresetFor(mailauth.Google, mc.IMAP, "test@example.org")
+	p, err := account.OAuthPresetFor(mailauth.Google, account.IMAP, "test@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := mc.Account{ID: "one", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true, Grant: mailauth.Grant{ID: "old", Provider: mailauth.Google, Protocol: mc.IMAP}}
+	ac := account.Account{ID: "one", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true, Grant: mailauth.Grant{ID: "old", Provider: mailauth.Google, Protocol: account.IMAP}}
 	keys := testKeyring{ac.Grant.Key(): "old"}
 	store := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -86,14 +87,14 @@ func TestSaveProtocolAndRefreshCredentials(t *testing.T) {
 	}
 	click("Google 连接方式")
 	click("Gmail API（推荐）")
-	if editor.HasExactText("重新授权") || !editor.HasText("需要重新授权") || a.Config.Peek().Accounts[0].Protocol() != mc.IMAP {
+	if editor.HasExactText("重新授权") || !editor.HasText("需要重新授权") || a.Config.Peek().Accounts[0].Protocol() != account.IMAP {
 		t.Fatal(editor.Texts())
 	}
 	click("重新授权并保存")
 	waitUI(t, editor, "save combined edits", func() bool { return !a.Locked.Peek() }, main)
 	editor.Frame()
 	saved, err := store.Load()
-	if err != nil || saved.Accounts[0].Name != "Saved" || saved.Accounts[0].Protocol() != mc.Gmail || a.AccountChanges() || keys[ac.Grant.Key()] != "" {
+	if err != nil || saved.Accounts[0].Name != "Saved" || saved.Accounts[0].Protocol() != account.Gmail || a.AccountChanges() || keys[ac.Grant.Key()] != "" {
 		t.Fatal(err, editor.Texts())
 	}
 	current := saved.Accounts[0]

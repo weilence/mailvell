@@ -6,13 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 // Gmail IDs identify a message across the account. The empty folder is
 // reserved for its single stored row. Ordinary IMAP keys include the mailbox.
-func messageFolder(a mc.Account, folder string, s mc.Summary) string {
-	if a.Protocol() == mc.Gmail || s.IMAP != nil {
+func messageFolder(a account.Account, folder string, s mail.Summary) string {
+	if a.Protocol() == account.Gmail || s.IMAP != nil {
 		return ""
 	}
 	return folder
@@ -36,16 +38,16 @@ func (c *Cache) gmailState(ctx context.Context, key, folder string) (mc.SyncStat
 }
 
 // A body may have arrived through another label since prefetch was queued.
-func (c *Cache) HasBody(ctx context.Context, a mc.Account, folder string, s mc.Summary) bool {
+func (c *Cache) HasBody(ctx context.Context, a account.Account, folder string, s mail.Summary) bool {
 	_, _, err := c.bodyRef(ctx, a, folder, s)
 	return err == nil
 }
 
 // CachedSummary is used only for listing an already reconciled mailbox.
 // History and remote searches always resolve current metadata from Google.
-func (c *Cache) CachedSummary(ctx context.Context, a mc.Account, id string) (mc.Summary, bool, error) {
+func (c *Cache) CachedSummary(ctx context.Context, a account.Account, id string) (mail.Summary, bool, error) {
 	var data []byte
-	var s mc.Summary
+	var s mail.Summary
 	err := c.db.QueryRowContext(ctx, `SELECT summary FROM remote_ids r JOIN messages m ON m.scope=r.scope AND m.uid=r.local AND m.folder=''
  WHERE r.scope=? AND r.remote=?`, Scope(a), id).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -86,7 +88,7 @@ func storeGmailPage(ctx context.Context, tx *sql.Tx, key, folder string, p Page,
 		}
 	}
 	if p.Reset {
-		ids := make([]mc.LocalID, 0, len(p.Items))
+		ids := make([]mail.LocalID, 0, len(p.Items))
 		for _, s := range p.Items {
 			ids = append(ids, s.UID)
 		}
@@ -128,7 +130,7 @@ func applyGmailHistory(ctx context.Context, tx *sql.Tx, key string, d mc.SyncCha
 	return err
 }
 
-func putGmailSummary(ctx context.Context, tx *sql.Tx, key string, s mc.Summary) error {
+func putGmailSummary(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
 	if s.UID == 0 || s.Validity == 0 || s.RemoteID == "" {
 		return mc.ErrInvalidTarget
 	}
@@ -143,7 +145,7 @@ func putGmailSummary(ctx context.Context, tx *sql.Tx, key string, s mc.Summary) 
 	return indexGmailLabels(ctx, tx, key, s)
 }
 
-func indexGmailLabels(ctx context.Context, tx *sql.Tx, key string, s mc.Summary) error {
+func indexGmailLabels(ctx context.Context, tx *sql.Tx, key string, s mail.Summary) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM gmail_labels WHERE scope=? AND uid=?", key, s.UID); err != nil {
 		return err
 	}

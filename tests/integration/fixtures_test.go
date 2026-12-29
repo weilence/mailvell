@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
-
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -18,14 +18,14 @@ import (
 
 // withOperations recreates the queue and disk handles on each call. Only the
 // loopback server and the test's temporary directory survive a restart.
-func withOperations(t *testing.T, dir string, ac mc.Account, client mc.Client, run func(*mailcache.Cache, *operations.Service)) {
+func withOperations(t *testing.T, dir string, ac account.Account, client mc.Client, run func(*mailcache.Cache, *operations.Service)) {
 	t.Helper()
 	disk, err := mailcache.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := operations.New(operations.Options{
-		Config: mc.Config{Accounts: []mc.Account{ac}},
+		Config: mc.Config{Accounts: []account.Account{ac}},
 		Cache:  func() *mailcache.Cache { return disk },
 		Client: func() mc.Client { return client },
 	})
@@ -38,11 +38,11 @@ func withOperations(t *testing.T, dir string, ac mc.Account, client mc.Client, r
 	run(disk, service)
 }
 
-func mailbox(t *testing.T, srv *imapmock.Memory) (mc.Account, mc.Client) {
+func mailbox(t *testing.T, srv *imapmock.Memory) (account.Account, mc.Client) {
 	t.Helper()
 	days := 0
-	ac := mc.Account{ID: "local", Email: "alias@example.net", Incoming: endpoint(t, srv.Addr, "user", false), OfflineDays: &days}
-	client := mc.Client{Roots: srv.Roots, Secrets: testutil.Secrets{mc.AccountSecret(ac.ID): "test", mc.IdentitySecret(ac.ID): "out"}}
+	ac := account.Account{ID: "local", Email: "alias@example.net", Incoming: endpoint(t, srv.Addr, "user", false), OfflineDays: &days}
+	client := mc.Client{Roots: srv.Roots, Secrets: testutil.Secrets{account.AccountSecret(ac.ID): "test", account.IdentitySecret(ac.ID): "out"}}
 	return ac, client
 }
 
@@ -53,20 +53,20 @@ func deadline(t *testing.T) context.Context {
 	return ctx
 }
 
-func endpoint(t *testing.T, addr, user string, start bool) mc.Endpoint {
+func endpoint(t *testing.T, addr, user string, start bool) account.Endpoint {
 	t.Helper()
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep := mc.Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
+	ep := account.Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
 	if start {
 		ep.Security = "STARTTLS"
 	}
 	return ep
 }
 
-func smtpSink(t *testing.T, cfg *tls.Config, start bool, password string) (mc.Endpoint, <-chan string) {
+func smtpSink(t *testing.T, cfg *tls.Config, start bool, password string) (account.Endpoint, <-chan string) {
 	t.Helper()
 	addr, got := smtpmock.Start(t, cfg, start, password, "alias@example.net")
 	return endpoint(t, addr, "relay", start), got

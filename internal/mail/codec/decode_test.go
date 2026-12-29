@@ -1,8 +1,10 @@
-package mailcore
+package codec
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestHTMLText(t *testing.T) {
@@ -39,17 +41,17 @@ func TestDecodeHTMLAlternativesAndInlinePictures(t *testing.T) {
 		"--related--",
 		"",
 	}, "\r\n")
-	msg, err := DecodeMessage(Summary{}, []byte(raw))
+	msg, err := DecodeMessage(mail.Summary{}, []byte(raw))
 	if err != nil || !strings.Contains(msg.Body, "Plain version") || !strings.Contains(msg.HTML, "<b>Rich version</b>") || len(msg.InlineImages["logo"]) != 3 || len(msg.Attachments) != 0 {
 		t.Fatalf("unexpected decoded MIME %v %+v", err, msg)
 	}
 	// Some clients mark referenced images as attachments. Keep the ID so
 	// the reader can hide only images it managed to embed.
-	attached, err := DecodeMessage(Summary{}, []byte(strings.Replace(raw, "Disposition: inline", "Disposition: attachment; filename=logo.png", 1)))
+	attached, err := DecodeMessage(mail.Summary{}, []byte(strings.Replace(raw, "Disposition: inline", "Disposition: attachment; filename=logo.png", 1)))
 	if err != nil || len(attached.Attachments) != 1 || attached.Attachments[0].ContentID != "logo" || len(attached.InlineImages["logo"]) != 3 {
 		t.Fatal("lost attachment Content-ID", err)
 	}
-	plain, err := DecodeMessage(Summary{}, []byte("Content-Type: text/plain\r\n\r\nJust plain"))
+	plain, err := DecodeMessage(mail.Summary{}, []byte("Content-Type: text/plain\r\n\r\nJust plain"))
 	if err != nil || plain.HTML != "" || plain.Body != "Just plain" {
 		t.Fatalf("plain MIME %v %+v", err, plain)
 	}
@@ -68,7 +70,7 @@ func TestDecodeMessageCharsets(t *testing.T) {
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			raw := "Content-Type: text/plain; charset=" + tc.label + "\r\n\r\n" + tc.raw
-			msg, err := DecodeMessage(Summary{}, []byte(raw))
+			msg, err := DecodeMessage(mail.Summary{}, []byte(raw))
 			if err != nil || msg.Body != tc.want {
 				t.Fatalf("got %q, %v, want %q", msg.Body, err, tc.want)
 			}
@@ -80,7 +82,7 @@ func TestQuotedPrintablePlainText(t *testing.T) {
 	raw := "Content-Type: text/plain; charset=UTF-8\r\n" +
 		"Content-Transfer-Encoding: quoted-printable\r\n\r\n" +
 		"=3E=3E =E4=B8=AD=\r\n=E6=96=87=20\r\n> next=3Dline"
-	msg, err := DecodeMessage(Summary{}, []byte(raw))
+	msg, err := DecodeMessage(mail.Summary{}, []byte(raw))
 	if err != nil || msg.Body != ">> 中文 \r\n> next=line" {
 		t.Fatalf("decoded body %q, error %v", msg.Body, err)
 	}
@@ -96,7 +98,7 @@ func TestDecodeMixedCharsetAlternatives(t *testing.T) {
 		"Content-Transfer-Encoding: quoted-printable",
 		"", "<p>=D6=D0=CE=C4</p>", "--m--", "",
 	}, "\r\n")
-	msg, err := DecodeMessage(Summary{}, []byte(raw))
+	msg, err := DecodeMessage(mail.Summary{}, []byte(raw))
 	if err != nil || msg.Body != "Hello" || msg.HTML != "<p>中文</p>" {
 		t.Fatalf("plain %q, HTML %q, err %v", msg.Body, msg.HTML, err)
 	}

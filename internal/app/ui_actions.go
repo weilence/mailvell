@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -38,7 +39,7 @@ func (a *app) selectionChanged(k, prev key) {
 	}
 }
 
-func (a *app) saveFile(f mc.Attachment) {
+func (a *app) saveFile(f mail.Attachment) {
 	a.run("保存附件", true, func(ctx context.Context) (func(), error) {
 		name := attachmentName(f.Name)
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "保存附件", DefaultPath: name})
@@ -57,7 +58,7 @@ func attachmentName(raw string) string {
 	return name
 }
 
-func (a *app) saveFiles(files []mc.Attachment) {
+func (a *app) saveFiles(files []mail.Attachment) {
 	a.run("保存附件", true, func(ctx context.Context) (func(), error) {
 		dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "选择附件保存位置", Directory: true, CreateDirectories: true})
 		if err != nil {
@@ -79,7 +80,7 @@ func (a *app) saveFiles(files []mc.Attachment) {
 }
 
 // Reserve a new name atomically, including when two MIME parts share a name.
-func writeAttachment(dir string, file mc.Attachment) error {
+func writeAttachment(dir string, file mail.Attachment) error {
 	name := attachmentName(file.Name)
 	ext := filepath.Ext(name)
 	for n := 1; ; n++ {

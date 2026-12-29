@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 // Exercise the real bridge, DOM and frame layout without network or disk.
 // Measure readiness rather than paint: hidden windows can suspend rAF.
-func measureReader(host *ui.Context, web *mygo.WebView, state *view.State, ac mc.Account, waitFor func(string)) {
+func measureReader(host *ui.Context, web *mygo.WebView, state *view.State, ac account.Account, waitFor func(string)) {
 	ready := make(chan time.Time, 1)
 	page := web.Page()
 	off := page.OnConsoleMessage(func(m mygo.ConsoleMessage) {
@@ -44,11 +45,11 @@ func measureReader(host *ui.Context, web *mygo.WebView, state *view.State, ac mc
 	check(err == nil && ok == true, "reader warmup failed")
 	box := &view.Mailbox{Account: ac, Folder: "Archive"}
 	for i := 0; i < 27; i++ {
-		box.Items = append(box.Items, mc.Summary{UID: imap.UID(i + 100), Validity: 2, Parent: "performance", Subject: "Performance", Seen: true, From: "Test <user@example.org>"})
+		box.Items = append(box.Items, mail.Summary{UID: imap.UID(i + 100), Validity: 2, Parent: "performance", Subject: "Performance", Seen: true, From: "Test <user@example.org>"})
 	}
 	var timings [2][]time.Duration
 	for i, r := range box.Items {
-		m := &mc.Message{Summary: r, Body: "Synthetic test paragraph."}
+		m := &mail.Message{Summary: r, Body: "Synthetic test paragraph."}
 		if i%2 == 1 {
 			m.HTML = "<p>Synthetic test paragraph.</p>"
 		}
@@ -182,9 +183,9 @@ func checkPageSwap(page *mygo.Page, waitFor func(string)) {
 
 // Separate the selection and body deliveries to expose a header-only first
 // frame after clearing the previous folder, even on a fast cache hit.
-func checkFolderOpen(host *ui.Context, page *mygo.Page, state *view.State, ac mc.Account, layout func(), waitFor func(string)) {
-	row := mc.Summary{UID: 20, Validity: 7, Subject: "First in folder"}
-	box := &view.Mailbox{Account: ac, Folder: "Apache", Items: []mc.Summary{row}}
+func checkFolderOpen(host *ui.Context, page *mygo.Page, state *view.State, ac account.Account, layout func(), waitFor func(string)) {
+	row := mail.Summary{UID: 20, Validity: 7, Subject: "First in folder"}
+	box := &view.Mailbox{Account: ac, Folder: "Apache", Items: []mail.Summary{row}}
 	host.Post(func() { state.Box.Set(box) })
 	layout()
 	height, err := page.Eval("innerHeight")
@@ -197,7 +198,7 @@ func checkFolderOpen(host *ui.Context, page *mygo.Page, state *view.State, ac mc
 	staged, err := page.Eval(`!!document.querySelector(".staging .loading")`)
 	check(err == nil, "inspect staged page", err)
 	host.Post(func() {
-		state.Message.Set(&mc.Message{Summary: row, HTML: "<p>Folder body</p>"})
+		state.Message.Set(&mail.Message{Summary: row, HTML: "<p>Folder body</p>"})
 		state.StatusKind.Set(view.StatusPlain)
 	})
 	layout()

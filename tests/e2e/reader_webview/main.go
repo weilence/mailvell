@@ -23,6 +23,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailhtml"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -146,37 +149,37 @@ func run() {
 	raw = strings.ReplaceAll(raw, "LOCAL_FILE", localURL)
 	mygo.App.SetName("Mailvell Reader Synthetic")
 	mygo.Theme.SetSource(view.ThemeSource(view.AppearanceDark))
-	ac := mc.Account{ID: "test", Email: "test@example.org"}
-	item := mc.Summary{UID: 1, Validity: 1, From: "Ada <ada@example.org>", To: ac.Email, Subject: "HTML smoke", Date: time.Now()}
-	box := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{item}}
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	ac := account.Account{ID: "test", Email: "test@example.org"}
+	item := mail.Summary{UID: 1, Validity: 1, From: "Ada <ada@example.org>", To: ac.Email, Subject: "HTML smoke", Date: time.Now()}
+	box := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{item}}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	state := view.NewState(&cfg, box)
 	state.Chosen.Set(box.Key(item))
-	state.Message.Set(&mc.Message{Summary: item, Body: "Plain fallback", HTML: raw, InlineImages: map[string][]byte{"logo": pic.Bytes()}})
+	state.Message.Set(&mail.Message{Summary: item, Body: "Plain fallback", HTML: raw, InlineImages: map[string][]byte{"logo": pic.Bytes()}})
 	type mounted struct {
 		web  *mygo.WebView
 		host *ui.Context
 	}
 	created := make(chan mounted, 8)
-	threads := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{
+	threads := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{
 		{UID: 5, Validity: 1, Seen: true, Subject: "A reply", Parent: "a"},
 		{UID: 4, Validity: 1, Seen: true, Subject: "A first", Parent: "a"},
 		{UID: 3, Validity: 1, Seen: true, Subject: "B reply", Parent: "b"},
 		{UID: 2, Validity: 1, Seen: true, Subject: "B first", Parent: "b"},
 	}}
-	threadMail := func(r mc.Summary) *mc.Message {
+	threadMail := func(r mail.Summary) *mail.Message {
 		if r.UID >= 101 && r.UID <= 103 {
-			return &mc.Message{Summary: r, Body: strings.Repeat(r.Subject+"\n", 60)}
+			return &mail.Message{Summary: r, Body: strings.Repeat(r.Subject+"\n", 60)}
 		}
 		if r.UID == 6 {
-			return &mc.Message{Summary: r, RemoteImagesAllowed: true, HTML: `<style>header,button{display:none!important}body{color:red!important}</style><p>Before</p><img src="` + server.URL + `/tall">`}
+			return &mail.Message{Summary: r, RemoteImagesAllowed: true, HTML: `<style>header,button{display:none!important}body{color:red!important}</style><p>Before</p><img src="` + server.URL + `/tall">`}
 		}
 		wire := "Content-Type: text/html; charset=GBK\r\n\r\n<table bgcolor='#fff'><tr><td>\xd6\xd0\xce\xc4 " + r.Subject + "</td></tr></table>"
-		msg, err := mc.DecodeMessage(r, []byte(wire))
+		msg, err := codec.DecodeMessage(r, []byte(wire))
 		check(err == nil, "decode GBK", err)
 		return &msg
 	}
-	saved := make(chan []mc.Attachment, 1)
+	saved := make(chan []mail.Attachment, 1)
 	seen := make(chan uint32, 8)
 	var opens atomic.Int32
 	v := view.NewView(state, view.Actions{
@@ -189,7 +192,7 @@ func run() {
 			if k.UID >= 101 && k.UID <= 103 {
 				seen <- k.UID
 			}
-		}, SaveAttachments: func(files []mc.Attachment) { saved <- files }, LoadThread: func(_ context.Context, keys []view.Key, done func(view.Key, *mc.Message, error)) {
+		}, SaveAttachments: func(files []mail.Attachment) { saved <- files }, LoadThread: func(_ context.Context, keys []view.Key, done func(view.Key, *mail.Message, error)) {
 			for _, k := range keys {
 				if i := state.Box.Peek().Find(k); i >= 0 {
 					done(k, threadMail(state.Box.Peek().Items[i]), nil)
@@ -321,13 +324,13 @@ func run() {
 			}
 			// Two conflicting styles and image policies in one reader, with the
 			// selected message anchored below an unfinished image.
-			older := mc.Summary{UID: 6, Validity: 1, Subject: "Earlier", MessageID: "mixed"}
-			current := mc.Summary{UID: 7, Validity: 1, Subject: "Later", Parent: "mixed", From: "Sample <sample@example.org>"}
-			mixed := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{current, older}}
+			older := mail.Summary{UID: 6, Validity: 1, Subject: "Earlier", MessageID: "mixed"}
+			current := mail.Summary{UID: 7, Validity: 1, Subject: "Later", Parent: "mixed", From: "Sample <sample@example.org>"}
+			mixed := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{current, older}}
 			m.host.Post(func() {
 				state.Box.Set(mixed)
 				state.Chosen.Set(mixed.Key(current))
-				state.Message.Set(&mc.Message{Summary: current, HTML: `<style>body{color:green!important}</style><img src="` + server.URL + `/blocked"><p style="height:1200px">After</p>`})
+				state.Message.Set(&mail.Message{Summary: current, HTML: `<style>body{color:green!important}</style><img src="` + server.URL + `/blocked"><p style="height:1200px">After</p>`})
 			})
 			layout()
 			select {
@@ -368,7 +371,7 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(box)
 				state.Chosen.Set(box.Key(item))
-				state.Message.Set(&mc.Message{Summary: item, RemoteImagesAllowed: true, InlineImages: map[string][]byte{"logo": pic.Bytes()}, Attachments: []mc.Attachment{{Name: "logo.png", ContentID: "logo", Data: pic.Bytes()}, {Name: "report.txt"}}, HTML: `<img src="cid:logo"><img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
+				state.Message.Set(&mail.Message{Summary: item, RemoteImagesAllowed: true, InlineImages: map[string][]byte{"logo": pic.Bytes()}, Attachments: []mail.Attachment{{Name: "logo.png", ContentID: "logo", Data: pic.Bytes()}, {Name: "report.txt"}}, HTML: `<img src="cid:logo"><img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
 			})
 			layout()
 			waitFor(`document.querySelector('iframe')?.contentDocument?.querySelector('#mark')!=null && document.querySelector('iframe').clientHeight>=1700`)
@@ -416,13 +419,13 @@ func run() {
 			waitFor(`document.querySelector('iframe')?.contentDocument?.body?.innerText.trim()==="中文 B first" && document.querySelectorAll("iframe").length===1`)
 			check(len(created) == 0, "rapid switch created a new browser")
 			fmt.Println("stable paragraph and rapid selection")
-			earlier := mc.Summary{UID: 8, Validity: 1, Seen: true, MessageID: "review", Subject: "设计评审", Preview: "上周讨论的两个问题已经解决。", From: "李明 <li@example.org>", To: ac.Email, Date: item.Date.Add(-time.Hour)}
-			later := mc.Summary{UID: 9, Validity: 1, Parent: "review", Subject: "回复：设计评审", From: "陈晓 <chen@example.org>", To: ac.Email, Date: item.Date}
-			sample := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{later, earlier}}
+			earlier := mail.Summary{UID: 8, Validity: 1, Seen: true, MessageID: "review", Subject: "设计评审", Preview: "上周讨论的两个问题已经解决。", From: "李明 <li@example.org>", To: ac.Email, Date: item.Date.Add(-time.Hour)}
+			later := mail.Summary{UID: 9, Validity: 1, Parent: "review", Subject: "回复：设计评审", From: "陈晓 <chen@example.org>", To: ac.Email, Date: item.Date}
+			sample := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{later, earlier}}
 			m.host.Post(func() {
 				state.Box.Set(sample)
 				state.Chosen.Set(sample.Key(later))
-				state.Message.Set(&mc.Message{Summary: later, Body: "大家好，\n\n评审时间改到周五下午三点。请查看附件里的最新设计稿。\n\n> 上周讨论的两个问题已经解决。", Attachments: []mc.Attachment{{Name: "设计稿.pdf", Data: []byte("example")}, {Name: "说明.txt"}, {Name: "示例.png"}, {Name: "notes.md"}}})
+				state.Message.Set(&mail.Message{Summary: later, Body: "大家好，\n\n评审时间改到周五下午三点。请查看附件里的最新设计稿。\n\n> 上周讨论的两个问题已经解决。", Attachments: []mail.Attachment{{Name: "设计稿.pdf", Data: []byte("example")}, {Name: "说明.txt"}, {Name: "示例.png"}, {Name: "notes.md"}}})
 			})
 			waitFor(`document.querySelectorAll('article').length===2 && document.querySelector('iframe')===null && !!document.querySelector('.plain details')`)
 			waitFor(`(document.querySelector('.plain summary').click(),true)`)
@@ -460,7 +463,7 @@ func run() {
 			check(len(created) == 0 && !m.web.IsDestroyed(), "reader recreated on folder change")
 			// Return from the direct DOM fixture to a new mailbox scope. Exercise
 			// browser geometry and the Go bridge together, including a skipped card.
-			scrollBox := &view.Mailbox{Account: ac, Folder: "Scrolled", Items: []mc.Summary{
+			scrollBox := &view.Mailbox{Account: ac, Folder: "Scrolled", Items: []mail.Summary{
 				{UID: 103, Validity: 2, Subject: "Bottom", Parent: "scroll"},
 				{UID: 102, Validity: 2, Subject: "Middle", Parent: "scroll"},
 				{UID: 101, Validity: 2, Subject: "Top", MessageID: "scroll", Seen: true, To: ac.Email, Cc: "team@example.org"},
@@ -489,7 +492,7 @@ func run() {
 			// Force one failed update. The replacement needs a complete snapshot.
 			old := m.web
 			waitFor(`(window.renderConversation=()=>false,true)`)
-			m.host.Post(func() { state.Message.Set(&mc.Message{Summary: first, Body: "Recovered content"}) })
+			m.host.Post(func() { state.Message.Set(&mail.Message{Summary: first, Body: "Recovered content"}) })
 			select {
 			case m = <-created:
 			case <-time.After(4 * time.Second):

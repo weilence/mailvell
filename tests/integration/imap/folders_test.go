@@ -1,10 +1,11 @@
 package imap_test
 
 import (
-	"github.com/weilence/mailvell/internal/mailcache"
-	"github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"testing"
+
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mailcache"
+	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 func TestFolderHierarchySurvivesCacheRestart(t *testing.T) {
@@ -35,7 +36,7 @@ func TestFolderHierarchySurvivesCacheRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	byID := map[string]mailcore.Folder{}
+	byID := map[string]mail.Folder{}
 	for _, f := range restored {
 		byID[f.Name] = f
 	}

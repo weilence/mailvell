@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -88,7 +89,7 @@ func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 		}
 		events := make(chan mailsync.Event, 1)
 		syncer := mailsync.New(mailsync.Options{
-			Config: mc.Config{Accounts: []mc.Account{ac}},
+			Config: mc.Config{Accounts: []account.Account{ac}},
 			Client: func() mc.Client { return client },
 			Cache:  func() *mailcache.Cache { return disk },
 			Queue:  queue,

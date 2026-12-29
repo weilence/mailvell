@@ -5,15 +5,17 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestLocalFolderReorder(t *testing.T) {
-	ac := mc.Account{ID: "test", Name: "账号"}
-	fs := []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "A", Selectable: true}, {Name: "B", Selectable: true}, {Name: "B/Child", ParentID: "B", Display: "Child", Selectable: true}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, &Mailbox{Account: ac, Folder: "INBOX", Folders: fs})
+	ac := account.Account{ID: "test", Name: "账号"}
+	fs := []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "A", Selectable: true}, {Name: "B", Selectable: true}, {Name: "B/Child", ParentID: "B", Display: "Child", Selectable: true}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, &Mailbox{Account: ac, Folder: "INBOX", Folders: fs})
 	opened := ""
-	v := NewView(state, Actions{OpenFolder: func(_ mc.Account, id string) { opened = id }})
+	v := NewView(state, Actions{OpenFolder: func(_ account.Account, id string) { opened = id }})
 	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 260, 580)
 	bounds := func(label string) ui.Rect {
 		t.Helper()

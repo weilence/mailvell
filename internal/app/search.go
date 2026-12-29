@@ -4,12 +4,13 @@ import (
 	"context"
 	"strings"
 
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
-func matchesSummaryText(s mc.Summary, query string) bool {
+func matchesSummaryText(s mail.Summary, query string) bool {
 	for _, field := range []string{s.Subject, s.From, s.To, s.Cc} {
 		if strings.Contains(mailcache.NormalizeSearch(field), query) {
 			return true
@@ -18,8 +19,8 @@ func matchesSummaryText(s mc.Summary, query string) bool {
 	return false
 }
 
-func filterLoaded(items []mc.Summary, query string) []mc.Summary {
-	out := []mc.Summary{}
+func filterLoaded(items []mail.Summary, query string) []mail.Summary {
+	out := []mail.Summary{}
 	for _, s := range items {
 		if matchesSummaryText(s, query) {
 			out = append(out, s)
@@ -81,7 +82,7 @@ func (a *app) searchChanged(raw string) {
 		run = disk.Search
 	}
 	ac, folder := b.Account, b.Folder
-	loaded := append([]mc.Summary(nil), b.Items...)
+	loaded := append([]mail.Summary(nil), b.Items...)
 	scope := mailcache.Scope(ac)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.searchCancel = cancel
@@ -107,7 +108,7 @@ func (a *app) searchChanged(raw string) {
 			}
 			items := result.Items
 			if items == nil {
-				items = []mc.Summary{}
+				items = []mail.Summary{}
 			}
 			a.Search.Set(&searchView{Query: query, Items: items, Total: result.Total, Cached: result.Cached, Truncated: result.Truncated})
 		})
@@ -169,7 +170,7 @@ func (a *app) listed(b *mailbox, k key) bool {
 
 // locate resolves an action target from the loaded page, then from search
 // results, the pinned selection and the open message.
-func (a *app) locate(k key) (mc.Summary, bool) {
+func (a *app) locate(k key) (mail.Summary, bool) {
 	b := a.Box.Peek()
 	if j := b.Find(k); j >= 0 {
 		return b.Items[j], true
@@ -187,7 +188,7 @@ func (a *app) locate(k key) (mc.Summary, bool) {
 	if m := a.Message.Peek(); m != nil && b.Key(m.Summary) == k {
 		return m.Summary, true
 	}
-	return mc.Summary{}, false
+	return mail.Summary{}, false
 }
 
 func (a *app) searchIndex(k key) int {
@@ -232,7 +233,7 @@ func (a *app) searchSetCached(k key, cached bool) {
 	a.Search.Set(cp)
 }
 
-func (a *app) searchReplace(k key, s mc.Summary) {
+func (a *app) searchReplace(k key, s mail.Summary) {
 	i := a.searchIndex(k)
 	if i < 0 {
 		return
@@ -288,7 +289,7 @@ func (a *app) reconcileSearch(b *mailbox) {
 
 // pinPicked remembers the summary of the chosen message so the reader can
 // keep showing a search hit after the query is cleared.
-func (a *app) pinPicked(k key, s mc.Summary) {
+func (a *app) pinPicked(k key, s mail.Summary) {
 	if k.UID == 0 {
 		if a.Picked.Peek() != nil {
 			a.Picked.Set(nil)
@@ -302,7 +303,7 @@ func (a *app) pinPicked(k key, s mc.Summary) {
 	a.Picked.Set(&cp)
 }
 
-func (a *app) updatePicked(k key, fn func(*mc.Summary)) {
+func (a *app) updatePicked(k key, fn func(*mail.Summary)) {
 	p := a.Picked.Peek()
 	if p == nil || a.Box.Peek().Key(*p) != k {
 		return
@@ -316,7 +317,7 @@ func (a *app) updatePicked(k key, fn func(*mc.Summary)) {
 // listed is retained for the reader, but never for publish's presence tests.
 func (a *app) syncPicked(k key) {
 	if k.UID == 0 {
-		a.pinPicked(k, mc.Summary{})
+		a.pinPicked(k, mail.Summary{})
 		return
 	}
 	b := a.Box.Peek()

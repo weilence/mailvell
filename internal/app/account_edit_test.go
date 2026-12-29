@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -16,7 +18,7 @@ import (
 
 func TestQuickSetupDuplicate(t *testing.T) {
 	// Only exercise the local duplicate check. No network should be necessary.
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "existing", Email: "test@163.com", Name: "Test"}}})
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{{ID: "existing", Email: "test@163.com", Name: "Test"}}})
 	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1080, 700)
 	click := func(target *ui.Tester, label string) {
@@ -225,19 +227,19 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 func TestSettingsAccountContext(t *testing.T) {
 	keys := testKeyring{}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
-	newAccount := func(id, name, email string) mc.Account {
-		return mc.Account{ID: id, Name: name, Email: email,
-			Incoming: mc.Endpoint{Host: "imap." + id + ".example", Port: "993", Username: email, Security: "TLS"},
-			Outgoing: mc.Endpoint{Host: "smtp." + id + ".example", Port: "465", Username: email, Security: "TLS"}}
+	newAccount := func(id, name, email string) account.Account {
+		return account.Account{ID: id, Name: name, Email: email,
+			Incoming: account.Endpoint{Host: "imap." + id + ".example", Port: "993", Username: email, Security: "TLS"},
+			Outgoing: account.Endpoint{Host: "smtp." + id + ".example", Port: "465", Username: email, Security: "TLS"}}
 	}
 	main, side := newAccount("main", "主邮箱", "main@example.org"), newAccount("side", "副邮箱", "side@example.org")
-	cfg := mc.Config{Accounts: []mc.Account{main, side}, Identities: []mc.Identity{
-		{ID: "a-main", AccountID: main.ID, Email: "main-alias@example.net", Outgoing: mc.Endpoint{Host: "smtp-main-alias.example", Port: "465", Security: "TLS"}},
-		{ID: "a-side", AccountID: side.ID, Name: "Side Alias", Email: "side-alias@example.net", Outgoing: mc.Endpoint{Host: "smtp-side-alias.example", Port: "587", Security: "STARTTLS"}},
+	cfg := mc.Config{Accounts: []account.Account{main, side}, Identities: []account.Identity{
+		{ID: "a-main", AccountID: main.ID, Email: "main-alias@example.net", Outgoing: account.Endpoint{Host: "smtp-main-alias.example", Port: "465", Security: "TLS"}},
+		{ID: "a-side", AccountID: side.ID, Name: "Side Alias", Email: "side-alias@example.net", Outgoing: account.Endpoint{Host: "smtp-side-alias.example", Port: "587", Security: "STARTTLS"}},
 	}}
 	a := newApp(st, cfg)
 	h := installTestWindows(t, a)
-	b := &mailbox{Account: main, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
+	b := &mailbox{Account: main, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}}}
 	a.Box.Set(b)
 	tt := ui.NewTester(a.view, 1200, 750)
 	click := func(target *ui.Tester, label string) {
@@ -465,8 +467,8 @@ func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 
 			t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "")
-			ac := mc.Account{ID: "saved", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "grant"}}
-			a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{ac}})
+			ac := account.Account{ID: "saved", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: account.Gmail, ID: "grant"}}
+			a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []account.Account{ac}})
 			defer a.stopSync()
 			if kind == "memory archive" {
 				a.delivery.RecordArchiveFailure("", ac, ac.DefaultSender(), []byte("synthetic"))
@@ -482,7 +484,7 @@ func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					op, err := disk.EnqueueOperation(t.Context(), ac, "INBOX", mc.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
+					op, err := disk.EnqueueOperation(t.Context(), ac, "INBOX", mail.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -514,13 +516,13 @@ func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
 }
 
 func TestUpgradeAndRetainedAccountEdits(t *testing.T) {
-	p, ok := mc.LookupPreset("test@gmail.com")
+	p, ok := account.LookupPreset("test@gmail.com")
 	if !ok {
 		t.Fatal("missing Gmail")
 	}
-	first := mc.Account{ID: "one", Email: "test@gmail.com", Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true}
-	other := mc.Account{ID: "two", Name: "Other", Email: "other@example.org"}
-	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{first, other}})
+	first := account.Account{ID: "one", Email: "test@gmail.com", Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true}
+	other := account.Account{ID: "two", Name: "Other", Email: "other@example.org"}
+	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []account.Account{first, other}})
 	defer a.stopSync()
 	h := installTestWindows(t, a)
 	main := ui.NewTester(a.view, 1080, 700)
@@ -572,12 +574,12 @@ func TestUpgradeAndRetainedAccountEdits(t *testing.T) {
 }
 
 func TestOAuthSavedAccountEditor(t *testing.T) {
-	p, err := mc.OAuthPreset(mailauth.Outlook, "user@example.org")
+	p, err := account.OAuthPreset(mailauth.Outlook, "user@example.org")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := mc.Account{ID: "saved", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: mailauth.Grant{Provider: mailauth.Outlook, ID: "test"}}
-	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "saved", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: mailauth.Grant{Provider: mailauth.Outlook, ID: "test"}}
+	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []account.Account{ac}})
 	defer a.stopSync()
 	h := installTestWindows(t, a)
 	main := ui.NewTester(a.view, 1080, 700)

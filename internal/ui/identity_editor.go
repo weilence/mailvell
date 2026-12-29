@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
 )
 
 // IdentityEditor is the inline draft of one sender identity. Saved identities
@@ -21,11 +21,11 @@ type IdentityEditor struct {
 	Error       *ui.Signal[string]
 }
 
-func newIdentityDefaults(id string) mc.Identity {
-	return mc.Identity{AccountID: id, Outgoing: mc.Endpoint{Port: "465", Security: "TLS"}}
+func newIdentityDefaults(id string) account.Identity {
+	return account.Identity{AccountID: id, Outgoing: account.Endpoint{Port: "465", Security: "TLS"}}
 }
 
-func newIdentityEditor(accountID string, saved *mc.Identity) *IdentityEditor {
+func newIdentityEditor(accountID string, saved *account.Identity) *IdentityEditor {
 	item := newIdentityDefaults(accountID)
 	if saved != nil {
 		item = *saved
@@ -50,7 +50,7 @@ func (s *State) BeginNewIdentity(accountID string) {
 
 // BeginEditIdentity opens an existing identity in the account-management pane.
 // A retained draft resumes where the user left it.
-func (s *State) BeginEditIdentity(saved mc.Identity) {
+func (s *State) BeginEditIdentity(saved account.Identity) {
 	s.beginIdentityEdit(newIdentityEditor(saved.AccountID, &saved))
 }
 

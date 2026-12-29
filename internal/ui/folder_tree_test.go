@@ -6,21 +6,23 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestSidebarSurvivesMailboxUpdates(t *testing.T) {
-	ac := mc.Account{ID: "one", Name: "工作"}
-	other := mc.Account{ID: "two", Name: "个人"}
-	fs := []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}}
+	ac := acct.Account{ID: "one", Name: "工作"}
+	other := acct.Account{ID: "two", Name: "个人"}
+	fs := []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}}
 	for i := range 40 {
-		fs = append(fs, mc.Folder{Name: fmt.Sprintf("Folder %d", i), Selectable: true})
+		fs = append(fs, mail.Folder{Name: fmt.Sprintf("Folder %d", i), Selectable: true})
 	}
 	box := Mailbox{Account: ac, Folder: "INBOX", Folders: fs}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac, other}}, &box)
-	var background []mc.Folder
-	v := NewView(state, Actions{Folders: func(id string) []mc.Folder {
+	state := NewState(&mc.Config{Accounts: []acct.Account{ac, other}}, &box)
+	var background []mail.Folder
+	v := NewView(state, Actions{Folders: func(id string) []mail.Folder {
 		if id == other.ID {
 			return background
 		}
@@ -42,7 +44,7 @@ func TestSidebarSurvivesMailboxUpdates(t *testing.T) {
 	}
 	for i := 1; i <= 8; i++ {
 		next := box
-		next.Items = make([]mc.Summary, i)
+		next.Items = make([]mail.Summary, i)
 		if i > 2 {
 			next.Folder = "Archive"
 		}
@@ -55,14 +57,14 @@ func TestSidebarSurvivesMailboxUpdates(t *testing.T) {
 			t.Fatal("mailbox update rebuilt controls or lost unread count", i, tt.Texts())
 		}
 	}
-	background = []mc.Folder{{Name: "后台更新", Selectable: true}}
+	background = []mail.Folder{{Name: "后台更新", Selectable: true}}
 	state.DirectoryRevision.Set(1)
 	tt.Frame()
 	if !tt.HasExactText("后台更新") || id("归档") != folder {
 		t.Fatal("background directory update", tt.Texts())
 	}
 	next := box
-	next.Folders = []mc.Folder{{Name: "新目录", Selectable: true}}
+	next.Folders = []mail.Folder{{Name: "新目录", Selectable: true}}
 	state.Box.Set(&next)
 	tt.Frame()
 	if !tt.HasExactText("新目录") || tt.HasExactText("归档") || id("工作") != account {
@@ -74,8 +76,8 @@ func TestSidebarSurvivesMailboxUpdates(t *testing.T) {
 }
 
 func TestFolderTreeNavigation(t *testing.T) {
-	ac := mc.Account{ID: "test", Name: "账号"}
-	fs := []mc.Folder{
+	ac := acct.Account{ID: "test", Name: "账号"}
+	fs := []mail.Folder{
 		{Name: "INBOX", Selectable: true},
 		{Name: "group", Display: "分组"},
 		{Name: "p", ParentID: "group", Display: "项目", Selectable: true},
@@ -88,9 +90,9 @@ func TestFolderTreeNavigation(t *testing.T) {
 	if labels["a"] != "分组 / 项目 / 进度" || labels["b"] != "分组 / 进度" {
 		t.Fatal(labels)
 	}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, &Mailbox{Account: ac, Folder: "INBOX", Folders: fs})
+	state := NewState(&mc.Config{Accounts: []acct.Account{ac}}, &Mailbox{Account: ac, Folder: "INBOX", Folders: fs})
 	opened := ""
-	v := NewView(state, Actions{OpenFolder: func(_ mc.Account, id string) { opened = id }})
+	v := NewView(state, Actions{OpenFolder: func(_ acct.Account, id string) { opened = id }})
 	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 260, 580)
 	click := func(name string) {
 		t.Helper()
@@ -141,13 +143,13 @@ func TestFolderTreeNavigation(t *testing.T) {
 
 func TestUnreadCountsFollowGmailViews(t *testing.T) {
 	for _, api := range []bool{true, false} {
-		fs := []mc.Folder{{Name: "INBOX", CountKnown: true, Unseen: 1}, {Name: "ALL", CountKnown: true, Unseen: 56}, {Name: "STARRED", CountKnown: true, Unseen: 4}, {Name: "Group", CountKnown: true, Unseen: 2}}
+		fs := []mail.Folder{{Name: "INBOX", CountKnown: true, Unseen: 1}, {Name: "ALL", CountKnown: true, Unseen: 56}, {Name: "STARRED", CountKnown: true, Unseen: 4}, {Name: "Group", CountKnown: true, Unseen: 2}}
 		b := Mailbox{Folder: "INBOX", Folders: fs}
-		s := mc.Summary{Labels: "INBOX STARRED UNREAD"}
+		s := mail.Summary{Labels: "INBOX STARRED UNREAD"}
 		if api {
 			b.Account.Grant = mailauth.Grant{ID: "grant", Provider: mailauth.Google}
 		} else {
-			s.IMAP = &mc.IMAPLocation{Views: []string{"INBOX", "ALL", "STARRED"}}
+			s.IMAP = &mail.IMAPLocation{Views: []string{"INBOX", "ALL", "STARRED"}}
 		}
 		read := s
 		read.Seen = true
@@ -163,13 +165,13 @@ func TestUnreadCountsFollowGmailViews(t *testing.T) {
 }
 
 func TestSidebarScrollbarGutter(t *testing.T) {
-	ac := mc.Account{ID: "local", Name: "工作邮箱"}
+	ac := acct.Account{ID: "local", Name: "工作邮箱"}
 	const name = "很长的目录名称需要优先为未读数字留出位置"
-	box := &Mailbox{Account: ac, Folder: name, Folders: []mc.Folder{{Name: name, Selectable: true, CountKnown: true, Unseen: 12345}}}
+	box := &Mailbox{Account: ac, Folder: name, Folders: []mail.Folder{{Name: name, Selectable: true, CountKnown: true, Unseen: 12345}}}
 	for i := range 30 {
-		box.Folders = append(box.Folders, mc.Folder{Name: fmt.Sprintf("Folder %d", i), Selectable: true})
+		box.Folders = append(box.Folders, mail.Folder{Name: fmt.Sprintf("Folder %d", i), Selectable: true})
 	}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	state := NewState(&mc.Config{Accounts: []acct.Account{ac}}, box)
 	v := NewView(state, Actions{})
 	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 180, 420)
 	defer tt.Close()

@@ -12,49 +12,9 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
 )
-
-type Folder struct {
-	AccountView bool `json:"AccountView,omitempty"`
-	Label       bool
-	NoMove      bool
-	Display     string
-	Unseen      uint32 `json:"-"`
-	CountKnown  bool   `json:"-"`
-	Name        string // Stable remote ID or IMAP path, never a translated label.
-	Selectable  bool
-	ParentID    string // Parent's Name, empty at the root.
-	Role        FolderRole
-}
-
-type Summary struct {
-	IMAP                                              *IMAPLocation `json:",omitempty"`
-	Labels                                            string        // space-separated opaque label IDs, never display names
-	RemoteID, RemoteThread                            string
-	ReceivedAt                                        int64
-	Cached                                            bool   `json:"-"`
-	Preview                                           string `json:"-"`
-	HasAttachments                                    bool   `json:"-"`
-	UID                                               LocalID
-	Validity                                          uint32
-	Parent, To, Cc, Subject, From, ReplyTo, MessageID string
-	Thread                                            ThreadHeaders
-	Headers                                           MessageHeaders
-	Date                                              time.Time
-	Seen                                              bool
-	Size                                              int64
-}
-
-type Message struct {
-	RemoteImagesAllowed bool
-	Raw                 []byte
-	Summary             Summary
-	Body                string
-	HTML                string
-	InlineImages        map[string][]byte
-	Attachments         []Attachment
-}
 
 type Client struct {
 	IDs     RemoteIDs
@@ -112,21 +72,21 @@ func missingFolder(err error) bool {
 	return errors.As(err, &e) && (e.Code == imap.ResponseCodeNonExistent || e.Code == imap.ResponseCodeTryCreate)
 }
 
-func (c Client) connect(ctx context.Context, a Account) (*imapclient.Client, error) {
-	if a.Protocol() != IMAP {
+func (c Client) connect(ctx context.Context, a account.Account) (*imapclient.Client, error) {
+	if a.Protocol() != account.IMAP {
 		return nil, ErrInvalidTarget
 	}
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}
-	secret, err := c.credentials(ctx, a.Grant, a.Incoming, true, a.secretKey())
+	secret, err := c.credentials(ctx, a.Grant, a.Incoming, true, a.SecretKey())
 	if err != nil {
 		return nil, err
 	}
 	return c.loginIMAP(ctx, a.Incoming, secret, nil, false)
 }
 
-func (c Client) loginIMAP(ctx context.Context, ep Endpoint, auth login, handler *imapclient.UnilateralDataHandler, persistent bool) (*imapclient.Client, error) {
+func (c Client) loginIMAP(ctx context.Context, ep account.Endpoint, auth login, handler *imapclient.UnilateralDataHandler, persistent bool) (*imapclient.Client, error) {
 	conn, err := (&net.Dialer{Timeout: 20 * time.Second}).DialContext(ctx, "tcp", ep.Address())
 	if err != nil {
 		return nil, err
@@ -192,14 +152,14 @@ type Session struct {
 
 // NewSession opens one persistent read-only session. The supplied context
 // owns the transport lifetime; invalidating it closes the connection.
-func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
-	if a.Protocol() != IMAP {
+func (c Client) NewSession(ctx context.Context, a account.Account) (*Session, error) {
+	if a.Protocol() != account.IMAP {
 		return nil, ErrInvalidTarget
 	}
 	if err := a.Incoming.Validate(); err != nil {
 		return nil, err
 	}
-	secret, err := c.credentials(ctx, a.Grant, a.Incoming, true, a.secretKey())
+	secret, err := c.credentials(ctx, a.Grant, a.Incoming, true, a.SecretKey())
 	if err != nil {
 		return nil, err
 	}

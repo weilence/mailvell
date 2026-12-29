@@ -3,11 +3,11 @@ package drafts
 import (
 	"testing"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
 )
 
 func TestSignaturesAndMode(t *testing.T) {
-	ac := mc.Account{ID: "work", Email: "work@example.org", SentFolder: "Sent"}
+	ac := account.Account{ID: "work", Email: "work@example.org", SentFolder: "Sent"}
 	identity := ac.DefaultSender()
 	accountBase := AccountSignature(ac)
 	senderBase := SenderSignature(identity)

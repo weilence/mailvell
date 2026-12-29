@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 const ChooseSenderLabel = "请选择发件身份"
@@ -26,7 +26,7 @@ type Composer struct {
 
 	From, To, Cc, Bcc, Subject, Body *ui.Signal[string]
 	CcOpen                           *ui.Signal[bool]
-	Attachments                      *ui.Signal[*[]mc.Attachment]
+	Attachments                      *ui.Signal[*[]mail.Attachment]
 	Sending                          *ui.Signal[bool]
 	Failure                          *ui.Signal[string]
 	Confirming                       *ui.Signal[bool]
@@ -43,8 +43,8 @@ type Composer struct {
 	Window          ComposerWindow
 }
 
-func NewComposer(mode string, labels []string, d mc.Draft, files []mc.Attachment, inline bool) *Composer {
-	current := append([]mc.Attachment(nil), files...)
+func NewComposer(mode string, labels []string, d mail.Draft, files []mail.Attachment, inline bool) *Composer {
+	current := append([]mail.Attachment(nil), files...)
 	from := ""
 	if len(labels) > 0 {
 		from = labels[0]

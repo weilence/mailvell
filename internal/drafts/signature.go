@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
 )
 
 // Origin records the account and sender saved with a local draft. Signatures
@@ -18,11 +18,11 @@ type Origin struct {
 
 // AccountSignature fingerprints the non-credential account fields that affect
 // where a draft sends from and where its sent copy is archived.
-func AccountSignature(a mc.Account) string {
+func AccountSignature(a account.Account) string {
 	b, _ := json.Marshal(struct {
 		ID, Name, Email, SentFolder string
 		ServerSaves                 bool
-		Incoming, Outgoing          mc.Endpoint
+		Incoming, Outgoing          account.Endpoint
 	}{a.ID, a.Name, a.Email, a.SentFolder, a.ServerSaves, a.Incoming, a.Outgoing})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -30,11 +30,11 @@ func AccountSignature(a mc.Account) string {
 
 // SenderSignature fingerprints the non-credential sender fields used by a
 // draft.
-func SenderSignature(i mc.Identity) string {
+func SenderSignature(i account.Identity) string {
 	b, _ := json.Marshal(struct {
 		ID, AccountID, Name, Email, SentFolder string
 		ServerSaves                            bool
-		Outgoing                               mc.Endpoint
+		Outgoing                               account.Endpoint
 	}{i.ID, i.AccountID, i.Name, i.Email, i.SentFolder, i.ServerSaves, i.Outgoing})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

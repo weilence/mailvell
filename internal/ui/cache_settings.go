@@ -3,10 +3,10 @@ package ui
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
 )
 
-func (v *View) cacheUsageText(ac mc.Account, p *CachePanel) string {
+func (v *View) cacheUsageText(ac account.Account, p *CachePanel) string {
 	limit := ac.CacheLimitBytes()
 	if val, ok := ParseLimitKey(p.Limit.Get()); ok {
 		limit = val
@@ -44,7 +44,7 @@ func (v *View) cacheSettings() {
 	ui.Text("缓存按账户分别计量；超过上限时回收该账户最久未打开的正文，摘要、正文预览、附件标记和搜索文本仍然保留。同一正文被多个账户引用时，每个账户各计一次，回收只解除当前账户的引用。").Style(v.muted(), wide)
 }
 
-func (v *View) cacheSettingsAccount(ac mc.Account) {
+func (v *View) cacheSettingsAccount(ac account.Account) {
 	p := v.state.CachePanelFor(ac)
 	ui.Column().Style(wide, s.Padding(14), s.Gap(10), s.Radius(10), s.Background(s.Palette.Background)).Children(func() {
 		ui.Column().Style(wide, s.Gap(2)).Children(func() {

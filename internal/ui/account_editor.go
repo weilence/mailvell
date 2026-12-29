@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
 )
 
 // NewAccountID selects the unsaved account draft in the account-management
@@ -17,35 +17,35 @@ type ServerDraft struct {
 	Host, Port, Security, Username, Password *ui.Signal[string]
 }
 
-func newServerDraft(ep mc.Endpoint) ServerDraft {
+func newServerDraft(ep account.Endpoint) ServerDraft {
 	return ServerDraft{
 		Host: ui.NewSignal(ep.Host), Port: ui.NewSignal(ep.Port), Security: ui.NewSignal(ep.Security),
 		Username: ui.NewSignal(ep.Username), Password: ui.NewSignal(""),
 	}
 }
 
-func (f ServerDraft) setEndpoint(ep mc.Endpoint) {
+func (f ServerDraft) setEndpoint(ep account.Endpoint) {
 	f.Host.Set(ep.Host)
 	f.Port.Set(ep.Port)
 	f.Security.Set(ep.Security)
 	f.Username.Set(ep.Username)
 }
 
-func (f ServerDraft) reset(ep mc.Endpoint) {
+func (f ServerDraft) reset(ep account.Endpoint) {
 	f.setEndpoint(ep)
 	f.Password.Set("")
 }
 
-func (f ServerDraft) endpoint(email string) mc.Endpoint {
-	return ui.Untrack(func() mc.Endpoint { return f.currentEndpoint(email) })
+func (f ServerDraft) endpoint(email string) account.Endpoint {
+	return ui.Untrack(func() account.Endpoint { return f.currentEndpoint(email) })
 }
 
-func (f ServerDraft) currentEndpoint(email string) mc.Endpoint {
+func (f ServerDraft) currentEndpoint(email string) account.Endpoint {
 	username := strings.TrimSpace(f.Username.Get())
 	if username == "" {
 		username = email
 	}
-	return mc.Endpoint{
+	return account.Endpoint{
 		Host: strings.TrimSpace(f.Host.Get()), Port: strings.TrimSpace(f.Port.Get()),
 		Username: username, Security: f.Security.Get(),
 	}
@@ -76,21 +76,21 @@ const (
 	googleIMAPOption = "IMAP + SMTP"
 )
 
-func googleOption(ac mc.Account) string {
-	if ac.ID != "" && ac.Protocol() == mc.IMAP {
+func googleOption(ac account.Account) string {
+	if ac.ID != "" && ac.Protocol() == account.IMAP {
 		return googleIMAPOption
 	}
 	return gmailAPIOption
 }
 
-func googleProtocol(option string) mc.Protocol {
+func googleProtocol(option string) account.Protocol {
 	if option == googleIMAPOption {
-		return mc.IMAP
+		return account.IMAP
 	}
-	return mc.Gmail
+	return account.Gmail
 }
 
-func newAccountEditor(ac mc.Account) *AccountEditor {
+func newAccountEditor(ac account.Account) *AccountEditor {
 	return &AccountEditor{
 		ID: ac.ID, Upgrade: ui.NewSignal(false), GoogleConnection: ui.NewSignal(googleOption(ac)),
 		Name: ui.NewSignal(ac.Name), Email: ui.NewSignal(ac.Email), Secret: ui.NewSignal(""),
@@ -105,14 +105,14 @@ func newAccountDraftEditor() *AccountEditor {
 	return newAccountEditor(newAccountDefaults())
 }
 
-func newAccountDefaults() mc.Account {
-	return mc.Account{
-		Incoming: mc.Endpoint{Port: "993", Security: "TLS"},
-		Outgoing: mc.Endpoint{Port: "465", Security: "TLS"},
+func newAccountDefaults() account.Account {
+	return account.Account{
+		Incoming: account.Endpoint{Port: "993", Security: "TLS"},
+		Outgoing: account.Endpoint{Port: "465", Security: "TLS"},
 	}
 }
 
-func (e *AccountEditor) reset(ac mc.Account) {
+func (e *AccountEditor) reset(ac account.Account) {
 	e.Upgrade.Set(false)
 	e.GoogleConnection.Set(googleOption(ac))
 	e.Name.Set(ac.Name)
@@ -125,26 +125,26 @@ func (e *AccountEditor) reset(ac mc.Account) {
 	e.Error.Set("")
 }
 
-func (e *AccountEditor) applyPreset(p mc.Preset) {
+func (e *AccountEditor) applyPreset(p account.Preset) {
 	e.Incoming.setEndpoint(p.Incoming)
 	e.Outgoing.setEndpoint(p.Outgoing)
 	e.ServerSaves.Set(p.ServerSaves)
 }
 
-func (f ServerDraft) changed(ep mc.Endpoint) bool {
+func (f ServerDraft) changed(ep account.Endpoint) bool {
 	return strings.TrimSpace(f.Host.Get()) != ep.Host || strings.TrimSpace(f.Port.Get()) != ep.Port ||
 		f.Security.Get() != ep.Security || strings.TrimSpace(f.Username.Get()) != ep.Username || f.Password.Get() != ""
 }
 
-func (e *AccountEditor) serverChanged(ac mc.Account) bool {
+func (e *AccountEditor) serverChanged(ac account.Account) bool {
 	return strings.TrimSpace(e.Email.Get()) != ac.Email || e.Incoming.changed(ac.Incoming) || e.Outgoing.changed(ac.Outgoing)
 }
 
-func (e *AccountEditor) needsAuthorization(ac mc.Account) bool {
+func (e *AccountEditor) needsAuthorization(ac account.Account) bool {
 	return e.Upgrade.Get() || e.GoogleConnection.Get() != googleOption(ac)
 }
 
-func (e *AccountEditor) validationMessage(saved mc.Account) string {
+func (e *AccountEditor) validationMessage(saved account.Account) string {
 	if saved.ID == "" || saved.Grant.ID != "" || e.Upgrade.Get() || !e.serverChanged(saved) {
 		return ""
 	}
@@ -158,7 +158,7 @@ func (e *AccountEditor) validationMessage(saved mc.Account) string {
 	return ""
 }
 
-func (e *AccountEditor) changed(ac mc.Account) bool {
+func (e *AccountEditor) changed(ac account.Account) bool {
 	return e.needsAuthorization(ac) || strings.TrimSpace(e.Name.Get()) != ac.Name || e.serverChanged(ac) ||
 		strings.TrimSpace(e.SentFolder.Get()) != ac.SentFolder || e.ServerSaves.Get() != ac.ServerSaves || e.Secret.Get() != ""
 }
@@ -194,7 +194,7 @@ func (s *State) AccountChanges() bool {
 
 // AccountEditorFor returns the retained inline editor for ac, creating it
 // from the saved configuration the first time the account is selected.
-func (s *State) AccountEditorFor(ac mc.Account) *AccountEditor {
+func (s *State) AccountEditorFor(ac account.Account) *AccountEditor {
 	if s.AccountEditors == nil {
 		s.AccountEditors = map[string]*AccountEditor{}
 	}

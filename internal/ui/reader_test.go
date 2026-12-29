@@ -5,16 +5,16 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-
 	"github.com/egoist/mygo/ui"
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestAttachmentPayload(t *testing.T) {
-	files := []mc.Attachment{{Name: "a.txt", Data: []byte("abc")}, {Name: "b.txt"}, {Name: "c.txt"}, {Name: "d.txt"}}
+	files := []mail.Attachment{{Name: "a.txt", Data: []byte("abc")}, {Name: "b.txt"}, {Name: "c.txt"}, {Name: "d.txt"}}
 	for n := 1; n <= len(files); n++ {
-		body, _ := renderBody(readerItem{Message: &mc.Message{Attachments: files[:n]}}, false)
+		body, _ := renderBody(readerItem{Message: &mail.Message{Attachments: files[:n]}}, false)
 		if len(body.Files) != n || body.Files[n-1].Index != n-1 || n > 1 && body.Total != "3 B" {
 			t.Fatal(body)
 		}
@@ -22,9 +22,9 @@ func TestAttachmentPayload(t *testing.T) {
 }
 
 func TestMailListScrollbarGutter(t *testing.T) {
-	box := &Mailbox{Account: mc.Account{ID: "preview"}, Folder: "INBOX"}
+	box := &Mailbox{Account: account.Account{ID: "preview"}, Folder: "INBOX"}
 	for i := 0; i < 30; i++ {
-		box.Items = append(box.Items, mc.Summary{UID: imap.UID(i + 1), Subject: fmt.Sprintf("Message %d", i+1), From: "sender@example.org"})
+		box.Items = append(box.Items, mail.Summary{UID: mail.LocalID(i + 1), Subject: fmt.Sprintf("Message %d", i+1), From: "sender@example.org"})
 	}
 	state := NewState(&mc.Config{}, box)
 	v := NewView(state, Actions{})
@@ -41,12 +41,12 @@ func TestMailListScrollbarGutter(t *testing.T) {
 }
 
 func TestUnavailableReaderRetriesOncePerRequest(t *testing.T) {
-	ac := mc.Account{ID: "test"}
-	row := mc.Summary{UID: 1, Validity: 1, Subject: "HTML"}
-	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{row}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	ac := account.Account{ID: "test"}
+	row := mail.Summary{UID: 1, Validity: 1, Subject: "HTML"}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{row}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, box)
 	state.Chosen.Set(box.Key(row))
-	state.Message.Set(&mc.Message{Summary: row, Body: "Plain fallback", HTML: "<b>Rich</b>"})
+	state.Message.Set(&mail.Message{Summary: row, Body: "Plain fallback", HTML: "<b>Rich</b>"})
 	attempts := 0
 	v := NewView(state, Actions{
 		NewReaderView: func(mc.ImageProxySettings) (*mygo.WebView, error) {
@@ -76,9 +76,9 @@ func TestUnavailableReaderRetriesOncePerRequest(t *testing.T) {
 }
 
 func TestHTMLBodyFallbackAndPrivacySettings(t *testing.T) {
-	ac := mc.Account{ID: "test", Email: "owner@example.org"}
+	ac := account.Account{ID: "test", Email: "owner@example.org"}
 	rule := mc.ImageSender{AccountID: ac.ID, Address: "sender@example.org"}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}, ImageSenders: []mc.ImageSender{rule}}, &Mailbox{Account: ac})
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}, ImageSenders: []mc.ImageSender{rule}}, &Mailbox{Account: ac})
 	v := NewView(state, Actions{SetImageSender: func(id, from string, allow bool) {
 		if id != ac.ID || from != rule.Address || allow {
 			t.Fatal("wrong privacy action", id, from, allow)
@@ -87,7 +87,7 @@ func TestHTMLBodyFallbackAndPrivacySettings(t *testing.T) {
 		c.ImageSenders = nil
 		state.Config.Set(&c)
 	}})
-	body, _ := renderBody(readerItem{Plain: true, Message: &mc.Message{Body: "Plain fallback", HTML: "<b>Rich</b>"}}, false)
+	body, _ := renderBody(readerItem{Plain: true, Message: &mail.Message{Body: "Plain fallback", HTML: "<b>Rich</b>"}}, false)
 	if body.HTML != "" || body.Notice == "" || len(body.Plain) != 1 || body.Plain[0].Runs[0].Text != "Plain fallback" {
 		t.Fatal(body)
 	}

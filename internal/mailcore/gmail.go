@@ -14,16 +14,19 @@ import (
 	"strings"
 	"time"
 
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailauth"
 )
 
 type gmailBackend struct {
 	client  Client
-	account Account
+	account acct.Account
 }
 
 const gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me/"
-const gmailAll = "ALL"
+
 const gmailGeneration = 1 // Opaque IDs never change within a Gmail account.
 
 var errGmailMissing = errors.New("Gmail 资源不存在")
@@ -43,7 +46,7 @@ func verifyGmail(ctx context.Context, email, token string) error {
 }
 
 func (g *gmailBackend) request(ctx context.Context, path string, q url.Values, in, out any) error {
-	if g.account.Grant.Provider != mailauth.Google || g.account.Protocol() != Gmail {
+	if g.account.Grant.Provider != mailauth.Google || g.account.Protocol() != acct.Gmail {
 		return errors.New("Gmail API 需要对应的 Google 授权")
 	}
 	token, err := g.client.OAuth.Access(ctx, g.account.Grant)
@@ -104,7 +107,7 @@ func gmailRequest(ctx context.Context, token, path string, q url.Values, in, out
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return nil
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 2*MaxMessageSize)).Decode(out) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 2*mail.MaxMessageSize)).Decode(out) != nil {
 		return errGmailResponse
 	}
 	return nil
@@ -148,30 +151,30 @@ func (g *gmailBackend) Open(ctx context.Context) (MailboxSession, error) {
 }
 func (g *gmailBackend) Close() error { return nil }
 
-func (g *gmailBackend) Folders(ctx context.Context) ([]Folder, error) {
+func (g *gmailBackend) Folders(ctx context.Context) ([]mail.Folder, error) {
 	var data struct {
 		Labels []struct{ ID, Name, Type string }
 	}
 	if err := g.request(ctx, "labels", nil, nil, &data); err != nil {
 		return nil, err
 	}
-	var custom []Folder
-	present := map[string]bool{gmailAll: true}
+	var custom []mail.Folder
+	present := map[string]bool{mail.GmailAll: true}
 	for _, l := range data.Labels {
 		if l.ID == "" {
 			continue
 		}
 		if l.Type == "user" {
-			custom = append(custom, Folder{Name: l.ID, Display: l.Name, Label: true, Selectable: true})
+			custom = append(custom, mail.Folder{Name: l.ID, Display: l.Name, Label: true, Selectable: true})
 			continue
 		}
 		present[l.ID] = true
 	}
-	roles := map[string]FolderRole{"INBOX": RoleInbox, "STARRED": RoleStarred, "IMPORTANT": RoleImportant, "SENT": RoleSent, "DRAFT": RoleDrafts, "SPAM": RoleJunk, "TRASH": RoleTrash, gmailAll: RoleAll}
-	var folders []Folder
+	roles := map[string]mail.FolderRole{"INBOX": mail.RoleInbox, "STARRED": mail.RoleStarred, "IMPORTANT": mail.RoleImportant, "SENT": mail.RoleSent, "DRAFT": mail.RoleDrafts, "SPAM": mail.RoleJunk, "TRASH": mail.RoleTrash, mail.GmailAll: mail.RoleAll}
+	var folders []mail.Folder
 	for id, role := range roles {
 		if present[id] {
-			folders = append(folders, Folder{Name: id, Selectable: true,
+			folders = append(folders, mail.Folder{Name: id, Selectable: true,
 				Label:  id == "IMPORTANT" || id == "STARRED" || id == "INBOX",
 				NoMove: id == "SENT" || id == "DRAFT" || id == "STARRED" || id == "IMPORTANT",
 				Role:   role,
@@ -183,7 +186,7 @@ func (g *gmailBackend) Folders(ctx context.Context) ([]Folder, error) {
 	return folders, nil
 }
 
-func (g *gmailBackend) id(ctx context.Context, s Summary) (string, error) {
+func (g *gmailBackend) id(ctx context.Context, s mail.Summary) (string, error) {
 	if s.Validity != gmailGeneration || s.UID == 0 || g.client.IDs == nil {
 		return "", permanent(ErrInvalidTarget)
 	}
@@ -198,8 +201,8 @@ func (g *gmailBackend) id(ctx context.Context, s Summary) (string, error) {
 }
 func validGmailID(id string) bool { return id != "" && !strings.ContainsAny(id, "./?#\\\r\n% ") }
 
-func (g *gmailBackend) Raw(ctx context.Context, _ string, s Summary) ([]byte, error) {
-	if s.Size > MaxMessageSize {
+func (g *gmailBackend) Raw(ctx context.Context, _ string, s mail.Summary) ([]byte, error) {
+	if s.Size > mail.MaxMessageSize {
 		return nil, errors.New("邮件超过 25 MiB 预览限制")
 	}
 	id, err := g.id(ctx, s)
@@ -211,29 +214,29 @@ func (g *gmailBackend) Raw(ctx context.Context, _ string, s Summary) ([]byte, er
 		return nil, err
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(msg.Raw, "="))
-	if err != nil || msg.ID != id || len(raw) == 0 || len(raw) > MaxMessageSize {
+	if err != nil || msg.ID != id || len(raw) == 0 || len(raw) > mail.MaxMessageSize {
 		return nil, errGmailResponse
 	}
 	return raw, nil
 }
 
-func (g *gmailBackend) ReadMessages(ctx context.Context, folder string, items []Summary, deliver func(Summary, Message, error)) error {
+func (g *gmailBackend) ReadMessages(ctx context.Context, folder string, items []mail.Summary, deliver func(mail.Summary, mail.Message, error)) error {
 	for _, s := range items {
 		raw, err := g.Raw(ctx, folder, s)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			deliver(s, Message{}, err)
+			deliver(s, mail.Message{}, err)
 			continue
 		}
-		m, err := DecodeMessage(s, raw)
+		m, err := codec.DecodeMessage(s, raw)
 		m.Raw = raw
 		deliver(s, m, err)
 	}
 	return nil
 }
-func (g *gmailBackend) PrefetchWithYield(ctx context.Context, folder string, items []Summary, save func(Summary, []byte) error, yield func() bool) error {
+func (g *gmailBackend) PrefetchWithYield(ctx context.Context, folder string, items []mail.Summary, save func(mail.Summary, []byte) error, yield func() bool) error {
 	for _, s := range items {
 		if yield != nil && yield() {
 			return ErrPrefetchYield
@@ -249,7 +252,7 @@ func (g *gmailBackend) PrefetchWithYield(ctx context.Context, folder string, ite
 	return nil
 }
 
-func (g *gmailBackend) modify(ctx context.Context, s Summary, add, remove []string) error {
+func (g *gmailBackend) modify(ctx context.Context, s mail.Summary, add, remove []string) error {
 	id, err := g.id(ctx, s)
 	if err != nil {
 		return err
@@ -267,8 +270,8 @@ func (g *gmailBackend) modify(ctx context.Context, s Summary, add, remove []stri
 	}
 	return err
 }
-func (g *gmailBackend) SetLabel(ctx context.Context, s Summary, id string, enabled bool) error {
-	if !validGmailID(id) || slices.Contains([]string{"TRASH", "SPAM", "DRAFT", "SENT", gmailAll}, id) {
+func (g *gmailBackend) SetLabel(ctx context.Context, s mail.Summary, id string, enabled bool) error {
+	if !validGmailID(id) || slices.Contains([]string{"TRASH", "SPAM", "DRAFT", "SENT", mail.GmailAll}, id) {
 		return permanent(ErrInvalidTarget)
 	}
 	if enabled {
@@ -276,47 +279,14 @@ func (g *gmailBackend) SetLabel(ctx context.Context, s Summary, id string, enabl
 	}
 	return g.modify(ctx, s, nil, []string{id})
 }
-func (g *gmailBackend) Seen(ctx context.Context, _ string, s Summary, seen bool) error {
+func (g *gmailBackend) Seen(ctx context.Context, _ string, s mail.Summary, seen bool) error {
 	if seen {
 		return g.modify(ctx, s, nil, []string{"UNREAD"})
 	}
 	return g.modify(ctx, s, []string{"UNREAD"}, nil)
 }
 
-// gmailMoveLabels is shared by offline projection and remote mutation.
-// Trash and untrash use dedicated endpoints on the server.
-func gmailMoveLabels(from, to string) (add, remove []string) {
-	if to == "TRASH" {
-		return []string{"TRASH"}, nil
-	}
-	if to == gmailAll {
-		remove = []string{"INBOX"}
-	} else {
-		add = []string{to}
-	}
-	if from == "SPAM" || to != gmailAll && !slices.Contains([]string{gmailAll, "SENT", "DRAFT", "TRASH"}, from) {
-		remove = append(remove, from)
-	}
-	return
-}
-
-// ApplyGmailMove updates the local view and reports whether the message
-// still belongs in the source list (for example, All Mail).
-func (s *Summary) ApplyGmailMove(from, to string) bool {
-	add, remove := gmailMoveLabels(from, to)
-	if from == "TRASH" {
-		s.SetLabel("TRASH", false)
-	}
-	for _, id := range remove {
-		s.SetLabel(id, false)
-	}
-	for _, id := range add {
-		s.SetLabel(id, true)
-	}
-	return slices.Contains(s.GmailFolders(), from)
-}
-
-func (g *gmailBackend) Move(ctx context.Context, from string, s Summary, to string) error {
+func (g *gmailBackend) Move(ctx context.Context, from string, s mail.Summary, to string) error {
 	if from == "" || to == "" || from == to || to == "SENT" || to == "DRAFT" {
 		return permanent(ErrInvalidTarget)
 	}
@@ -331,7 +301,7 @@ func (g *gmailBackend) Move(ctx context.Context, from string, s Summary, to stri
 		}
 		return err
 	}
-	add, remove := gmailMoveLabels(from, to)
+	add, remove := mail.GmailMoveLabels(from, to)
 	if from == "TRASH" {
 		id, err := g.id(ctx, s)
 		if err != nil {
@@ -344,11 +314,11 @@ func (g *gmailBackend) Move(ctx context.Context, from string, s Summary, to stri
 	return g.modify(ctx, s, add, remove)
 }
 
-func (g *gmailBackend) Submit(ctx context.Context, i Identity, d Draft) (Delivery, error) {
+func (g *gmailBackend) Submit(ctx context.Context, i acct.Identity, d mail.Draft) (Delivery, error) {
 	if i.ID != g.account.ID || i.Grant != g.account.Grant || !strings.EqualFold(i.Email, g.account.Email) {
 		return Delivery{}, ErrInvalidTarget
 	}
-	raw, _, err := BuildMessage(i, d)
+	raw, _, err := codec.BuildMessage(i, d)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -365,12 +335,12 @@ func (g *gmailBackend) Submit(ctx context.Context, i Identity, d Draft) (Deliver
 	return Delivery{Accepted: true}, nil
 }
 
-func (g *gmailBackend) Archive(ctx context.Context, i Identity, raw []byte, retry bool) error {
+func (g *gmailBackend) Archive(ctx context.Context, i acct.Identity, raw []byte, retry bool) error {
 	if i.AccountID != g.account.ID || i.ID == g.account.ID || len(raw) == 0 {
 		return ErrInvalidTarget
 	}
 	if retry {
-		id := parseHeaders(raw).MessageID
+		id := codec.ParseHeaders(raw).MessageID
 		if id == "" {
 			return ErrInvalidTarget
 		}
@@ -391,7 +361,7 @@ func (g *gmailBackend) Archive(ctx context.Context, i Identity, raw []byte, retr
 		if err != nil {
 			return err
 		}
-		index := slices.IndexFunc(folders, func(f Folder) bool {
+		index := slices.IndexFunc(folders, func(f mail.Folder) bool {
 			return f.Label && f.Name != "INBOX" && !f.NoMove && (f.Name == name || f.Display == name)
 		})
 		if index < 0 {

@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
@@ -30,20 +31,20 @@ func (s *blockingSecrets) Set(string, string) error {
 func (s *blockingSecrets) Delete(string) error { return nil }
 
 func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
-	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org",
-		Incoming: mc.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
-		Outgoing: mc.Endpoint{Host: "smtp.work.example", Port: "465", Username: "work@example.org", Security: "TLS"}}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org",
+		Incoming: account.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
+		Outgoing: account.Endpoint{Host: "smtp.work.example", Port: "465", Username: "work@example.org", Security: "TLS"}}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	h := installTestWindows(t, a)
-	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
+	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}}}
 	for j := 0; j < 160; j++ {
-		b.Items = append(b.Items, mc.Summary{UID: imap.UID(j + 1), Validity: 3, MessageID: fmt.Sprintf("m%d", j),
+		b.Items = append(b.Items, mail.Summary{UID: mail.LocalID(j + 1), Validity: 3, MessageID: fmt.Sprintf("m%d", j),
 			Subject: fmt.Sprintf("项目 %03d", j), From: "June <june@example.org>", To: ac.Email,
 			Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local)})
 	}
 	a.Box.Set(b)
 	chosen := b.Key(b.Items[0])
-	msg := mc.Message{Summary: b.Items[0], Body: "保留的阅读正文"}
+	msg := mail.Message{Summary: b.Items[0], Body: "保留的阅读正文"}
 	a.Chosen.Set(chosen)
 	a.Message.Set(&msg)
 	tt := ui.NewTester(a.view, 1200, 750)
@@ -113,7 +114,7 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 	}
 
 	// Search results, query and search scroll context survive another open/close.
-	results := append([]mc.Summary(nil), b.Items...)
+	results := append([]mail.Summary(nil), b.Items...)
 	a.Query.Set("项目")
 	a.Search.Set(&searchView{Query: "项目", Items: results, Total: len(results), Cached: len(results)})
 	tt.Frame()
@@ -145,10 +146,10 @@ func TestSettingsWindowPreservesMainContextAndReopens(t *testing.T) {
 }
 
 func TestSettingsMenuOpensSeparateWindows(t *testing.T) {
-	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	h := installTestWindows(t, a)
-	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}})
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}}})
 	tt := ui.NewTester(a.view, 1200, 750)
 
 	settingsWin, settingsTester := openSettingsWindow(t, tt, h)
@@ -299,29 +300,29 @@ func TestInlineAccountEditKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 	keys := testKeyring{}
 	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: keys}
 	off := 30
-	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org",
-		Incoming:    mc.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
-		Outgoing:    mc.Endpoint{Host: "smtp.work.example", Port: "465", Username: "work@example.org", Security: "TLS"},
+	ac := account.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org",
+		Incoming:    account.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
+		Outgoing:    account.Endpoint{Host: "smtp.work.example", Port: "465", Username: "work@example.org", Security: "TLS"},
 		OfflineDays: &off, CacheLimit: 2 << 30}
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
 	a := newApp(st, cfg)
 	h := installTestWindows(t, a)
-	b := &mailbox{Account: ac, Folder: "Archive", Folders: []mc.Folder{{Name: "Archive", Selectable: true}}}
+	b := &mailbox{Account: ac, Folder: "Archive", Folders: []mail.Folder{{Name: "Archive", Selectable: true}}}
 	for j := 0; j < 120; j++ {
-		b.Items = append(b.Items, mc.Summary{UID: imap.UID(j + 1), Validity: 5, MessageID: fmt.Sprintf("e%d", j),
+		b.Items = append(b.Items, mail.Summary{UID: mail.LocalID(j + 1), Validity: 5, MessageID: fmt.Sprintf("e%d", j),
 			Subject: fmt.Sprintf("保留邮件 %03d", j), From: "June <june@example.org>", To: ac.Email,
 			Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local)})
 	}
 	a.Box.Set(b)
 	chosen := b.Key(b.Items[2])
-	msg := mc.Message{Summary: b.Items[2], Body: "编辑账户期间的阅读正文"}
+	msg := mail.Message{Summary: b.Items[2], Body: "编辑账户期间的阅读正文"}
 	a.Chosen.Set(chosen)
 	a.Message.Set(&msg)
 	a.Query.Set("保留")
-	search := &searchView{Query: "保留", Items: append([]mc.Summary(nil), b.Items...), Total: len(b.Items), Cached: len(b.Items)}
+	search := &searchView{Query: "保留", Items: append([]mail.Summary(nil), b.Items...), Total: len(b.Items), Cached: len(b.Items)}
 	a.Search.Set(search)
 	tt := ui.NewTester(a.view, 1200, 750)
 	click := func(target *ui.Tester, label string) {
@@ -424,7 +425,7 @@ func TestComposeForcedCloseProcessesLateResultOnce(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	release := make(chan struct{})
-	a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a.deliverMail = func(ctx context.Context, acc account.Account, i account.Identity, d mail.Draft) (string, []byte, error, error) {
 		mu.Lock()
 		calls++
 		mu.Unlock()

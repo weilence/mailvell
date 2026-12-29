@@ -6,9 +6,10 @@ import (
 	"time"
 
 	myui "github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func (a *app) flushOpenDrafts() {
@@ -38,7 +39,7 @@ func (a *app) rescheduleDraftSaves() {
 	}
 }
 
-func recoveryAccountName(ac mc.Account) string {
+func recoveryAccountName(ac account.Account) string {
 	name := ac.Name
 	if name == "" {
 		name = ac.Email
@@ -52,10 +53,10 @@ func recoveryAccountName(ac mc.Account) string {
 func (a *app) buildRecovered(rec mailcache.Draft) *composer {
 	cfg := *a.Config.Peek()
 	mode := drafts.NormalizeMode(rec.Mode)
-	files := append([]mc.Attachment(nil), rec.Attachments...)
+	files := append([]mail.Attachment(nil), rec.Attachments...)
 	ac, acOK := cfg.AccountByID(rec.AccountID)
-	var senders []mc.Identity
-	var accounts []mc.Account
+	var senders []account.Identity
+	var accounts []account.Account
 	selected := -1
 	warning := ""
 	if acOK {
@@ -96,7 +97,7 @@ func (a *app) buildRecovered(rec mailcache.Draft) *composer {
 			labels[j] = recoveryAccountName(accounts[j]) + " · " + labels[j]
 		}
 	}
-	d := mc.Draft{To: rec.To, Cc: rec.Cc, Bcc: rec.Bcc, Subject: rec.Subject, Body: rec.Body, RemoteThread: rec.RemoteThread, InReplyTo: rec.InReplyTo, References: rec.References}
+	d := mail.Draft{To: rec.To, Cc: rec.Cc, Bcc: rec.Bcc, Subject: rec.Subject, Body: rec.Body, RemoteThread: rec.RemoteThread, InReplyTo: rec.InReplyTo, References: rec.References}
 	c := a.newComposer(ac, senders, accounts, selected, mode, d, files, false, key{})
 	// newComposer clamps a negative selection; missing identities must stay
 	// explicitly unselected so the user cannot silently send as someone else.

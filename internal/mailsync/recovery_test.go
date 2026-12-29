@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
@@ -62,8 +63,8 @@ func TestRecoveryReconnectsAllIdleInboxes(t *testing.T) {
 	var cfg mc.Config
 	secrets := testutil.Secrets{}
 	for _, id := range []string{"a", "b"} {
-		cfg.Accounts = append(cfg.Accounts, mc.Account{ID: id, Incoming: mc.Endpoint{Host: host, Port: port, Security: "TLS", Username: "user"}})
-		secrets[mc.AccountSecret(id)] = "test"
+		cfg.Accounts = append(cfg.Accounts, account.Account{ID: id, Incoming: account.Endpoint{Host: host, Port: port, Security: "TLS", Username: "user"}})
+		secrets[account.AccountSecret(id)] = "test"
 	}
 	updates := make(chan FolderUpdateEvent, 16)
 	c := New(Options{Config: cfg, Client: func() mc.Client { return mc.Client{Secrets: secrets, Roots: roots} }, Events: func(ev Event) {

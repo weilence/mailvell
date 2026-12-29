@@ -5,6 +5,8 @@ import (
 	"net/mail"
 	"slices"
 	"strings"
+
+	"github.com/weilence/mailvell/internal/account"
 )
 
 // ImageSender is a user-granted privacy exception, not an assertion of
@@ -47,7 +49,7 @@ func (s Store) PutImageSender(c Config, accountID, from string, allow bool) (Con
 	} else if exists {
 		next = latest
 	}
-	if allow && !slices.ContainsFunc(next.Accounts, func(a Account) bool { return a.ID == accountID }) {
+	if allow && !slices.ContainsFunc(next.Accounts, func(a account.Account) bool { return a.ID == accountID }) {
 		return c, errors.New("receiving account no longer exists")
 	}
 	rule := ImageSender{AccountID: accountID, Address: address}

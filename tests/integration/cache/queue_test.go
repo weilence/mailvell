@@ -3,8 +3,9 @@ package cache_test
 import (
 	"testing"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestQueuePersistsOrderAndReapply(t *testing.T) {
@@ -13,13 +14,13 @@ func TestQueuePersistsOrderAndReapply(t *testing.T) {
 	c, err := mailcache.Open(dir)
 	must(t, err)
 
-	a := mc.Account{ID: "a", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
-	b := mc.Account{ID: "b", Incoming: mc.Endpoint{Host: "other.example.org", Port: "993", Username: "other"}}
-	s1 := mc.Summary{UID: 10, Validity: 7, Subject: "one"}
-	s2 := mc.Summary{UID: 11, Validity: 7, Subject: "two"}
-	other := mc.Summary{UID: 10, Validity: 7, Subject: "other"}
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mc.Summary{s1, s2}}, true))
-	must(t, c.StorePage(ctx, b, "INBOX", mailcache.Page{Items: []mc.Summary{other}}, true))
+	a := account.Account{ID: "a", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
+	b := account.Account{ID: "b", Incoming: account.Endpoint{Host: "other.example.org", Port: "993", Username: "other"}}
+	s1 := mail.Summary{UID: 10, Validity: 7, Subject: "one"}
+	s2 := mail.Summary{UID: 11, Validity: 7, Subject: "two"}
+	other := mail.Summary{UID: 10, Validity: 7, Subject: "other"}
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s1, s2}}, true))
+	must(t, c.StorePage(ctx, b, "INBOX", mailcache.Page{Items: []mail.Summary{other}}, true))
 
 	op1, err := c.EnqueueOperation(ctx, a, "INBOX", s1, mailcache.ActionSeen, "true")
 	must(t, err)
@@ -71,7 +72,7 @@ func TestQueuePersistsOrderAndReapply(t *testing.T) {
 	}
 
 	// A full refresh can briefly restore stale flags or the moved message.
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mc.Summary{s1, s2}}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s1, s2}}, true))
 	must(t, c.ReapplyQueue(ctx, a))
 	page, err = c.Load(ctx, a, "INBOX", 0, 10)
 	must(t, err)
@@ -80,7 +81,7 @@ func TestQueuePersistsOrderAndReapply(t *testing.T) {
 	}
 
 	// Reapplying one account's queue never changes another account.
-	must(t, c.StorePage(ctx, b, "INBOX", mailcache.Page{Items: []mc.Summary{other}}, true))
+	must(t, c.StorePage(ctx, b, "INBOX", mailcache.Page{Items: []mail.Summary{other}}, true))
 	must(t, c.ReapplyQueue(ctx, a))
 	page, err = c.Load(ctx, b, "INBOX", 0, 10)
 	must(t, err)
@@ -98,12 +99,12 @@ func TestQueuePersistsOrderAndReapply(t *testing.T) {
 func TestQueueCompleteFailRetryAbandon(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	a := mc.Account{ID: "a"}
-	s1 := mc.Summary{UID: 1, Validity: 2, Subject: "one"}
-	s2 := mc.Summary{UID: 2, Validity: 2, Subject: "two"}
+	a := account.Account{ID: "a"}
+	s1 := mail.Summary{UID: 1, Validity: 2, Subject: "one"}
+	s2 := mail.Summary{UID: 2, Validity: 2, Subject: "two"}
 	c, err := mailcache.Open(dir)
 	must(t, err)
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mc.Summary{s2, s1}}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s2, s1}}, true))
 	op1, err := c.EnqueueOperation(ctx, a, "INBOX", s1, mailcache.ActionSeen, "true")
 	must(t, err)
 	op2, err := c.EnqueueOperation(ctx, a, "INBOX", s2, mailcache.ActionMove, "Archive")
@@ -177,19 +178,19 @@ func TestQueueCompleteFailRetryAbandon(t *testing.T) {
 func TestQueueRejectsInvalidIntent(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a"}
-	s := mc.Summary{UID: 1, Validity: 2}
+	a := account.Account{ID: "a"}
+	s := mail.Summary{UID: 1, Validity: 2}
 	for _, tc := range []struct {
 		folder, action, target string
-		summary                mc.Summary
+		summary                mail.Summary
 	}{
 		{"INBOX", mailcache.ActionSeen, "maybe", s},
 		{"INBOX", mailcache.ActionMove, "", s},
 		{"INBOX", mailcache.ActionMove, "INBOX", s},
 		{"INBOX", "flag", "true", s},
 		{"", mailcache.ActionSeen, "true", s},
-		{"INBOX", mailcache.ActionSeen, "true", mc.Summary{UID: 1}},
-		{"INBOX", mailcache.ActionSeen, "true", mc.Summary{Validity: 2}},
+		{"INBOX", mailcache.ActionSeen, "true", mail.Summary{UID: 1}},
+		{"INBOX", mailcache.ActionSeen, "true", mail.Summary{Validity: 2}},
 	} {
 		if _, err := c.EnqueueOperation(ctx, a, tc.folder, tc.summary, tc.action, tc.target); err == nil {
 			t.Fatalf("accepted invalid intent %+v", tc)

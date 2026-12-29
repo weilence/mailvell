@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -31,7 +33,7 @@ type accountSyncWorker struct {
 	accessID      uint64
 	requests      map[string]Request
 	watched       map[string]bool
-	sharedFolders []mc.Folder
+	sharedFolders []mail.Folder
 	unreadCancel  context.CancelFunc
 	sessionCancel context.CancelFunc
 	loaded        map[string]int
@@ -59,7 +61,7 @@ type accountSyncWorker struct {
 
 type prefetchTask struct {
 	folder string
-	items  []mc.Summary
+	items  []mail.Summary
 	seq    uint64
 }
 
@@ -97,7 +99,7 @@ func (w *accountSyncWorker) intervalForLocked(folder string, p Policy) time.Dura
 func (w *accountSyncWorker) trackLocked(folder string) {
 	// A single history poll covers all Gmail labels. Explicit requests
 	// still load the requested label, even if it isn't currently selected.
-	if ac, ok := w.currentAccount(); ok && ac.Protocol() == mc.Gmail {
+	if ac, ok := w.currentAccount(); ok && ac.Protocol() == account.Gmail {
 		clear(w.watched)
 		folder = w.selected
 		if folder == "" {
@@ -110,7 +112,7 @@ func (w *accountSyncWorker) trackLocked(folder string) {
 		clear(w.watched)
 		folder = w.selected
 		for _, f := range w.sharedFolders {
-			if f.Role != mc.RoleJunk && f.Role != mc.RoleTrash {
+			if f.Role != mail.RoleJunk && f.Role != mail.RoleTrash {
 				continue
 			}
 			if f.Name == folder || w.states[f.Name] != nil {
@@ -279,13 +281,13 @@ func (w *accountSyncWorker) addRequest(folder string, req Request) {
 	w.signal()
 }
 
-func (w *accountSyncWorker) currentAccount() (mc.Account, bool) {
+func (w *accountSyncWorker) currentAccount() (account.Account, bool) {
 	if w.coord == nil {
-		return mc.Account{}, false
+		return account.Account{}, false
 	}
 	cfg := w.coord.configNow()
 	if cfg == nil {
-		return mc.Account{}, false
+		return account.Account{}, false
 	}
 	return accountByID(cfg.Accounts, w.accountID)
 }
@@ -348,7 +350,7 @@ type syncTask struct {
 	kind   syncTaskKind
 	folder string
 	req    folderSyncRequest
-	items  []mc.Summary
+	items  []mail.Summary
 }
 
 func (w *accountSyncWorker) clearWakeAt() {

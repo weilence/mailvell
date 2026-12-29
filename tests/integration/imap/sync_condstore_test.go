@@ -8,24 +8,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
-func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, mailcore.Client, mailcore.Account) {
+func mockIMAP(t *testing.T, opts imapmock.Options) (*imapmock.Server, mailcore.Client, account.Account) {
 	t.Helper()
 	srv, roots := imapmock.Scripted(t, opts)
 	host, port, err := net.SplitHostPort(srv.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := mailcore.Account{
+	ac := account.Account{
 		ID: "mock", Email: "user@example.org",
-		Incoming: mailcore.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
+		Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
 	}
-	client := mailcore.Client{Secrets: testutil.Secrets{mailcore.AccountSecret(ac.ID): "secret"}, Roots: roots}
+	client := mailcore.Client{Secrets: testutil.Secrets{account.AccountSecret(ac.ID): "secret"}, Roots: roots}
 	return srv, client, ac
 }
 
@@ -40,8 +41,8 @@ func syncStateFromPage(page mailcore.FolderPage) mailcore.SyncState {
 	return state
 }
 
-func formatUIDs(items []mailcore.Summary) []imap.UID {
-	out := make([]imap.UID, 0, len(items))
+func formatUIDs(items []mail.Summary) []mail.LocalID {
+	out := make([]mail.LocalID, 0, len(items))
 	for _, item := range items {
 		out = append(out, item.UID)
 	}
@@ -129,7 +130,7 @@ func TestCondStoreIncrementalSync(t *testing.T) {
 	if srv.CommandCount("UID SEARCH") == 0 {
 		t.Fatalf("expunge reconciliation skipped UID search: %v", srv.Commands())
 	}
-	state.UIDs = []imap.UID{state.UIDs[0], state.UIDs[1]}
+	state.UIDs = []mail.LocalID{state.UIDs[0], state.UIDs[1]}
 	state.UIDNext, state.HighestModSeq = expunged.UIDNext, expunged.HighestModSeq
 
 	// New UIDs arrive with a complete envelope, while existing UIDs remain cached.
@@ -320,14 +321,14 @@ func TestSessionIdlePrefetchUsesOneReadOnlyConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var target mailcore.Summary
+	var target mail.Summary
 	for _, item := range items {
 		if item.Subject == "Body peek" {
 			target = item
 		}
 	}
 	var got []byte
-	if err = session.Prefetch(ctx, "INBOX", []mailcore.Summary{target}, func(_ mailcore.Summary, raw []byte) error {
+	if err = session.Prefetch(ctx, "INBOX", []mail.Summary{target}, func(_ mail.Summary, raw []byte) error {
 		got = append([]byte(nil), raw...)
 		return nil
 	}); err != nil {

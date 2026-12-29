@@ -7,6 +7,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // UnreadSession supplies exact message counts for a small batch of folders
@@ -56,7 +57,7 @@ func (g *gmailBackend) unreadCount(ctx context.Context, folder string) (uint32, 
 	if !validGmailID(folder) {
 		return 0, ErrInvalidTarget
 	}
-	if folder != gmailAll {
+	if folder != mail.GmailAll {
 		var data struct{ MessagesUnread *uint32 }
 		err := g.request(ctx, "labels/"+url.PathEscape(folder), url.Values{"fields": {"messagesUnread"}}, nil, &data)
 		if err != nil {

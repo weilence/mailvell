@@ -8,6 +8,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -64,13 +65,13 @@ var (
 
 type toolbarTarget struct {
 	key                         Key
-	message                     *mc.Message
+	message                     *mail.Message
 	seen, list, thread, reading bool
 }
 
 // Keep the native controls mounted. Bind only the properties that change,
 // and resolve the current target at activation, never at construction.
-func (v *View) conversationToolbar(rows func() []Row, expand func(bool), cached func(Key) *mc.Message) {
+func (v *View) conversationToolbar(rows func() []Row, expand func(bool), cached func(Key) *mail.Message) {
 	current := ui.NewMemo(func() toolbarTarget {
 		k, b := v.state.Chosen.Get(), v.state.Box.Get()
 		items := rows()
@@ -189,7 +190,7 @@ type cardState struct {
 	id                                    int
 	open, granted, loading, failed, plain bool
 	readReported                          bool
-	message                               *mc.Message
+	message                               *mail.Message
 }
 
 type conversation struct {
@@ -245,7 +246,7 @@ func (c *conversation) watch(rows *ui.Memo[[]Row], jump *ui.Signal[*Key]) {
 		items                 []Row
 		chosen                Key
 		jump                  *Key
-		message               *mc.Message
+		message               *mail.Message
 		cfg                   *mc.Config
 		reading, locked, dark bool
 		size                  string
@@ -413,7 +414,7 @@ func (c *conversation) publishWith(load ThreadLoader) {
 	c.send(snap)
 	if len(missing) > 0 {
 		ctx := c.ctx
-		load(ctx, missing, func(k Key, m *mc.Message, err error) {
+		load(ctx, missing, func(k Key, m *mail.Message, err error) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -505,7 +506,7 @@ func (c *conversation) command(text string) {
 				v.actions.SaveAttachment(m.Attachments[n])
 			}
 		case "saveall":
-			var files []mc.Attachment
+			var files []mail.Attachment
 			for _, file := range m.Attachments {
 				if !embeddedFile(m, file, c.embedded[id]) {
 					files = append(files, file)

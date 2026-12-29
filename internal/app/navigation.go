@@ -3,18 +3,19 @@ package app
 import (
 	"context"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailsync"
 )
 
-func (a *app) open(ac mc.Account, folder string) {
+func (a *app) open(ac account.Account, folder string) {
 	if a.Locked.Peek() {
 		return
 	}
 	a.openNow(ac, folder)
 }
 
-func (a *app) openNow(ac mc.Account, folder string) {
+func (a *app) openNow(ac account.Account, folder string) {
 	a.stop()
 	a.Resume = nil
 	a.Restoring.Set(false)
@@ -25,7 +26,7 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	oldBox := a.Box.Peek()
 	a.SyncFailed.Set(false)
 	hadCached := false
-	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil && (a.disk == nil || ac.Protocol() != mc.Gmail && !mc.SharedViews(a.directories[ac.ID])) {
+	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil && (a.disk == nil || ac.Protocol() != account.Gmail && !mail.SharedViews(a.directories[ac.ID])) {
 		*b = *cached
 		hadCached = true
 	}

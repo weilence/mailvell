@@ -6,7 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail/codec"
 )
 
 // MyGo paints overlay scrollbars at the right edge. Reserve their track in mail content.
@@ -67,7 +68,7 @@ func (v *View) windowTheme() {
 	ui.Watch(v.state.TextSize.Get, func(_, _ string) { v.applyTextTheme(ui.Current()) })
 }
 
-func accountName(a mc.Account) string {
+func accountName(a account.Account) string {
 	if a.Name == "" {
 		return a.Email
 	}
@@ -81,7 +82,7 @@ func title(v string) string {
 	return v
 }
 
-func sender(v string) string { return mc.AddressDisplay(v, false) }
+func sender(v string) string { return codec.AddressDisplay(v, false) }
 
 // Root is the main window content passed to MyGo's ui.View.
 func (v *View) Root() {

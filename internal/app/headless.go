@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"slices"
 
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
@@ -90,7 +91,7 @@ func (h *Headless) Snapshot() MainSnapshot {
 	}
 }
 
-func (h *Headless) CachedItems(accountID, folder string) []mc.Summary {
+func (h *Headless) CachedItems(accountID, folder string) []mail.Summary {
 	if b := h.a.cache[[2]string{accountID, folder}]; b != nil {
 		return slices.Clone(b.Items)
 	}

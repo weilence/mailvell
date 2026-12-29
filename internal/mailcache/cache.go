@@ -8,14 +8,15 @@ import (
 	"errors"
 	"fmt"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // Changing a password or display name preserves the cache. Repointing
 // an account to another server or login must never reuse its UIDs.
-func Scope(a mc.Account) string {
+func Scope(a account.Account) string {
 	parts := []string{a.ID, a.Incoming.Host, a.Incoming.Port, a.Incoming.Username}
-	if a.Protocol() != mc.IMAP {
+	if a.Protocol() != account.IMAP {
 		parts = []string{a.ID, string(a.Protocol()), a.Email}
 	}
 	b, _ := json.Marshal(parts)
@@ -25,15 +26,15 @@ func Scope(a mc.Account) string {
 type Page struct {
 	Reset            bool
 	Cursor, NextPage string
-	Folders          []mc.Folder
-	Items            []mc.Summary
+	Folders          []mail.Folder
+	Items            []mail.Summary
 	More             bool
 	Validity         uint32
-	UIDNext          mc.LocalID
+	UIDNext          mail.LocalID
 	HighestModSeq    uint64
 }
 
-func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) {
+func (c *Cache) Folders(ctx context.Context, a account.Account) ([]mail.Folder, error) {
 	var data []byte
 	err := c.db.QueryRowContext(ctx, "SELECT data FROM folders WHERE scope=?", Scope(a)).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -42,7 +43,7 @@ func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) 
 	if err != nil {
 		return nil, err
 	}
-	var folders []mc.Folder
+	var folders []mail.Folder
 	if err := json.Unmarshal(data, &folders); err != nil {
 		return nil, err
 	}
@@ -50,7 +51,7 @@ func (c *Cache) Folders(ctx context.Context, a mc.Account) ([]mc.Folder, error) 
 }
 
 // SaveFolders stores the latest folder list without touching cached pages.
-func (c *Cache) SaveFolders(ctx context.Context, a mc.Account, folders []mc.Folder) error {
+func (c *Cache) SaveFolders(ctx context.Context, a account.Account, folders []mail.Folder) error {
 	data, err := json.Marshal(folders)
 	if err != nil {
 		return err
@@ -61,12 +62,12 @@ func (c *Cache) SaveFolders(ctx context.Context, a mc.Account, folders []mc.Fold
 
 // LoadFolder restores every locally stored summary. More then refers only
 // to older messages still on the server.
-func (c *Cache) LoadFolder(ctx context.Context, a mc.Account, folder string) (Page, error) {
+func (c *Cache) LoadFolder(ctx context.Context, a account.Account, folder string) (Page, error) {
 	return c.Load(ctx, a, folder, 0, -1)
 }
 
 // Load reads a local page. A negative limit reads all remaining summaries.
-func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, limit int) (Page, error) {
+func (c *Cache) Load(ctx context.Context, a account.Account, folder string, offset, limit int) (Page, error) {
 	var p Page
 	var data []byte
 	var err error
@@ -78,9 +79,9 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	if err != nil {
 		return p, err
 	}
-	if shared && a.Protocol() == mc.IMAP {
+	if shared && a.Protocol() == account.IMAP {
 		err = c.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT more FROM gmail_imap_pages WHERE scope=? AND folder=?),0)", key, folder).Scan(&p.More)
-	} else if a.Protocol() == mc.Gmail {
+	} else if a.Protocol() == account.Gmail {
 		err = c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gmail_pages WHERE scope=? AND folder=? AND next_page<>'')", key, folder).Scan(&p.More)
 	} else {
 		err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
@@ -103,7 +104,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 			p.More = true
 			break
 		}
-		var s mc.Summary
+		var s mail.Summary
 		var cached bool
 		var hasAttachments bool
 		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments); err != nil {
@@ -119,8 +120,8 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 	return p, rows.Err()
 }
 
-func (c *Cache) Update(ctx context.Context, a mc.Account, folder string, s mc.Summary, removed bool) error {
-	if a.Protocol() == mc.Gmail {
+func (c *Cache) Update(ctx context.Context, a account.Account, folder string, s mail.Summary, removed bool) error {
+	if a.Protocol() == account.Gmail {
 		tx, err := c.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

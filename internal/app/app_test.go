@@ -11,7 +11,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
@@ -120,18 +121,18 @@ func TestWindowBar(t *testing.T) {
 }
 
 func TestReaderKeepsPosition(t *testing.T) {
-	ac := mc.Account{ID: "a", Email: "user@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
-	first := mc.Summary{UID: 1, Validity: 1, Subject: strings.Repeat("季度项目进展 / Quarterly report ", 8), To: ac.Email, Cc: "team@example.org"}
-	b := mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{first, {UID: 2, Validity: 1}}}
+	ac := account.Account{ID: "a", Email: "user@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
+	first := mail.Summary{UID: 1, Validity: 1, Subject: strings.Repeat("季度项目进展 / Quarterly report ", 8), To: ac.Email, Cc: "team@example.org"}
+	b := mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{first, {UID: 2, Validity: 1}}}
 	a.Box.Set(&b)
 	a.Chosen.Set(b.Key(first))
-	a.Message.Set(&mc.Message{Summary: first, Body: strings.Repeat("邮件内容\n", 100)})
+	a.Message.Set(&mail.Message{Summary: first, Body: strings.Repeat("邮件内容\n", 100)})
 	tt := ui.NewTester(a.view, 1080, 700)
 	pos := view.Position{Key: b.Key(first), Offset: 80}
 	a.BodyPosition.Set(pos)
 	next := b
-	next.Items = append([]mc.Summary(nil), b.Items...)
+	next.Items = append([]mail.Summary(nil), b.Items...)
 	next.Items[1].Cached = true
 	a.publish(&next)
 	tt.Frame()
@@ -144,13 +145,13 @@ func TestReaderKeepsPosition(t *testing.T) {
 }
 
 func TestMailbox(t *testing.T) {
-	ac := mc.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Security: "TLS"}, Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
-	cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{{ID: "alias", AccountID: "x", Email: "alias@example.net", Outgoing: mc.Endpoint{Host: "smtp.example.net", Port: "587", Security: "STARTTLS"}}}}
+	ac := account.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Security: "TLS"}, Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
+	cfg := mc.Config{Accounts: []account.Account{ac}, Identities: []account.Identity{{ID: "alias", AccountID: "x", Email: "alias@example.net", Outgoing: account.Endpoint{Host: "smtp.example.net", Port: "587", Security: "STARTTLS"}}}}
 	a := newApp(mc.Store{}, cfg)
 	h := installTestWindows(t, a)
-	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Sent", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}, {Name: "Projects"}}}
+	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Sent", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}, {Name: "Projects"}}}
 	for j := 0; j < 500; j++ {
-		b.Items = append(b.Items, mc.Summary{UID: imap.UID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("产品计划与进展 · %03d", j), From: "June <june@example.org>", To: "work@example.org, jo@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0})
+		b.Items = append(b.Items, mail.Summary{UID: mail.LocalID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("产品计划与进展 · %03d", j), From: "June <june@example.org>", To: "work@example.org, jo@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0})
 	}
 	b.Items[1].Parent = "0"
 	b.Folders[0].CountKnown, b.Folders[0].Unseen = true, 250
@@ -158,7 +159,7 @@ func TestMailbox(t *testing.T) {
 	b.Items[0].Cached = true
 	a.Box.Set(b)
 	a.Chosen.Set(b.Key(b.Items[0]))
-	a.Message.Set(&mc.Message{Summary: b.Items[0], Body: "早上好，\n\n这是本周的进展报告。\n\nJune"})
+	a.Message.Set(&mail.Message{Summary: b.Items[0], Body: "早上好，\n\n这是本周的进展报告。\n\nJune"})
 	tt := ui.NewTester(a.view, 1080, 700)
 	if tt.HasText(b.Items[400].Subject) || !tt.HasText(b.Items[0].Subject) {
 		t.Fatal("virtualization", tt.Texts())
@@ -245,12 +246,12 @@ func TestMailbox(t *testing.T) {
 }
 
 func TestListDensityAndPreview(t *testing.T) {
-	ac := mc.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "x", Name: "工作邮箱", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	h := installTestWindows(t, a)
-	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}}
+	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}}}
 	for j := 0; j < 200; j++ {
-		s := mc.Summary{UID: imap.UID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("主体 %03d", j), From: "June <june@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0}
+		s := mail.Summary{UID: mail.LocalID(j + 1), Validity: 2, MessageID: fmt.Sprint(j), Subject: fmt.Sprintf("主体 %03d", j), From: "June <june@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local), Seen: j%2 == 0}
 		if j%2 == 0 {
 			s.Preview = fmt.Sprintf("预览 %03d", j)
 		}
@@ -264,7 +265,7 @@ func TestListDensityAndPreview(t *testing.T) {
 	}
 	a.Box.Set(b)
 	a.Chosen.Set(b.Key(b.Items[0]))
-	a.Message.Set(&mc.Message{Summary: b.Items[0], Body: "正文内容"})
+	a.Message.Set(&mail.Message{Summary: b.Items[0], Body: "正文内容"})
 	tt := ui.NewTester(a.view, 1200, 750)
 	if a.Density.Peek() != densityComfortable {
 		t.Fatal("default density", a.Density.Peek())
@@ -371,8 +372,8 @@ func TestListDensityAndPreview(t *testing.T) {
 func TestPreferencesSettings(t *testing.T) {
 	dir := t.TempDir()
 	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json")}
-	ac := mc.Account{ID: "a", Name: "主邮箱", Email: "main@example.org"}
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	ac := account.Account{ID: "a", Name: "主邮箱", Email: "main@example.org"}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	a := newApp(st, cfg)
 	h := installTestWindows(t, a)
 	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
@@ -459,11 +460,11 @@ func TestPreferencesSettings(t *testing.T) {
 }
 
 func TestSidebarSettingsStayBelowScrollingFolders(t *testing.T) {
-	ac := mc.Account{ID: "local", Email: "user@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "local", Email: "user@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	b := *a.Box.Peek()
 	for i := 0; i < 60; i++ {
-		b.Folders = append(b.Folders, mc.Folder{Name: fmt.Sprintf("Folder %02d", i), Selectable: true})
+		b.Folders = append(b.Folders, mail.Folder{Name: fmt.Sprintf("Folder %02d", i), Selectable: true})
 	}
 	a.Box.Set(&b)
 	tt := ui.NewTester(a.view, 1080, 700)

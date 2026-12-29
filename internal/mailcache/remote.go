@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -19,7 +20,7 @@ type TransientIDs struct {
 
 type remoteKey struct{ scope, id string }
 
-func (t *TransientIDs) LocalID(ctx context.Context, a mailcore.Account, id string) (uint32, error) {
+func (t *TransientIDs) LocalID(ctx context.Context, a account.Account, id string) (uint32, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	key := remoteKey{Scope(a), id}
@@ -32,7 +33,7 @@ func (t *TransientIDs) LocalID(ctx context.Context, a mailcore.Account, id strin
 	}
 	return t.keys[key], ctx.Err()
 }
-func (t *TransientIDs) RemoteID(ctx context.Context, a mailcore.Account, local uint32) (string, error) {
+func (t *TransientIDs) RemoteID(ctx context.Context, a account.Account, local uint32) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if local == 0 || uint64(local) > uint64(len(t.ids)) || t.ids[local-1].scope != Scope(a) {
@@ -43,7 +44,7 @@ func (t *TransientIDs) RemoteID(ctx context.Context, a mailcore.Account, local u
 
 // Never recycle a numeric key: a move can remove the last message row before
 // the offline queue is replayed. IDs are shared by all labels of an account.
-func (c *Cache) LocalID(ctx context.Context, a mailcore.Account, remote string) (uint32, error) {
+func (c *Cache) LocalID(ctx context.Context, a account.Account, remote string) (uint32, error) {
 	if remote == "" {
 		return 0, mailcore.ErrInvalidTarget
 	}
@@ -57,7 +58,7 @@ func (c *Cache) LocalID(ctx context.Context, a mailcore.Account, remote string) 
 	return local, err
 }
 
-func (c *Cache) RemoteID(ctx context.Context, a mailcore.Account, local uint32) (string, error) {
+func (c *Cache) RemoteID(ctx context.Context, a account.Account, local uint32) (string, error) {
 	var id string
 	err := c.db.QueryRowContext(ctx, "SELECT remote FROM remote_ids WHERE scope=? AND local=?", Scope(a), local).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -66,8 +67,8 @@ func (c *Cache) RemoteID(ctx context.Context, a mailcore.Account, local uint32) 
 	return id, err
 }
 
-func (c *Cache) PageToken(ctx context.Context, a mailcore.Account, folder string) (string, error) {
-	if a.Protocol() == mailcore.IMAP {
+func (c *Cache) PageToken(ctx context.Context, a account.Account, folder string) (string, error) {
+	if a.Protocol() == account.IMAP {
 		return "", nil
 	}
 	var token string

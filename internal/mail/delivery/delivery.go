@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -27,8 +29,8 @@ func New(cache func() *mailcache.Cache, client func() mc.Client) *Service {
 // persisted and is therefore valid for this process only.
 type PendingArchive struct {
 	ID       string
-	Account  mc.Account
-	Identity mc.Identity
+	Account  account.Account
+	Identity account.Identity
 	Raw      []byte
 }
 
@@ -55,7 +57,7 @@ type Result struct {
 // Deliver submits a draft once, queues a durable archive copy when possible,
 // then tries to append it to the sent folder. A failed append retains the copy
 // without another SMTP submission.
-func (s *Service) Deliver(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (Result, error) {
+func (s *Service) Deliver(ctx context.Context, ac account.Account, i account.Identity, d mail.Draft) (Result, error) {
 	client := s.client()
 	result, err := client.Deliver(ctx, ac, i, d)
 	if err != nil {
@@ -83,7 +85,7 @@ func (s *Service) Deliver(ctx context.Context, ac mc.Account, i mc.Identity, d m
 // RecordArchiveFailure retains a sent copy after a failed archive append. The
 // raw MIME bytes are held only when no durable pending copy exists, so a
 // restart can retry durable copies without re-sending through SMTP.
-func (s *Service) RecordArchiveFailure(id string, ac mc.Account, i mc.Identity, raw []byte) {
+func (s *Service) RecordArchiveFailure(id string, ac account.Account, i account.Identity, raw []byte) {
 	pending := &PendingArchive{ID: id, Account: ac, Identity: i}
 	if id == "" {
 		pending.Raw = raw

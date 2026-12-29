@@ -6,17 +6,19 @@ import (
 	"sort"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // SyncState identifies the cached messages of one folder at a UIDVALIDITY.
 type SyncState struct {
 	NeedsPage        bool // Account history exists but this label has no pagination baseline.
 	Validity         uint32
-	UIDNext          imap.UID
+	UIDNext          mail.LocalID
 	HighestModSeq    uint64
 	Cursor, NextPage string
-	UIDs             []imap.UID
-	HeaderUIDs       []imap.UID
+	UIDs             []mail.LocalID
+	HeaderUIDs       []mail.LocalID
 }
 
 // SyncChanges describes what an incremental refresh found. Full asks the
@@ -27,20 +29,20 @@ type SyncChanges struct {
 	Validity         uint32
 	Full             bool
 	More             bool
-	Added            []Summary
-	Existing         map[imap.UID]bool
-	Removed          []imap.UID
-	UIDNext          imap.UID
+	Added            []mail.Summary
+	Existing         map[mail.LocalID]bool
+	Removed          []mail.LocalID
+	UIDNext          mail.LocalID
 	HighestModSeq    uint64
 	Cursor, NextPage string
 	FullPage         *FolderPage
-	Headers          map[imap.UID]HeaderUpdate
+	Headers          map[mail.LocalID]mail.HeaderUpdate
 }
 
 // Sync compares the cached UIDs with the mailbox without downloading
 // envelopes for messages already cached. It fetches flags for the cached
 // UIDs and envelopes only for UIDs newer than the highest cached one.
-func (c Client) Sync(ctx context.Context, a Account, folder string, state SyncState, limit uint32) (SyncChanges, error) {
+func (c Client) Sync(ctx context.Context, a account.Account, folder string, state SyncState, limit uint32) (SyncChanges, error) {
 	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return SyncChanges{Validity: state.Validity}, err
@@ -71,9 +73,9 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			changes.Full = true
 			return changes, nil
 		}
-		known.AddNum(uid)
-		if uid > highest {
-			highest = uid
+		known.AddNum(imap.UID(uid))
+		if imap.UID(uid) > highest {
+			highest = imap.UID(uid)
 		}
 	}
 	err := s.run(ctx, func() error {
@@ -93,9 +95,12 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			return nil
 		}
 		if len(state.HeaderUIDs) != 0 {
-			changes.Headers = make(map[imap.UID]HeaderUpdate, len(state.HeaderUIDs))
+			changes.Headers = make(map[mail.LocalID]mail.HeaderUpdate, len(state.HeaderUIDs))
 			for batch := range slices.Chunk(state.HeaderUIDs, 100) {
-				set := imap.UIDSetNum(batch...)
+				var set imap.UIDSet
+				for _, uid := range batch {
+					set.AddNum(imap.UID(uid))
+				}
 				messages, err := cl.Fetch(set, &imap.FetchOptions{
 					UID: true, BodySection: []*imap.FetchItemBodySection{headerSection()},
 				}).Collect()
@@ -104,7 +109,7 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 				}
 				for _, message := range messages {
 					if set.Contains(message.UID) {
-						changes.Headers[message.UID] = headersFromFetch(message)
+						changes.Headers[mail.LocalID(message.UID)] = headersFromFetch(message)
 					}
 				}
 			}
@@ -114,16 +119,16 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 
 		// With a complete CONDSTORE baseline, an identical UIDNEXT and
 		// HIGHESTMODSEQ proves that nothing in the mailbox changed.
-		if baseline && state.UIDNext > 0 && sel.UIDNext == state.UIDNext && sel.HighestModSeq == state.HighestModSeq {
-			changes.UIDNext = sel.UIDNext
+		if baseline && state.UIDNext > 0 && mail.LocalID(sel.UIDNext) == state.UIDNext && sel.HighestModSeq == state.HighestModSeq {
+			changes.UIDNext = mail.LocalID(sel.UIDNext)
 			changes.HighestModSeq = sel.HighestModSeq
 			changes.More = int(sel.NumMessages) > len(state.UIDs)
 			return nil
 		}
 
-		present := make(map[imap.UID]bool, len(state.UIDs))
+		present := make(map[mail.LocalID]bool, len(state.UIDs))
 		if baseline {
-			changes.Existing = make(map[imap.UID]bool)
+			changes.Existing = make(map[mail.LocalID]bool)
 			if len(state.UIDs) > 0 {
 				fetched, fetchErr := cl.Fetch(known, &imap.FetchOptions{
 					UID: true, Flags: true, ModSeq: true, ChangedSince: state.HighestModSeq,
@@ -132,7 +137,7 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 					return fetchErr
 				}
 				for _, m := range fetched {
-					changes.Existing[m.UID] = flagsSeen(m.Flags)
+					changes.Existing[mail.LocalID(m.UID)] = flagsSeen(m.Flags)
 				}
 				// CHANGEDSINCE is sparse and does not report expunges.
 				// UID SEARCH is the authoritative presence check without QRESYNC.
@@ -142,7 +147,7 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 				}
 				for _, uid := range found.AllUIDs() {
 					if known.Contains(uid) {
-						present[uid] = true
+						present[mail.LocalID(uid)] = true
 					}
 				}
 				for _, uid := range state.UIDs {
@@ -154,15 +159,15 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 		} else {
 			// Establish a baseline or degrade for servers without CONDSTORE /
 			// with NOMODSEQ: fetch the flags of every known UID.
-			changes.Existing = make(map[imap.UID]bool)
+			changes.Existing = make(map[mail.LocalID]bool)
 			if len(state.UIDs) > 0 {
 				fetched, fetchErr := cl.Fetch(known, &imap.FetchOptions{UID: true, Flags: true}).Collect()
 				if fetchErr != nil {
 					return fetchErr
 				}
 				for _, m := range fetched {
-					present[m.UID] = true
-					changes.Existing[m.UID] = flagsSeen(m.Flags)
+					present[mail.LocalID(m.UID)] = true
+					changes.Existing[mail.LocalID(m.UID)] = flagsSeen(m.Flags)
 				}
 				for _, uid := range state.UIDs {
 					if !present[uid] {
@@ -178,7 +183,7 @@ func (s *Session) Sync(ctx context.Context, folder string, state SyncState, limi
 			// the safe full-flag reconciliation path.
 			changes.HighestModSeq = 0
 		}
-		changes.UIDNext = sel.UIDNext
+		changes.UIDNext = mail.LocalID(sel.UIDNext)
 
 		// UIDs are allocated monotonically. UIDNEXT from the selection proves
 		// the absence of newer mail and avoids an unnecessary search.

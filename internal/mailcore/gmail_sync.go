@@ -9,6 +9,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 )
 
 var headerSpaces = strings.NewReplacer("\r", " ", "\n", " ")
@@ -22,17 +26,8 @@ type gmailMessage struct {
 	}
 }
 
-// GmailFolders projects the same views as messages.list without includeSpamTrash.
-func (s Summary) GmailFolders() []string {
-	labels := strings.Fields(s.Labels)
-	if slices.Contains(labels, "TRASH") || slices.Contains(labels, "SPAM") {
-		return slices.DeleteFunc(labels, func(id string) bool { return id != "TRASH" && id != "SPAM" })
-	}
-	return append(labels, gmailAll)
-}
-
 type summaryReader interface {
-	CachedSummary(context.Context, Account, string) (Summary, bool, error)
+	CachedSummary(context.Context, account.Account, string) (mail.Summary, bool, error)
 }
 
 func (g *gmailBackend) metadata(ctx context.Context, id string) (gmailMessage, error) {
@@ -48,9 +43,9 @@ func (g *gmailBackend) metadata(ctx context.Context, id string) (gmailMessage, e
 	return m, err
 }
 
-func (m gmailMessage) summary(uid LocalID) Summary {
+func (m gmailMessage) summary(uid mail.LocalID) mail.Summary {
 	timestamp, _ := strconv.ParseInt(m.InternalDate, 10, 64)
-	s := Summary{UID: uid, Validity: gmailGeneration,
+	s := mail.Summary{UID: uid, Validity: gmailGeneration,
 		RemoteID: m.ID, RemoteThread: m.ThreadID, Labels: strings.Join(m.LabelIDs, " "),
 		ReceivedAt: timestamp, Date: time.UnixMilli(timestamp),
 		Seen: !slices.Contains(m.LabelIDs, "UNREAD"), Size: m.SizeEstimate,
@@ -64,17 +59,17 @@ func (m gmailMessage) summary(uid LocalID) Summary {
 		raw.WriteString(h.Name + ": " + headerSpaces.Replace(h.Value) + "\r\n")
 	}
 	raw.WriteString("\r\n")
-	s.ApplyHeaders(parseHeaders([]byte(raw.String())))
+	s.ApplyHeaders(codec.ParseHeaders([]byte(raw.String())))
 	return s
 }
 
 // Gmail lists only IDs. Bound concurrent metadata reads, retain list order
 // and commit nothing if even one request fails transiently.
-func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string, reuse bool) (items []Summary, removed []LocalID, err error) {
+func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string, reuse bool) (items []mail.Summary, removed []mail.LocalID, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	messages := make([]gmailMessage, len(ids))
-	cached := make([]Summary, len(ids))
+	cached := make([]mail.Summary, len(ids))
 	if reader, ok := g.client.IDs.(summaryReader); ok && reuse {
 		for i, id := range ids {
 			s, found, e := reader.CachedSummary(ctx, g.account, id)
@@ -123,10 +118,10 @@ func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string,
 			return nil, nil, e
 		}
 		if m.ID == "" {
-			removed = append(removed, LocalID(key))
+			removed = append(removed, mail.LocalID(key))
 			continue
 		}
-		s := m.summary(LocalID(key))
+		s := m.summary(mail.LocalID(key))
 		if folder == "" || slices.Contains(s.GmailFolders(), folder) {
 			items = append(items, s)
 		}
@@ -167,7 +162,7 @@ func (g *gmailBackend) list(ctx context.Context, folder string, p PageRequest, q
 	if query != "" {
 		q.Set("q", query)
 	}
-	if folder != gmailAll {
+	if folder != mail.GmailAll {
 		q.Set("labelIds", folder)
 	}
 	if folder == "TRASH" || folder == "SPAM" {

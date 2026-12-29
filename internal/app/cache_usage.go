@@ -4,8 +4,9 @@ import (
 	"context"
 	"time"
 
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -46,7 +47,7 @@ func (a *app) refreshCacheUsage() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	a.cacheUsageCancel = cancel
-	accounts := append([]mc.Account(nil), cfg.Accounts...)
+	accounts := append([]acct.Account(nil), cfg.Accounts...)
 	go func() {
 		defer cancel()
 		readings := make(map[string]view.CacheUsage, len(accounts))
@@ -87,8 +88,8 @@ func (a *app) cancelCacheUsageReads() {
 // refreshCachedAccount updates the in-memory mailbox snapshots of an account
 // whose non-routing settings changed, so running prefetch batches and later
 // navigations see the new cache window without discarding loaded pages.
-func (a *app) refreshCachedAccount(ac mc.Account) {
-	same := func(old mc.Account) bool {
+func (a *app) refreshCachedAccount(ac acct.Account) {
+	same := func(old acct.Account) bool {
 		return old.ID == ac.ID && old.Email == ac.Email && old.Incoming == ac.Incoming && old.Outgoing == ac.Outgoing
 	}
 	if cur := a.Box.Peek(); cur != nil && same(cur.Account) {
@@ -107,17 +108,17 @@ func (a *app) refreshCachedAccount(ac mc.Account) {
 
 // mergeCachedFlags applies the cached markers read after trimming to the
 // currently displayed folder, leaving everything else in place.
-func (a *app) mergeCachedFlags(account mc.Account, folder string, page mailcache.Page) {
+func (a *app) mergeCachedFlags(account acct.Account, folder string, page mailcache.Page) {
 	cur := a.Box.Peek()
 	if cur == nil || cur.Account.ID != account.ID || cur.Folder != folder || mailcache.Scope(cur.Account) != mailcache.Scope(account) {
 		return
 	}
-	cached := make(map[key]mc.Summary, len(page.Items))
+	cached := make(map[key]mail.Summary, len(page.Items))
 	for _, s := range page.Items {
 		cached[cur.Key(s)] = s
 	}
 	next := *cur
-	next.Items = append([]mc.Summary(nil), cur.Items...)
+	next.Items = append([]mail.Summary(nil), cur.Items...)
 	changed := false
 	for j := range next.Items {
 		if s, ok := cached[next.Key(next.Items[j])]; ok {

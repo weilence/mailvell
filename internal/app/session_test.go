@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -21,17 +22,17 @@ func TestReadingSessionRestart(t *testing.T) {
 	}
 	defer disk.Close()
 	ac := cacheTestAccount()
-	cfg := mc.Config{Accounts: []mc.Account{{ID: "other"}, ac}}
+	cfg := mc.Config{Accounts: []account.Account{{ID: "other"}, ac}}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: testKeyring{}}
 	path := filepath.Join(filepath.Dir(st.Path), "session.json")
 	const folder = "Apache"
 	ctx := t.Context()
-	if err = disk.SaveFolders(ctx, ac, []mc.Folder{{Name: folder, Selectable: true}}); err != nil {
+	if err = disk.SaveFolders(ctx, ac, []mail.Folder{{Name: folder, Selectable: true}}); err != nil {
 		t.Fatal(err)
 	}
-	var items []mc.Summary
+	var items []mail.Summary
 	for i := 45; i > 0; i-- {
-		items = append(items, mc.Summary{UID: imap.UID(i), Validity: 23, Subject: "private subject"})
+		items = append(items, mail.Summary{UID: mail.LocalID(i), Validity: 23, Subject: "private subject"})
 	}
 	if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: items}, true); err != nil {
 		t.Fatal(err)
@@ -60,7 +61,7 @@ func TestReadingSessionRestart(t *testing.T) {
 	var before float32
 	for pass := range 2 {
 		if pass == 1 {
-			items = append([]mc.Summary{{UID: 46, Validity: 23}}, items...)
+			items = append([]mail.Summary{{UID: 46, Validity: 23}}, items...)
 			if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: items}, true); err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +108,7 @@ func TestReadingSessionRestart(t *testing.T) {
 			t.Fatal("inbox preference")
 		}
 	}
-	if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: []mc.Summary{{UID: imap.UID(k.UID), Validity: 24}}}, true); err != nil {
+	if err = disk.StorePage(ctx, ac, folder, mailcache.Page{Items: []mail.Summary{{UID: mail.LocalID(k.UID), Validity: 24}}}, true); err != nil {
 		t.Fatal(err)
 	}
 	func() {
@@ -142,8 +143,8 @@ func TestStartupWithoutReadingSession(t *testing.T) {
 			var cfg mc.Config
 			if name != "welcome" {
 				ac := cacheTestAccount()
-				cfg.Accounts = []mc.Account{ac}
-				seedCachedBody(t, disk, ac, "INBOX", mc.Summary{UID: 4, Validity: 1, Subject: "Unread"}, []byte("Subject: Unread\r\n\r\ntext"))
+				cfg.Accounts = []account.Account{ac}
+				seedCachedBody(t, disk, ac, "INBOX", mail.Summary{UID: 4, Validity: 1, Subject: "Unread"}, []byte("Subject: Unread\r\n\r\ntext"))
 			}
 			if name == "invalid-session" {
 				if err := os.WriteFile(filepath.Join(dir, "session.json"), []byte("{"), 0600); err != nil {

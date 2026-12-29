@@ -11,22 +11,24 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func draftTestConfig() (mc.Config, mc.Account, mc.Identity) {
-	ac := mc.Account{
+func draftTestConfig() (mc.Config, acct.Account, acct.Identity) {
+	ac := acct.Account{
 		ID: "work", Name: "工作邮箱", Email: "work@example.org",
-		Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "work@example.org", Security: "TLS"},
-		Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Username: "work@example.org", Security: "TLS"},
+		Incoming: acct.Endpoint{Host: "imap.example.org", Port: "993", Username: "work@example.org", Security: "TLS"},
+		Outgoing: acct.Endpoint{Host: "smtp.example.org", Port: "465", Username: "work@example.org", Security: "TLS"},
 	}
-	alias := mc.Identity{
+	alias := acct.Identity{
 		ID: "alias", AccountID: "work", Name: "别名", Email: "alias@example.org",
-		Outgoing: mc.Endpoint{Host: "smtp-alias.example.org", Port: "587", Username: "alias@example.org", Security: "STARTTLS"},
+		Outgoing: acct.Endpoint{Host: "smtp-alias.example.org", Port: "587", Username: "alias@example.org", Security: "STARTTLS"},
 	}
-	return mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{alias}}, ac, alias
+	return mc.Config{Accounts: []acct.Account{ac}, Identities: []acct.Identity{alias}}, ac, alias
 }
 
 func openDraftTestApp(t *testing.T, dir string, cfg mc.Config) (*app, *mailcache.Cache) {
@@ -45,7 +47,7 @@ func advanceDraftSave(tt *ui.Tester) {
 	tt.Advance(drafts.DefaultDebounce + time.Second)
 }
 
-func sameDraftAttachments(got, want []mc.Attachment) bool {
+func sameDraftAttachments(got, want []mail.Attachment) bool {
 	if len(got) != len(want) {
 		return false
 	}
@@ -96,7 +98,7 @@ func TestDraftAutosaveRestartAndDiscard(t *testing.T) {
 	ct1.Type("重启后的草稿")
 	click(ct1, "正文")
 	ct1.Type("第一段\n\n第二段")
-	attachments := []mc.Attachment{{Name: "预算表.txt", Data: []byte("synthetic attachment bytes")}}
+	attachments := []mail.Attachment{{Name: "预算表.txt", Data: []byte("synthetic attachment bytes")}}
 	c1.Attachments.Set(&attachments)
 	advanceDraftSave(ct1)
 	var saved mailcache.Draft
@@ -197,7 +199,7 @@ func TestDraftSendFailureKeepsAndSuccessDeletes(t *testing.T) {
 	ct1.Type("发送失败也要保留")
 	click(ct1, "正文")
 	ct1.Type("请保留这段正文")
-	attachments := []mc.Attachment{{Name: "resume.bin", Data: []byte{0, 1, 2, 3}}}
+	attachments := []mail.Attachment{{Name: "resume.bin", Data: []byte{0, 1, 2, 3}}}
 	c1.Attachments.Set(&attachments)
 	advanceDraftSave(ct1)
 	var saved mailcache.Draft
@@ -210,7 +212,7 @@ func TestDraftSendFailureKeepsAndSuccessDeletes(t *testing.T) {
 		return saved.Subject == "发送失败也要保留"
 	})
 	calls := 0
-	a1.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a1.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		calls++
 		return "", nil, nil, errors.New("smtp refused")
 	}
@@ -246,7 +248,7 @@ func TestDraftSendFailureKeepsAndSuccessDeletes(t *testing.T) {
 	}
 	ct2 := ui.NewTester(c2.windowView, 880, 720)
 	calls = 0
-	a2.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a2.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		calls++
 		return "", nil, nil, nil
 	}
@@ -459,7 +461,7 @@ func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 	ct.Type("！")
 	advanceDraftSave(ct)
 	waitUI(t, ct, "second blocked save should be in flight", func() bool { return blocked2.Load() })
-	a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		return "", nil, nil, nil
 	}
 	click("发送")
@@ -587,7 +589,7 @@ func seedLocalDraft(t *testing.T, disk *mailcache.Cache, cfg mc.Config, accountI
 	if !ok {
 		t.Fatalf("missing seed account %s", accountID)
 	}
-	var sender mc.Identity
+	var sender acct.Identity
 	found := false
 	for _, identity := range cfg.Senders(ac) {
 		if identity.ID == senderID {
@@ -603,7 +605,7 @@ func seedLocalDraft(t *testing.T, disk *mailcache.Cache, cfg mc.Config, accountI
 		AccountSignature: drafts.AccountSignature(ac), SenderSignature: drafts.SenderSignature(sender),
 		Mode: mode, To: "friend@example.org", Cc: "team@example.org", Bcc: "hidden@example.org",
 		Subject: "需要恢复的草稿", Body: "保留的正文内容\n第二行",
-		Attachments: []mc.Attachment{{Name: "plan.txt", Data: []byte("synthetic plan")}},
+		Attachments: []mail.Attachment{{Name: "plan.txt", Data: []byte("synthetic plan")}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -623,7 +625,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 		if err := seedDisk.Close(); err != nil {
 			t.Fatal(err)
 		}
-		cfg2 := mc.Config{Accounts: append([]mc.Account(nil), cfg1.Accounts...)}
+		cfg2 := mc.Config{Accounts: append([]acct.Account(nil), cfg1.Accounts...)}
 		a, disk := openDraftTestApp(t, dir, cfg2)
 		defer disk.Close()
 		a.Locked.Set(true)
@@ -686,7 +688,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg2 := cfg1
-		cfg2.Identities = append([]mc.Identity(nil), cfg1.Identities...)
+		cfg2.Identities = append([]acct.Identity(nil), cfg1.Identities...)
 		cfg2.Identities[0].Email = "alias-new@example.org"
 		a, disk := openDraftTestApp(t, dir, cfg2)
 		defer disk.Close()
@@ -730,12 +732,12 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 		if err := seedDisk.Close(); err != nil {
 			t.Fatal(err)
 		}
-		other := mc.Account{
+		other := acct.Account{
 			ID: "side", Name: "乙邮箱", Email: "side@example.org",
-			Incoming: mc.Endpoint{Host: "imap.side.example", Port: "993", Username: "side@example.org", Security: "TLS"},
-			Outgoing: mc.Endpoint{Host: "smtp.side.example", Port: "465", Username: "side@example.org", Security: "TLS"},
+			Incoming: acct.Endpoint{Host: "imap.side.example", Port: "993", Username: "side@example.org", Security: "TLS"},
+			Outgoing: acct.Endpoint{Host: "smtp.side.example", Port: "465", Username: "side@example.org", Security: "TLS"},
 		}
-		cfg2 := mc.Config{Accounts: []mc.Account{other}}
+		cfg2 := mc.Config{Accounts: []acct.Account{other}}
 		a, disk := openDraftTestApp(t, dir, cfg2)
 		defer disk.Close()
 		a.Locked.Set(true)
@@ -764,7 +766,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatalf("replacement account not selected: %+v %+v %v", account, identity, ok)
 		}
 		var sent sendCall
-		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+		a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 			sent = sendCall{acc, i, d}
 			return "", nil, nil, nil
 		}
@@ -797,7 +799,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg2 := cfg1
-		cfg2.Accounts = append([]mc.Account(nil), cfg1.Accounts...)
+		cfg2.Accounts = append([]acct.Account(nil), cfg1.Accounts...)
 		cfg2.Accounts[0].Outgoing.Host = "smtp-new.example.org"
 		a, disk := openDraftTestApp(t, dir, cfg2)
 		defer disk.Close()

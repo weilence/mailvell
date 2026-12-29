@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -13,10 +15,10 @@ import (
 // ok is false when the folder has no cached state or its rows disagree about
 // UIDVALIDITY; the caller then reloads the newest page. An empty mailbox with
 // a recorded UIDVALIDITY is valid state and can be synced incrementally.
-func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.SyncState, bool, error) {
+func (c *Cache) State(ctx context.Context, a account.Account, folder string) (mc.SyncState, bool, error) {
 	var state mc.SyncState
 	key := Scope(a)
-	if a.Protocol() == mc.Gmail {
+	if a.Protocol() == account.Gmail {
 		return c.gmailState(ctx, key, folder)
 	}
 	var one int
@@ -52,9 +54,9 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 		} else if state.Validity != validity {
 			return mc.SyncState{}, false, nil
 		}
-		state.UIDs = append(state.UIDs, mc.LocalID(uid))
+		state.UIDs = append(state.UIDs, mail.LocalID(uid))
 		if !headersFetched {
-			state.HeaderUIDs = append(state.HeaderUIDs, mc.LocalID(uid))
+			state.HeaderUIDs = append(state.HeaderUIDs, mail.LocalID(uid))
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -69,7 +71,7 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 		return mc.SyncState{}, false, nil
 	}
 	if rowFound {
-		state.UIDNext = mc.LocalID(uidNext)
+		state.UIDNext = mail.LocalID(uidNext)
 		state.HighestModSeq = modSeq
 	}
 	return state, true, nil
@@ -77,7 +79,7 @@ func (c *Cache) State(ctx context.Context, a mc.Account, folder string) (mc.Sync
 
 // ApplySync merges an incremental refresh into the cache. Flag changes keep
 // the stored hash, preview and attachment marker of each message.
-func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, changes mc.SyncChanges) error {
+func (c *Cache) ApplySync(ctx context.Context, a account.Account, folder string, changes mc.SyncChanges) error {
 	if changes.Full || changes.Validity == 0 {
 		return errors.New("incremental sync result required")
 	}
@@ -87,7 +89,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		return err
 	}
 	defer tx.Rollback()
-	if a.Protocol() == mc.Gmail {
+	if a.Protocol() == account.Gmail {
 		if err = applyGmailHistory(ctx, tx, key, changes); err != nil {
 			return err
 		}
@@ -117,7 +119,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		if err != nil {
 			return err
 		}
-		var s mc.Summary
+		var s mail.Summary
 		if err = json.Unmarshal(data, &s); err != nil {
 			return err
 		}
@@ -144,7 +146,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 		if err != nil {
 			return err
 		}
-		var s mc.Summary
+		var s mail.Summary
 		if err = json.Unmarshal(data, &s); err != nil {
 			return err
 		}
@@ -183,7 +185,7 @@ func (c *Cache) ApplySync(ctx context.Context, a mc.Account, folder string, chan
 
 // StorePage reconciles only the fetched UID interval. A short final page
 // also retires the remaining tail. Preserve hashes on matching UIDs.
-func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Page, first bool) error {
+func (c *Cache) StorePage(ctx context.Context, a account.Account, folder string, p Page, first bool) error {
 	key := Scope(a)
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -201,7 +203,7 @@ func (c *Cache) StorePage(ctx context.Context, a mc.Account, folder string, p Pa
 			}
 		}
 	}
-	if a.Protocol() == mc.Gmail {
+	if a.Protocol() == account.Gmail {
 		if err = storeGmailPage(ctx, tx, key, folder, p, first); err != nil {
 			return err
 		}

@@ -10,6 +10,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -102,7 +104,7 @@ func ParseOfflineKey(v string) (int, bool) {
 		return 0, true
 	}
 	days, err := strconv.Atoi(v)
-	if err != nil || days <= 0 || !mc.ValidOfflineDays(days) {
+	if err != nil || days <= 0 || !account.ValidOfflineDays(days) {
 		return 0, false
 	}
 	return days, true
@@ -116,7 +118,7 @@ func OfflineLabel(v string) string {
 }
 
 func OfflineKeys() []string {
-	options := mc.OfflineOptions()
+	options := account.OfflineOptions()
 	out := make([]string, len(options))
 	for i, days := range options {
 		out[i] = OfflineKey(days)
@@ -128,14 +130,14 @@ func LimitKey(limit int64) string { return strconv.FormatInt(limit, 10) }
 
 func ParseLimitKey(v string) (int64, bool) {
 	limit, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || !mc.ValidCacheLimit(limit) {
+	if err != nil || !account.ValidCacheLimit(limit) {
 		return 0, false
 	}
 	return limit, true
 }
 
 func LimitKeys() []string {
-	options := mc.CacheLimitOptions()
+	options := account.CacheLimitOptions()
 	out := make([]string, len(options))
 	for i, limit := range options {
 		out[i] = LimitKey(limit)
@@ -146,7 +148,7 @@ func LimitKeys() []string {
 func LimitLabel(v string) string {
 	limit, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || limit <= 0 {
-		limit = mc.DefaultCacheLimit
+		limit = account.DefaultCacheLimit
 	}
 	switch {
 	case limit%(1<<30) == 0:
@@ -340,7 +342,7 @@ type SyncStatus struct {
 	Failed    bool
 }
 
-func (s *State) AccountStatus(ac mc.Account) *ui.Signal[SyncStatus] {
+func (s *State) AccountStatus(ac account.Account) *ui.Signal[SyncStatus] {
 	key := mailcache.Scope(ac)
 	if s.accountStatus == nil {
 		s.accountStatus = make(map[string]*ui.Signal[SyncStatus])
@@ -377,13 +379,13 @@ type State struct {
 	IdentityEditors      map[string]*IdentityEditor
 	ActiveIdentityEditor *ui.Signal[*IdentityEditor]
 	Chosen               *ui.Signal[Key]
-	Message              *ui.Signal[*mc.Message]
+	Message              *ui.Signal[*mail.Message]
 	Status               *ui.Signal[string]
 	StatusKind           *ui.Signal[StatusKind]
 	Query                *ui.Signal[string]
 	Search               *ui.Signal[*SearchView]
 	SearchScroll         *ui.ScrollState
-	Picked               *ui.Signal[*mc.Summary]
+	Picked               *ui.Signal[*mail.Summary]
 	ConfirmAccounts      *ui.Signal[bool]
 	ExpiredGrants        *ui.Set[string]
 	Authorizing          *ui.Signal[bool]
@@ -433,12 +435,12 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		Box:                  ui.NewSignal(box),
 		ActiveIdentityEditor: ui.NewSignal[*IdentityEditor](nil),
 		Chosen:               ui.NewSignal(Key{}),
-		Message:              ui.NewSignal[*mc.Message](nil),
+		Message:              ui.NewSignal[*mail.Message](nil),
 		Status:               ui.NewSignal("就绪"),
 		StatusKind:           ui.NewSignal(StatusPlain),
 		Query:                ui.NewSignal(""),
 		Search:               ui.NewSignal[*SearchView](nil),
-		Picked:               ui.NewSignal[*mc.Summary](nil),
+		Picked:               ui.NewSignal[*mail.Summary](nil),
 		ConfirmAccounts:      ui.NewSignal(false),
 		ExpiredGrants:        ui.NewSet[string](),
 		Authorizing:          ui.NewSignal(false),
@@ -465,7 +467,7 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 	}
 }
 
-func (s *State) CachePanelFor(ac mc.Account) *CachePanel {
+func (s *State) CachePanelFor(ac account.Account) *CachePanel {
 	if p := s.CachePanels[ac.ID]; p != nil {
 		return p
 	}

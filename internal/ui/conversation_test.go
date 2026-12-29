@@ -9,31 +9,33 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	mailmodel "github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestConversationReader(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	first := mc.Summary{UID: 1, Validity: 5, Subject: "First", From: "Ada <ada@example.org>", Seen: true, MessageID: "a"}
-	reply := mc.Summary{UID: 2, Validity: 5, Subject: "Reply", From: "Grace <grace@example.org>", Parent: "a"}
-	single := mc.Summary{UID: 3, Validity: 5, Subject: "Other"}
-	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first, single}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	ac := account.Account{ID: "one"}
+	first := mailmodel.Summary{UID: 1, Validity: 5, Subject: "First", From: "Ada <ada@example.org>", Seen: true, MessageID: "a"}
+	reply := mailmodel.Summary{UID: 2, Validity: 5, Subject: "Reply", From: "Grace <grace@example.org>", Parent: "a"}
+	single := mailmodel.Summary{UID: 3, Validity: 5, Subject: "Other"}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{reply, first, single}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, box)
 	k := box.Key(reply)
 	state.Chosen.Set(k)
-	msg := func(r mc.Summary) *mc.Message {
-		return &mc.Message{Summary: r, HTML: `<style>body{background:url(https://example.org/pixel)}</style><a href="https://example.org/read">Read</a>`, Raw: []byte("secret"), Attachments: []mc.Attachment{{Name: "file", Data: []byte("secret")}}}
+	msg := func(r mailmodel.Summary) *mailmodel.Message {
+		return &mailmodel.Message{Summary: r, HTML: `<style>body{background:url(https://example.org/pixel)}</style><a href="https://example.org/read">Read</a>`, Raw: []byte("secret"), Attachments: []mailmodel.Attachment{{Name: "file", Data: []byte("secret")}}}
 	}
 	state.Message.Set(msg(reply))
 	var grant, respond Key
 	var saved, opened string
-	var pending func(Key, *mc.Message, error)
+	var pending func(Key, *mailmodel.Message, error)
 	var loading context.Context
 	v := NewView(state, Actions{
 		GrantImages:    func(k Key) { grant = k },
-		Respond:        func(k Key, _ *mc.Message, _ string) { respond = k },
-		SaveAttachment: func(a mc.Attachment) { saved = a.Name },
-		LoadThread: func(ctx context.Context, keys []Key, done func(Key, *mc.Message, error)) {
+		Respond:        func(k Key, _ *mailmodel.Message, _ string) { respond = k },
+		SaveAttachment: func(a mailmodel.Attachment) { saved = a.Name },
+		LoadThread: func(ctx context.Context, keys []Key, done func(Key, *mailmodel.Message, error)) {
 			loading = ctx
 			pending = done
 		},
@@ -95,7 +97,7 @@ func TestConversationReader(t *testing.T) {
 		t.Fatal("wrong command target")
 	}
 	state.Chosen.Set(box.Key(single))
-	state.Message.Set(&mc.Message{Summary: single, Body: "Hi\n> reply\nhttps://example.org"})
+	state.Message.Set(&mailmodel.Message{Summary: single, Body: "Hi\n> reply\nhttps://example.org"})
 	tt.Frame()
 	if loading.Err() == nil || len(snap.Items) != 1 || snap.Items[0].Allow {
 		t.Fatal("thread lifetime or permission leak")
@@ -116,16 +118,16 @@ func TestConversationReader(t *testing.T) {
 }
 
 func TestConversationHeaderTargetsSelection(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	first := mc.Summary{UID: 1, Validity: 5, Subject: "First", MessageID: "a", Seen: true}
-	reply := mc.Summary{UID: 2, Validity: 5, Subject: "Reply", Parent: "a", Headers: mc.MessageHeaders{ListPost: "<mailto:team@example.org>"}}
-	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	ac := account.Account{ID: "one"}
+	first := mailmodel.Summary{UID: 1, Validity: 5, Subject: "First", MessageID: "a", Seen: true}
+	reply := mailmodel.Summary{UID: 2, Validity: 5, Subject: "Reply", Parent: "a", Headers: mailmodel.MessageHeaders{ListPost: "<mailto:team@example.org>"}}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{reply, first}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, box)
 	state.Chosen.Set(box.Key(reply))
-	state.Message.Set(&mc.Message{Summary: reply})
+	state.Message.Set(&mailmodel.Message{Summary: reply})
 	var replied, moved Key
 	v := NewView(state, Actions{
-		Respond: func(k Key, _ *mc.Message, _ string) { replied = k },
+		Respond: func(k Key, _ *mailmodel.Message, _ string) { replied = k },
 		Move:    func(k Key, _, _ string) { moved = k },
 	})
 	c := newConversation(v)
@@ -165,7 +167,7 @@ func TestConversationHeaderTargetsSelection(t *testing.T) {
 		t.Fatal("incorrect initial action")
 	}
 	state.Chosen.Set(box.Key(first))
-	state.Message.Set(&mc.Message{Summary: first})
+	state.Message.Set(&mailmodel.Message{Summary: first})
 	tt.Frame()
 	if tt.HasText("回复至邮件列表") {
 		t.Fatal("list action remained after switching messages")
@@ -204,15 +206,15 @@ func TestConversationPermissionIdentity(t *testing.T) {
 }
 
 func TestReaderToolbarOverflow(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	r := mc.Summary{UID: 1, Validity: 1, Seen: true}
-	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{r}, Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Project", Selectable: true}}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, b)
+	ac := account.Account{ID: "one"}
+	r := mailmodel.Summary{UID: 1, Validity: 1, Seen: true}
+	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{r}, Folders: []mailmodel.Folder{{Name: "INBOX", Selectable: true}, {Name: "Project", Selectable: true}}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, b)
 	state.Chosen.Set(b.Key(r))
-	state.Message.Set(&mc.Message{Summary: r})
+	state.Message.Set(&mailmodel.Message{Summary: r})
 	var mode, folder string
 	v := NewView(state, Actions{
-		Respond:  func(_ Key, _ *mc.Message, action string) { mode = action },
+		Respond:  func(_ Key, _ *mailmodel.Message, action string) { mode = action },
 		Move:     func(_ Key, dest, _ string) { folder = dest },
 		CopyMIME: func(Key) {},
 	})
@@ -284,11 +286,11 @@ func TestReaderToolbarOverflow(t *testing.T) {
 }
 
 func TestSingleMessageHeaderPosition(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	short := mc.Summary{UID: 1, Validity: 1, Subject: "Hello", Seen: true}
-	long := mc.Summary{UID: 2, Validity: 1, Subject: strings.Repeat("很长的邮件标题 ", 14)}
-	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{short, long}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, b)
+	ac := account.Account{ID: "one"}
+	short := mailmodel.Summary{UID: 1, Validity: 1, Subject: "Hello", Seen: true}
+	long := mailmodel.Summary{UID: 2, Validity: 1, Subject: strings.Repeat("很长的邮件标题 ", 14)}
+	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{short, long}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, b)
 	state.Chosen.Set(b.Key(short))
 	v := NewView(state, Actions{})
 	c := newConversation(v)
@@ -311,10 +313,10 @@ func TestSingleMessageHeaderPosition(t *testing.T) {
 		if !ok {
 			t.Fatal("missing content")
 		}
-		for _, r := range []mc.Summary{long, short} {
+		for _, r := range []mailmodel.Summary{long, short} {
 			oldID, oldTitle := latest, c.displayedSubject.Peek()
 			state.Chosen.Set(b.Key(r))
-			for _, m := range []*mc.Message{nil, {Summary: r, Body: "Text"}} {
+			for _, m := range []*mailmodel.Message{nil, {Summary: r, Body: "Text"}} {
 				state.Message.Set(m)
 				tt.Frame()
 				if m == nil {
@@ -339,15 +341,15 @@ func TestSingleMessageHeaderPosition(t *testing.T) {
 }
 
 func TestToolbarSwitchKeepsButtons(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	first := mc.Summary{UID: 1, Validity: 1, Subject: "First", Seen: true}
-	second := mc.Summary{UID: 2, Validity: 1, Subject: "Second", Seen: true}
-	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{first, second}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	ac := account.Account{ID: "one"}
+	first := mailmodel.Summary{UID: 1, Validity: 1, Subject: "First", Seen: true}
+	second := mailmodel.Summary{UID: 2, Validity: 1, Subject: "Second", Seen: true}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{first, second}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, box)
 	state.Chosen.Set(box.Key(first))
-	state.Message.Set(&mc.Message{Summary: first})
+	state.Message.Set(&mailmodel.Message{Summary: first})
 	var replies []Key
-	v := NewView(state, Actions{Respond: func(k Key, m *mc.Message, mode string) {
+	v := NewView(state, Actions{Respond: func(k Key, m *mailmodel.Message, mode string) {
 		if m == nil || box.Key(m.Summary) != k || mode != "回复" {
 			t.Fatal("wrong reply body")
 		}
@@ -395,7 +397,7 @@ func TestToolbarSwitchKeepsButtons(t *testing.T) {
 	if len(replies) > 0 {
 		t.Fatal("used previous body")
 	}
-	state.Message.Set(&mc.Message{Summary: second})
+	state.Message.Set(&mailmodel.Message{Summary: second})
 	state.StatusKind.Set(StatusPlain)
 	check()
 	if !slices.Equal(replies, []Key{box.Key(second)}) {
@@ -410,7 +412,7 @@ func TestToolbarSwitchKeepsButtons(t *testing.T) {
 	}
 	state.Chosen.Set(box.Key(second))
 	check()
-	state.Message.Set(&mc.Message{Summary: second})
+	state.Message.Set(&mailmodel.Message{Summary: second})
 	state.StatusKind.Set(StatusPlain)
 	check()
 	if len(replies) != 1 {
@@ -427,7 +429,7 @@ func TestToolbarSwitchKeepsButtons(t *testing.T) {
 	if button, ok := tt.AccessNamed("回复"); !ok || !button.Disabled {
 		t.Fatal("reply available after failed read")
 	}
-	state.Message.Set(&mc.Message{Summary: second})
+	state.Message.Set(&mailmodel.Message{Summary: second})
 	check()
 	if len(replies) != 1 {
 		t.Fatal("failed read left pending reply")
@@ -438,18 +440,18 @@ func TestToolbarSwitchKeepsButtons(t *testing.T) {
 }
 
 func TestConversationRestoresLocalCardsAndAnchor(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	first := mc.Summary{UID: 1, Validity: 7, MessageID: "a", Cached: true}
-	reply := mc.Summary{UID: 2, Validity: 7, Parent: "a"}
-	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	ac := account.Account{ID: "one"}
+	first := mailmodel.Summary{UID: 1, Validity: 7, MessageID: "a", Cached: true}
+	reply := mailmodel.Summary{UID: 2, Validity: 7, Parent: "a"}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{reply, first}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, box)
 	k, other := box.Key(reply), box.Key(first)
 	state.Chosen.Set(k)
 	state.Resume = &ReadingSession{Selected: k, Cards: []CardState{{Key: k}, {Key: other, Open: true}}, Body: Position{Key: other, Offset: 155}}
 	var local []Key
 	v := NewView(state, Actions{
-		LoadCachedThread: func(_ context.Context, keys []Key, _ func(Key, *mc.Message, error)) { local = keys },
-		LoadThread:       func(context.Context, []Key, func(Key, *mc.Message, error)) { t.Fatal("unexpected network read") },
+		LoadCachedThread: func(_ context.Context, keys []Key, _ func(Key, *mailmodel.Message, error)) { local = keys },
+		LoadThread:       func(context.Context, []Key, func(Key, *mailmodel.Message, error)) { t.Fatal("unexpected network read") },
 	})
 	var last readerSnapshot
 	c := newConversation(v)
@@ -481,10 +483,10 @@ func TestConversationRestoresLocalCardsAndAnchor(t *testing.T) {
 }
 
 func TestFirstSelectionKeepsEmptyReaderUntilPresented(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	mail := mc.Summary{UID: 1, Validity: 1, Subject: "First mail"}
-	box := &Mailbox{Account: ac, Folder: "Apache", Items: []mc.Summary{mail}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	ac := account.Account{ID: "one"}
+	mail := mailmodel.Summary{UID: 1, Validity: 1, Subject: "First mail"}
+	box := &Mailbox{Account: ac, Folder: "Apache", Items: []mailmodel.Summary{mail}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, box)
 	v := NewView(state, Actions{})
 	c := newConversation(v)
 	var latest int
@@ -512,11 +514,11 @@ func TestFirstSelectionKeepsEmptyReaderUntilPresented(t *testing.T) {
 }
 
 func TestConversationViewedRequiresCurrentLoadedOpenCard(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	first := mc.Summary{UID: 1, Validity: 7, MessageID: "a"}
-	reply := mc.Summary{UID: 2, Validity: 7, Parent: "a"}
-	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, b)
+	ac := account.Account{ID: "one"}
+	first := mailmodel.Summary{UID: 1, Validity: 7, MessageID: "a"}
+	reply := mailmodel.Summary{UID: 2, Validity: 7, Parent: "a"}
+	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mailmodel.Summary{reply, first}}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}}, b)
 	chosen, k := b.Key(first), b.Key(reply)
 	state.Chosen.Set(chosen)
 	var got []Key
@@ -530,7 +532,7 @@ func TestConversationViewedRequiresCurrentLoadedOpenCard(t *testing.T) {
 	}
 	send := func(focus int) { c.command(fmt.Sprintf("mailvell:%d:viewed:%d", card.id, focus)) }
 	send(c.focus)
-	card.message = &mc.Message{Summary: reply}
+	card.message = &mailmodel.Message{Summary: reply}
 	send(c.focus - 1)
 	card.open = false
 	send(c.focus)

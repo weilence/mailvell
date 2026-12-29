@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
@@ -41,7 +43,7 @@ func testInboxAction(t *testing.T, action string) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	ac := mc.Account{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "local", Name: "Local", Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	client := loopbackClient(ac, srv.Roots)
 	a, tt := openInbox(t, dir, ac, client, false)
 
@@ -211,7 +213,7 @@ func TestIncrementalRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	ac := mc.Account{ID: "local", Name: "Local", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "local", Name: "Local", Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	client := loopbackClient(ac, srv.Roots)
 	a, tt := openInbox(t, dir, ac, client, false)
 
@@ -227,7 +229,7 @@ func TestIncrementalRefresh(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatal(items, err)
 	}
-	bySubject := map[string]mc.Summary{}
+	bySubject := map[string]mail.Summary{}
 	for _, s := range items {
 		bySubject[s.Subject] = s
 	}
@@ -264,16 +266,16 @@ func TestIncrementalRefresh(t *testing.T) {
 
 func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 	dir := t.TempDir()
-	ac := mc.Account{ID: "local", Email: "user@example.org"}
+	ac := account.Account{ID: "local", Email: "user@example.org"}
 	disk, err := mailcache.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for folder, count := range map[string]int{"INBOX": 150, "Archive": 211} {
 		for end := count; end > 0; end -= 100 {
-			page := mailcache.Page{Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}, More: end > 100 || folder == "Archive"}
+			page := mailcache.Page{Folders: []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}, More: end > 100 || folder == "Archive"}
 			for i := end; i > max(0, end-100); i-- {
-				page.Items = append(page.Items, mc.Summary{UID: imap.UID(i), Validity: 3, Subject: fmt.Sprintf("%s %d", folder, i)})
+				page.Items = append(page.Items, mail.Summary{UID: mail.LocalID(i), Validity: 3, Subject: fmt.Sprintf("%s %d", folder, i)})
 			}
 			if err := disk.StorePage(t.Context(), ac, folder, page, end == count); err != nil {
 				t.Fatal(err)

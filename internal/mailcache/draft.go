@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -35,7 +36,7 @@ type Draft struct {
 	Subject          string
 	Body             string
 	Inline           bool
-	Attachments      []mc.Attachment
+	Attachments      []mail.Attachment
 	Created          int64
 	Updated          int64
 }

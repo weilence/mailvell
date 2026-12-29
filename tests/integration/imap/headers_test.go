@@ -3,8 +3,9 @@ package imap_test
 import (
 	"testing"
 
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -28,14 +29,14 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].Thread.References != "first@example.org parent@example.org" || page.Items[0].Parent != "parent@example.org" || !page.Items[0].Headers.Complete {
 		t.Fatal(page, err)
 	}
-	if mc.AddressDisplay(page.Items[0].From, true) != "Example via list <list@example.org>" ||
+	if codec.AddressDisplay(page.Items[0].From, true) != "Example via list <list@example.org>" ||
 		page.Items[0].Headers.ListPostAddress() != "dev@example.org" || page.Items[0].Headers.Sender == "" ||
-		mc.AddressDisplay(page.Items[0].ReplyTo, false) != "author@example.org, alternate@example.org" {
+		codec.AddressDisplay(page.Items[0].ReplyTo, false) != "author@example.org, alternate@example.org" {
 		t.Fatal(page.Items[0])
 	}
 	page.Items[0].From = msg.EnvelopeFrom
-	page.Items[0].Thread = mc.ThreadHeaders{}
-	page.Items[0].Headers = mc.MessageHeaders{}
+	page.Items[0].Thread = mail.ThreadHeaders{}
+	page.Items[0].Headers = mail.MessageHeaders{}
 	page.Items[0].Parent = ""
 	page.Items[0].MessageID = ""
 	cache, err := mailcache.Open(t.TempDir())
@@ -68,7 +69,7 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 	}
 	cached, err := cache.LoadFolder(ctx, ac, "INBOX")
 	if err != nil || len(cached.Items) != 1 || !cached.Items[0].Cached || cached.Items[0].Seen ||
-		cached.Items[0].Thread.References != "first@example.org parent@example.org" || cached.Items[0].Parent != "parent@example.org" || cached.Items[0].MessageID != "reply@example.org" || mc.AddressDisplay(cached.Items[0].From, true) != "Example via list <list@example.org>" || cached.Items[0].Headers.ListPostAddress() != "dev@example.org" {
+		cached.Items[0].Thread.References != "first@example.org parent@example.org" || cached.Items[0].Parent != "parent@example.org" || cached.Items[0].MessageID != "reply@example.org" || codec.AddressDisplay(cached.Items[0].From, true) != "Example via list <list@example.org>" || cached.Items[0].Headers.ListPostAddress() != "dev@example.org" {
 		t.Fatal(cached, err)
 	}
 	state, ok, err = cache.State(ctx, ac, "INBOX")

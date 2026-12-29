@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -180,7 +182,7 @@ func (a *app) move(target key, dest, role string) {
 	if _, ok := a.locate(target); !ok {
 		return
 	}
-	if role == "archive" && b.Account.Protocol() == mc.Gmail && b.Folder != "SPAM" && b.Folder != "TRASH" {
+	if role == "archive" && b.Account.Protocol() == account.Gmail && b.Folder != "SPAM" && b.Folder != "TRASH" {
 		a.setLabel(target, "INBOX", false)
 		return
 	}
@@ -217,7 +219,7 @@ func (a *app) queueMove(target key, dest string) {
 	a.queueMutation(b, s, mailcache.ActionMove, dest, false)
 }
 
-func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen bool) {
+func (a *app) queueMutation(b mailbox, s mail.Summary, action, target string, seen bool) {
 	if a.disk == nil {
 		a.setStatus(statusPlain, "本地缓存不可用，无法保存待同步操作")
 		return
@@ -233,7 +235,7 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 			next := *a.Box.Peek()
 			at := next.Find(k)
 			boxChanged := false
-			if b.Account.Protocol() != mc.IMAP || s.IMAP != nil {
+			if b.Account.Protocol() != account.IMAP || s.IMAP != nil {
 				for cached := range a.cache {
 					if cached[0] == b.Account.ID && cached[1] != b.Folder {
 						delete(a.cache, cached)
@@ -242,13 +244,13 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 			}
 			publishLabels := func() {
 				if at >= 0 {
-					next.Items = append([]mc.Summary(nil), next.Items...)
+					next.Items = append([]mail.Summary(nil), next.Items...)
 					next.Items[at].Labels = s.Labels
 					next.Items[at].IMAP = s.IMAP
 					boxChanged = true
 				}
 				a.searchReplace(k, s)
-				a.updatePicked(k, func(p *mc.Summary) { p.Labels = s.Labels; p.IMAP = s.IMAP })
+				a.updatePicked(k, func(p *mail.Summary) { p.Labels = s.Labels; p.IMAP = s.IMAP })
 				if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
 					cp := *m
 					cp.Summary.Labels = s.Labels
@@ -266,7 +268,7 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 				boxChanged = next.AdjustUnread(before, s, b.Folder)
 				if action == mailcache.ActionRemoveLabel && target == b.Folder {
 					if at >= 0 {
-						next.Items = append([]mc.Summary(nil), next.Items...)
+						next.Items = append([]mail.Summary(nil), next.Items...)
 						next.Items = append(next.Items[:at], next.Items[at+1:]...)
 						boxChanged = true
 					}
@@ -282,7 +284,7 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 			case mailcache.ActionSeen:
 				boxChanged = a.applySeen(&next, k, before, seen)
 			case mailcache.ActionMove:
-				stays := s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == mc.Gmail && s.ApplyGmailMove(b.Folder, target)
+				stays := s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == account.Gmail && s.ApplyGmailMove(b.Folder, target)
 				boxChanged = next.AdjustUnread(before, s, target)
 				if stays {
 					publishLabels()
@@ -292,7 +294,7 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 				// should assume, even when the moved hit came from an old page.
 				delete(a.cache, [2]string{next.Account.ID, target})
 				if at >= 0 {
-					next.Items = append([]mc.Summary(nil), next.Items...)
+					next.Items = append([]mail.Summary(nil), next.Items...)
 					next.Items = append(next.Items[:at], next.Items[at+1:]...)
 					boxChanged = true
 				}
@@ -316,17 +318,17 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 	})
 }
 
-func (a *app) applySeen(next *mailbox, k key, before mc.Summary, seen bool) bool {
+func (a *app) applySeen(next *mailbox, k key, before mail.Summary, seen bool) bool {
 	after := before
 	after.Seen = seen
 	changed := next.AdjustUnread(before, after, next.Folder)
 	if at := next.Find(k); at >= 0 {
-		next.Items = append([]mc.Summary(nil), next.Items...)
+		next.Items = append([]mail.Summary(nil), next.Items...)
 		next.Items[at].Seen = seen
 		changed = true
 	}
 	a.searchSetSeen(k, seen)
-	a.updatePicked(k, func(p *mc.Summary) { p.Seen = seen })
+	a.updatePicked(k, func(p *mail.Summary) { p.Seen = seen })
 	if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
 		cp := *m
 		cp.Summary.Seen = seen

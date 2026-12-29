@@ -4,26 +4,28 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func rawMail(t *testing.T, body string) []byte {
 	t.Helper()
-	raw, _, err := mc.BuildMessage(mc.Identity{Email: "sender@example.org"}, mc.Draft{To: "b@example.org", Body: body})
+	raw, _, err := codec.BuildMessage(account.Identity{Email: "sender@example.org"}, mail.Draft{To: "b@example.org", Body: body})
 	must(t, err)
 	return raw
 }
 
-func searchUIDs(items []mc.Summary) []imap.UID {
-	out := []imap.UID{}
+func searchUIDs(items []mail.Summary) []mail.LocalID {
+	out := []mail.LocalID{}
 	for _, s := range items {
 		out = append(out, s.UID)
 	}
 	return out
 }
 
-func expectSearch(t *testing.T, c *Cache, a mc.Account, folder, query string, want []imap.UID) SearchResult {
+func expectSearch(t *testing.T, c *Cache, a account.Account, folder, query string, want []mail.LocalID) SearchResult {
 	t.Helper()
 	got, err := c.Search(t.Context(), a, folder, query, SearchLimit)
 	must(t, err)
@@ -37,22 +39,22 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	c := openTest(t, dir)
-	a := mc.Account{ID: "a", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
-	s := mc.Summary{UID: 9, Validity: 11, Subject: "原始主题", From: "alice@example.org"}
-	s2 := mc.Summary{UID: 10, Validity: 11, Subject: "归档邮件", From: "alice@example.org"}
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s2, s}}, true))
+	a := account.Account{ID: "a", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
+	s := mail.Summary{UID: 9, Validity: 11, Subject: "原始主题", From: "alice@example.org"}
+	s2 := mail.Summary{UID: 10, Validity: 11, Subject: "归档邮件", From: "alice@example.org"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{s2, s}}, true))
 	must(t, c.PutBody(ctx, a, "INBOX", s, rawMail(t, "保留的正文词")))
 
 	// Folder and account scope isolation.
-	must(t, c.StorePage(ctx, a, "Archive", Page{Items: []mc.Summary{{UID: 9, Validity: 11, Subject: "归档副本"}}}, true))
+	must(t, c.StorePage(ctx, a, "Archive", Page{Items: []mail.Summary{{UID: 9, Validity: 11, Subject: "归档副本"}}}, true))
 	if got := expectSearch(t, c, a, "Archive", "保留的正文词", nil); got.Cached != 1 {
 		t.Fatalf("archive search: %+v", got)
 	}
-	for name, other := range map[string]mc.Account{
-		"login":   func() mc.Account { v := a; v.Incoming.Username = "else"; return v }(),
-		"host":    func() mc.Account { v := a; v.Incoming.Host = "imap.other.example"; return v }(),
-		"port":    func() mc.Account { v := a; v.Incoming.Port = "1993"; return v }(),
-		"account": func() mc.Account { v := a; v.ID = "b"; return v }(),
+	for name, other := range map[string]account.Account{
+		"login":   func() account.Account { v := a; v.Incoming.Username = "else"; return v }(),
+		"host":    func() account.Account { v := a; v.Incoming.Host = "imap.other.example"; return v }(),
+		"port":    func() account.Account { v := a; v.Incoming.Port = "1993"; return v }(),
+		"account": func() account.Account { v := a; v.ID = "b"; return v }(),
 	} {
 		got, err := c.Search(ctx, other, "INBOX", "保留的正文词", 10)
 		must(t, err)
@@ -65,26 +67,26 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 	updated := s
 	updated.Subject = "更新后的主题"
 	updated.Seen = true
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s2, updated}}, true))
-	expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
-	expectSearch(t, c, a, "INBOX", "更新后的主题", []imap.UID{9})
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{s2, updated}}, true))
+	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
+	expectSearch(t, c, a, "INBOX", "更新后的主题", []mail.LocalID{9})
 	expectSearch(t, c, a, "INBOX", "原始主题", nil)
 
 	updated.Seen = false
 	must(t, c.Update(ctx, a, "INBOX", updated, false))
-	expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
+	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 
-	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 11, Existing: map[imap.UID]bool{9: true}}))
-	expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
-	added := mc.Summary{UID: 12, Validity: 11, Subject: "新摘要"}
-	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 11, Added: []mc.Summary{added}}))
-	expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
-	expectSearch(t, c, a, "INBOX", "新摘要", []imap.UID{12})
+	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 11, Existing: map[mail.LocalID]bool{9: true}}))
+	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
+	added := mail.Summary{UID: 12, Validity: 11, Subject: "新摘要"}
+	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 11, Added: []mail.Summary{added}}))
+	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
+	expectSearch(t, c, a, "INBOX", "新摘要", []mail.LocalID{12})
 
 	_, err := c.EnqueueOperation(ctx, a, "INBOX", updated, ActionSeen, "true")
 	must(t, err)
 	must(t, c.ReapplyQueue(ctx, a))
-	expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
+	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 
 	// Evicting the compressed body keeps the preview and searchable text and
 	// does not count the search columns against the body quota.
@@ -104,7 +106,7 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 	if !found {
 		t.Fatal("evicted message left the loaded page")
 	}
-	evicted := expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
+	evicted := expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 	if evicted.Items[0].Cached || evicted.Items[0].Preview != "保留的正文词" {
 		t.Fatalf("evicted search hit: %+v", evicted.Items[0])
 	}
@@ -117,15 +119,15 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 	// Search text persists across a restart.
 	must(t, c.Close())
 	c = openTest(t, dir)
-	expectSearch(t, c, a, "INBOX", "保留的正文词", []imap.UID{9})
+	expectSearch(t, c, a, "INBOX", "保留的正文词", []mail.LocalID{9})
 
 	// A new UIDVALIDITY replaces the old summaries and their body text.
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{{UID: 9, Validity: 12, Subject: "新版本"}}}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{{UID: 9, Validity: 12, Subject: "新版本"}}}, true))
 	expectSearch(t, c, a, "INBOX", "保留的正文词", nil)
 	expectSearch(t, c, a, "INBOX", "更新后的主题", nil)
-	expectSearch(t, c, a, "INBOX", "新版本", []imap.UID{9})
-	must(t, c.PutBody(ctx, a, "INBOX", mc.Summary{UID: 9, Validity: 12, Subject: "新版本"}, rawMail(t, "新版本正文")))
-	expectSearch(t, c, a, "INBOX", "新版本正文", []imap.UID{9})
+	expectSearch(t, c, a, "INBOX", "新版本", []mail.LocalID{9})
+	must(t, c.PutBody(ctx, a, "INBOX", mail.Summary{UID: 9, Validity: 12, Subject: "新版本"}, rawMail(t, "新版本正文")))
+	expectSearch(t, c, a, "INBOX", "新版本正文", []mail.LocalID{9})
 	expectSearch(t, c, a, "INBOX", "保留的正文词", nil)
 
 	must(t, c.StorePage(ctx, a, "INBOX", Page{}, true))

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -35,7 +37,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	defer func() { db.Close() }()
 	c.IDs = db
 	events := make(chan mailsync.Event, 32)
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	worker := mailsync.New(mailsync.Options{Client: func() mc.Client { return c }, Cache: func() *mailcache.Cache { return db }, Config: cfg, Events: func(e mailsync.Event) { events <- e }})
 	defer worker.Stop()
 	wait := func(folder string) {
@@ -59,7 +61,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	}
 	worker.StartAll()
 	wait("INBOX")
-	load := func(folder string, n int) []mc.Summary {
+	load := func(folder string, n int) []mail.Summary {
 		t.Helper()
 		p, e := db.LoadFolder(ctx, ac, folder)
 		if e != nil || len(p.Items) != n {
@@ -149,7 +151,7 @@ func TestGmailIMAPRequiresBothCapabilityAndAllMail(t *testing.T) {
 			}
 			defer s.Close()
 			fs, err := s.Folders(t.Context())
-			if err != nil || mc.SharedViews(fs) || s.GmailSource("INBOX") != "" {
+			if err != nil || mail.SharedViews(fs) || s.GmailSource("INBOX") != "" {
 				t.Fatal(fs, err)
 			}
 			p, err := s.ListPage(t.Context(), "INBOX", 0, 100)
@@ -240,7 +242,7 @@ func TestGmailIMAPSentOutsideRecentWindow(t *testing.T) {
 			t.Fatal(all, err)
 		}
 		for _, item := range sent.Items {
-			if !slices.ContainsFunc(all.Items, func(s mc.Summary) bool { return s.RemoteID == item.RemoteID && s.UID == item.UID }) {
+			if !slices.ContainsFunc(all.Items, func(s mail.Summary) bool { return s.RemoteID == item.RemoteID && s.UID == item.UID }) {
 				t.Fatal("sent message missing from All Mail")
 			}
 		}

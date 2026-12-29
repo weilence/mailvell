@@ -8,7 +8,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 )
 
 func (v *View) welcome() {
@@ -76,7 +77,7 @@ func avatarInitial(name string) string {
 
 type detailField struct{ label, value string }
 
-func headerFields(r mc.Summary) []detailField {
+func headerFields(r mail.Summary) []detailField {
 	h := r.Headers
 	replyTo := r.ReplyTo
 	if replyTo == r.From {
@@ -88,7 +89,7 @@ func headerFields(r mc.Summary) []detailField {
 		{"重新投递发件人", h.ResentFrom}, {"重新投递发送者", h.ResentSender}, {"重新投递收件人", h.ResentTo},
 	} {
 		if field.value != "" {
-			fields = append(fields, detailField{field.label, mc.AddressDisplay(field.value, true)})
+			fields = append(fields, detailField{field.label, codec.AddressDisplay(field.value, true)})
 		}
 	}
 	for _, field := range []detailField{
@@ -112,8 +113,8 @@ func markLabel(seen bool) string {
 	return "标为已读"
 }
 
-func (v *View) labelMenu(menu *ui.Menu, b *Mailbox, r mc.Summary) {
-	if v.actions.SetLabel == nil || !slices.ContainsFunc(b.Folders, func(f mc.Folder) bool { return f.Label }) {
+func (v *View) labelMenu(menu *ui.Menu, b *Mailbox, r mail.Summary) {
+	if v.actions.SetLabel == nil || !slices.ContainsFunc(b.Folders, func(f mail.Folder) bool { return f.Label }) {
 		return
 	}
 	k := b.Key(r)
@@ -134,7 +135,7 @@ func (v *View) labelMenu(menu *ui.Menu, b *Mailbox, r mc.Summary) {
 }
 
 func canMove(b *Mailbox) bool {
-	return slices.ContainsFunc(b.Folders, func(f mc.Folder) bool {
+	return slices.ContainsFunc(b.Folders, func(f mail.Folder) bool {
 		return f.Selectable && f.Name != b.Folder && !f.NoMove
 	})
 }

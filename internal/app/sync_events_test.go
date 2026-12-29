@@ -7,20 +7,22 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
-	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	defer a.stopSync()
-	first := mc.Summary{UID: 2, Validity: 1, Subject: "最新一封"}
+	first := mail.Summary{UID: 2, Validity: 1, Subject: "最新一封"}
 	a.Box.Set(&view.Mailbox{
 		Account: ac, Folder: "INBOX", More: true,
-		Folders: []mc.Folder{{Name: "INBOX", Selectable: true}},
-		Items:   []mc.Summary{first},
+		Folders: []mail.Folder{{Name: "INBOX", Selectable: true}},
+		Items:   []mail.Summary{first},
 	})
 	tt := ui.NewTester(a.view, 1200, 750)
 	a.handleSyncEvent(mailsync.FolderErrorEvent{
@@ -36,7 +38,7 @@ func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
 	if _, ok := tt.Find("重试加载"); !ok {
 		t.Fatal("a failed older page should offer a retry", tt.Texts())
 	}
-	older := []mc.Summary{first, {UID: 1, Validity: 1, Subject: "更早的一封"}}
+	older := []mail.Summary{first, {UID: 1, Validity: 1, Subject: "更早的一封"}}
 	a.handleSyncEvent(mailsync.FolderUpdateEvent{
 		Account: ac, Folder: "INBOX", Items: older, More: true, LoadMore: true,
 	})
@@ -67,10 +69,10 @@ func TestLoadMoreFailureShowsRetryAndClearsOnSuccess(t *testing.T) {
 }
 
 func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
-	ac := mc.Account{ID: "test"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "test"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	defer a.stopSync()
-	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{
 		{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true},
 	}})
 	tt := ui.NewTester(a.view, 1200, 750)
@@ -97,18 +99,18 @@ func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
 }
 
 func TestUnreadBadgesDuringRefresh(t *testing.T) {
-	ac := mc.Account{ID: "test", Name: "测试账户"}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	ac := account.Account{ID: "test", Name: "测试账户"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	defer a.stopSync()
 	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
-	a.applyFolders(ac, []mc.Folder{
+	a.applyFolders(ac, []mail.Folder{
 		{Name: "INBOX", Selectable: true, CountKnown: true, Unseen: 37},
 		{Name: "Archive", Selectable: true, CountKnown: true, Unseen: 42},
 	})
 	tt := ui.NewTester(a.view, 1200, 750)
 	defer tt.Close()
 	a.RefreshRequest.Set(1)
-	incoming := []mc.Folder{{Name: "Archive", Selectable: true}, {Name: "INBOX", Selectable: true}}
+	incoming := []mail.Folder{{Name: "Archive", Selectable: true}, {Name: "INBOX", Selectable: true}}
 	a.handleSyncEvent(mailsync.FoldersEvent{Account: ac, Folders: incoming})
 	tt.Frame()
 	if !tt.HasExactText("37") || !tt.HasExactText("42") || !tt.HasExactText("正在刷新邮件…") || incoming[0].CountKnown {
@@ -119,7 +121,7 @@ func TestUnreadBadgesDuringRefresh(t *testing.T) {
 	if !tt.HasExactText("37") || tt.HasExactText("42") {
 		t.Fatal("partial count update", tt.Texts())
 	}
-	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1, Items: []mc.Summary{{UID: 1, Subject: "新邮件"}}})
+	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1, Items: []mail.Summary{{UID: 1, Subject: "新邮件"}}})
 	tt.Frame()
 	tt.Advance(time.Second)
 	if tt.HasExactText("37") || !tt.HasExactText("1") || tt.HasExactText("正在刷新邮件…") {

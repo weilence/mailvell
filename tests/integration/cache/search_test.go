@@ -4,27 +4,28 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func rawMail(t *testing.T, body string) []byte {
 	t.Helper()
-	raw, _, err := mc.BuildMessage(mc.Identity{Email: "sender@example.org"}, mc.Draft{To: "b@example.org", Body: body})
+	raw, _, err := codec.BuildMessage(account.Identity{Email: "sender@example.org"}, mail.Draft{To: "b@example.org", Body: body})
 	must(t, err)
 	return raw
 }
 
-func searchUIDs(items []mc.Summary) []imap.UID {
-	out := []imap.UID{}
+func searchUIDs(items []mail.Summary) []mail.LocalID {
+	out := []mail.LocalID{}
 	for _, s := range items {
 		out = append(out, s.UID)
 	}
 	return out
 }
 
-func expectSearch(t *testing.T, c *mailcache.Cache, a mc.Account, folder, query string, want []imap.UID) mailcache.SearchResult {
+func expectSearch(t *testing.T, c *mailcache.Cache, a account.Account, folder, query string, want []mail.LocalID) mailcache.SearchResult {
 	t.Helper()
 	got, err := c.Search(t.Context(), a, folder, query, mailcache.SearchLimit)
 	must(t, err)
@@ -37,9 +38,9 @@ func expectSearch(t *testing.T, c *mailcache.Cache, a mc.Account, folder, query 
 func TestSearchSummaryBodyUnicodeAndWildcards(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
-	base := func(uid uint32, subject string) mc.Summary {
-		return mc.Summary{UID: imap.UID(uid), Validity: 7, Subject: subject}
+	a := account.Account{ID: "a", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
+	base := func(uid uint32, subject string) mail.Summary {
+		return mail.Summary{UID: mail.LocalID(uid), Validity: 7, Subject: subject}
 	}
 	s1 := base(1, "季度计划")
 	s1.From = "Alice <alice@example.org>"
@@ -52,7 +53,7 @@ func TestSearchSummaryBodyUnicodeAndWildcards(t *testing.T) {
 	s5 := base(5, "折扣 1000 元")
 	s6 := base(6, "网页邮件")
 	htmlRaw := []byte("From: sender@example.org\r\nTo: b@example.org\r\nSubject: 网页邮件\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body><p>网页正文 <b>UniqueHtmlWord</b></p><script>隐藏脚本词</script></body></html>")
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mc.Summary{s6, s5, s4, s3, s2, s1}}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s6, s5, s4, s3, s2, s1}}, true))
 	must(t, c.PutBody(ctx, a, "INBOX", s1, rawMail(t, "第一封正文的独特词")))
 	must(t, c.PutBody(ctx, a, "INBOX", s2, rawMail(t, "正文里的雪豹 Needle 标记")))
 	must(t, c.PutBody(ctx, a, "INBOX", s4, rawMail(t, "其他正文")))
@@ -60,32 +61,32 @@ func TestSearchSummaryBodyUnicodeAndWildcards(t *testing.T) {
 
 	for _, tc := range []struct {
 		query string
-		want  []imap.UID
+		want  []mail.LocalID
 	}{
-		{"季度", []imap.UID{1}},
-		{"ALICE@EXAMPLE.ORG", []imap.UID{1}},
-		{"bob@example", []imap.UID{1}},
-		{"CAROL", []imap.UID{1}},
-		{"雪豹", []imap.UID{2}},
-		{"needle", []imap.UID{2}},
-		{"第一封正文", []imap.UID{1}},
-		{"über", []imap.UID{4}},
-		{"ÄPFEL", []imap.UID{4}},
-		{"ÉLODIE", []imap.UID{4}},
-		{"网页正文", []imap.UID{6}},
-		{"uniquehtmlword", []imap.UID{6}},
-		{"隐藏脚本词", []imap.UID{}},
-		{"100%", []imap.UID{2}},
-		{"%", []imap.UID{2}},
-		{"_", []imap.UID{2}},
-		{`\`, []imap.UID{2}},
-		{"未缓存正文", []imap.UID{3}},
-		{"未缓存正文词", []imap.UID{}},
-		{"不存在于缓存", []imap.UID{}},
-		{"  季度   计划  ", []imap.UID{}},
-		{"  季度 计划  ", []imap.UID{}},
-		{"  季度计划  ", []imap.UID{1}},
-		{"\x1f", []imap.UID{}},
+		{"季度", []mail.LocalID{1}},
+		{"ALICE@EXAMPLE.ORG", []mail.LocalID{1}},
+		{"bob@example", []mail.LocalID{1}},
+		{"CAROL", []mail.LocalID{1}},
+		{"雪豹", []mail.LocalID{2}},
+		{"needle", []mail.LocalID{2}},
+		{"第一封正文", []mail.LocalID{1}},
+		{"über", []mail.LocalID{4}},
+		{"ÄPFEL", []mail.LocalID{4}},
+		{"ÉLODIE", []mail.LocalID{4}},
+		{"网页正文", []mail.LocalID{6}},
+		{"uniquehtmlword", []mail.LocalID{6}},
+		{"隐藏脚本词", []mail.LocalID{}},
+		{"100%", []mail.LocalID{2}},
+		{"%", []mail.LocalID{2}},
+		{"_", []mail.LocalID{2}},
+		{`\`, []mail.LocalID{2}},
+		{"未缓存正文", []mail.LocalID{3}},
+		{"未缓存正文词", []mail.LocalID{}},
+		{"不存在于缓存", []mail.LocalID{}},
+		{"  季度   计划  ", []mail.LocalID{}},
+		{"  季度 计划  ", []mail.LocalID{}},
+		{"  季度计划  ", []mail.LocalID{1}},
+		{"\x1f", []mail.LocalID{}},
 	} {
 		got := expectSearch(t, c, a, "INBOX", tc.query, tc.want)
 		if got.Cached != 6 {
@@ -100,14 +101,14 @@ func TestSearchSummaryBodyUnicodeAndWildcards(t *testing.T) {
 func TestSearchAcrossOldPagesOrderLimitAndBody(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a"}
-	all := []mc.Summary{}
+	a := account.Account{ID: "a"}
+	all := []mail.Summary{}
 	for uid := 105; uid >= 1; uid-- {
 		subject := "枢纽 共同词"
 		if uid > 5 {
 			subject = "普通邮件 枢纽"
 		}
-		all = append(all, mc.Summary{UID: imap.UID(uid), Validity: 3, Subject: subject})
+		all = append(all, mail.Summary{UID: mail.LocalID(uid), Validity: 3, Subject: subject})
 	}
 	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: all[:100], More: true}, true))
 	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: all[100:], More: false}, false))
@@ -118,13 +119,13 @@ func TestSearchAcrossOldPagesOrderLimitAndBody(t *testing.T) {
 		t.Fatalf("top page: %d items, first %v last %v more %v", len(page.Items), page.Items[0].UID, page.Items[len(page.Items)-1].UID, page.More)
 	}
 	// UIDs 1-5 are cached but outside the loaded top page.
-	if got := expectSearch(t, c, a, "INBOX", "共同词", []imap.UID{5, 4, 3, 2, 1}); got.Cached != 105 || got.Truncated {
+	if got := expectSearch(t, c, a, "INBOX", "共同词", []mail.LocalID{5, 4, 3, 2, 1}); got.Cached != 105 || got.Truncated {
 		t.Fatalf("old page search: %+v", got)
 	}
 
 	limited, err := c.Search(ctx, a, "INBOX", "枢纽", 3)
 	must(t, err)
-	if ids := searchUIDs(limited.Items); !slices.Equal(ids, []imap.UID{105, 104, 103}) || limited.Total != 105 || limited.Cached != 105 || !limited.Truncated {
+	if ids := searchUIDs(limited.Items); !slices.Equal(ids, []mail.LocalID{105, 104, 103}) || limited.Total != 105 || limited.Cached != 105 || !limited.Truncated {
 		t.Fatalf("limited search: %v total=%d truncated=%v", ids, limited.Total, limited.Truncated)
 	}
 	full, err := c.Search(ctx, a, "INBOX", "枢纽", mailcache.SearchLimit)
@@ -141,7 +142,7 @@ func TestSearchAcrossOldPagesOrderLimitAndBody(t *testing.T) {
 
 	old := all[104]
 	must(t, c.PutBody(ctx, a, "INBOX", old, rawMail(t, "古老页面的正文标记")))
-	if got := expectSearch(t, c, a, "INBOX", "古老页面", []imap.UID{1}); got.Cached != 105 || !got.Items[0].Cached {
+	if got := expectSearch(t, c, a, "INBOX", "古老页面", []mail.LocalID{1}); got.Cached != 105 || !got.Items[0].Cached {
 		t.Fatalf("old page body search: %+v", got)
 	}
 	if got := expectSearch(t, c, a, "INBOX", "   ", nil); got.Cached != 105 {

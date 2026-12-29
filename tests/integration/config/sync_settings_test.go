@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 )
@@ -14,9 +15,9 @@ import (
 func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 	secrets := testutil.Secrets{}
 	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
-	ac := mailcore.Account{ID: "a", Name: "主邮箱", Email: "user@example.org", Incoming: mailcore.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}, Outgoing: mailcore.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"}}
-	id := mailcore.Identity{ID: "alias", AccountID: "a", Email: "alias@example.org", Outgoing: mailcore.Endpoint{Host: "smtp.example.org", Port: "465", Username: "alias", Security: "TLS"}}
-	cfg := mailcore.Config{Accounts: []mailcore.Account{ac}, Identities: []mailcore.Identity{id}}
+	ac := account.Account{ID: "a", Name: "主邮箱", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}, Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"}}
+	id := account.Identity{ID: "alias", AccountID: "a", Email: "alias@example.org", Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "alias", Security: "TLS"}}
+	cfg := mailcore.Config{Accounts: []account.Account{ac}, Identities: []account.Identity{id}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +129,8 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 func TestConcurrentAccountAndSyncSettingsSavesPreserveBoth(t *testing.T) {
 	secrets := testutil.Secrets{}
 	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
-	ac := mailcore.Account{ID: "a", Name: "旧名称", Email: "user@example.org", Incoming: mailcore.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}, Outgoing: mailcore.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"}}
-	cfg := mailcore.Config{Accounts: []mailcore.Account{ac}}
+	ac := account.Account{ID: "a", Name: "旧名称", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}, Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"}}
+	cfg := mailcore.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

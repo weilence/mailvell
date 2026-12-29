@@ -8,72 +8,16 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/account"
 )
-
-type Preset struct {
-	Browser            mailauth.Provider
-	BrowserOnly        bool
-	Provider, Hint     string
-	Incoming, Outgoing Endpoint
-	ServerSaves        bool
-}
-
-// LookupPreset is offline. Match whole domains only, never infer a
-// credential destination from an arbitrary address or an MX record.
-func LookupPreset(address string) (Preset, bool) {
-	address = strings.TrimSpace(address)
-	if validateEmail(address) != nil {
-		return Preset{}, false
-	}
-	at := strings.LastIndexByte(address, '@')
-	domain := strings.ToLower(address[at+1:])
-	email := address[:at+1] + domain
-	p := Preset{Incoming: Endpoint{Port: "993", Security: "TLS", Username: email}, Outgoing: Endpoint{Port: "465", Security: "TLS", Username: email}}
-	host := domain
-	switch domain {
-	case "163.com", "126.com", "yeah.net":
-		p.Provider = "网易邮箱"
-		p.Hint = "在网易邮箱网页版的设置中开启 IMAP/SMTP 服务，并生成客户端授权码。"
-	case "qq.com":
-		p.Provider = "QQ 邮箱"
-		p.Hint = "在 QQ 邮箱网页版的账户与安全设置中开启 IMAP/SMTP 服务，使用生成的授权码。"
-	case "outlook.com", "hotmail.com", "live.com", "msn.com":
-		oauth, err := OAuthPreset(mailauth.Outlook, email)
-		oauth.Hint = "请使用 Outlook.com 登录，并在网页版设置中开启 IMAP。"
-		return oauth, err == nil
-	case "gmail.com", "googlemail.com":
-		p.Browser = mailauth.Google
-		p.Provider = "Gmail"
-		host = "gmail.com"
-		p.ServerSaves = true
-		p.Hint = "选择 IMAP + SMTP 后也可填写应用专用密码。"
-	case "icloud.com", "me.com", "mac.com":
-		p.Provider = "iCloud 邮箱"
-		host = "mail.me.com"
-		p.Incoming.Username = email[:at]
-		p.Outgoing.Port = "587"
-		p.Outgoing.Security = "STARTTLS"
-		p.Hint = "请在 Apple 账户的登录与安全性设置中生成 App 专用密码。"
-	case "yahoo.com":
-		p.Provider = "Yahoo Mail"
-		host = "mail.yahoo.com"
-		p.Hint = "请在 Yahoo 账户安全设置中生成应用专用密码。"
-	default:
-		return Preset{}, false
-	}
-	p.Incoming.Host = "imap." + host
-	p.Outgoing.Host = "smtp." + host
-	return p, true
-}
 
 // LOGIN can succeed even when the provider denies mailbox access.
 // EXAMINE opens the inbox read-only without fetching any messages.
-func (c Client) VerifyPreset(ctx context.Context, p Preset, secret string) error {
+func (c Client) VerifyPreset(ctx context.Context, p account.Preset, secret string) error {
 	return c.verifyMailbox(ctx, p, login{secret: secret})
 }
 
-func (c Client) verifyMailbox(ctx context.Context, p Preset, auth login) error {
+func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth login) error {
 	if err := p.Incoming.Validate(); err != nil {
 		return err
 	}
@@ -107,8 +51,8 @@ func (c Client) verifyMailbox(ctx context.Context, p Preset, auth login) error {
 
 // AddPreset writes both keys before publishing either record. The two
 // credentials can subsequently be rotated independently.
-func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret string, verify func(context.Context, Preset, string) error) (Config, error) {
-	p, ok := LookupPreset(address)
+func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret string, verify func(context.Context, account.Preset, string) error) (Config, error) {
+	p, ok := account.LookupPreset(address)
 	if !ok {
 		return cfg, errors.New("未识别邮箱，请手动设置")
 	}
@@ -130,5 +74,5 @@ func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret 
 	if err := ctx.Err(); err != nil {
 		return cfg, err
 	}
-	return s.PutAccount(cfg, Account{Email: email, Name: strings.TrimSpace(name), Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: p.ServerSaves}, secret, secret)
+	return s.PutAccount(cfg, account.Account{Email: email, Name: strings.TrimSpace(name), Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: p.ServerSaves}, secret, secret)
 }

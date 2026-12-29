@@ -6,18 +6,20 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // Prefetch uses EXAMINE + BODY.PEEK on the existing read-only session.
 // An unseen message must stay unseen until the user actually opens it.
-func (s *Session) Prefetch(ctx context.Context, folder string, items []Summary, save func(Summary, []byte) error) error {
+func (s *Session) Prefetch(ctx context.Context, folder string, items []mail.Summary, save func(mail.Summary, []byte) error) error {
 	return s.PrefetchWithYield(ctx, folder, items, save, nil)
 }
 
 // PrefetchWithYield fetches items until completion, cancellation, or yield
 // reports that higher-priority work is ready. Yielding leaves the session
 // open so the caller can resume the remaining items later.
-func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []Summary, save func(Summary, []byte) error, yield func() bool) error {
+func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []mail.Summary, save func(mail.Summary, []byte) error, yield func() bool) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -29,7 +31,7 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 		runCtx = context.Background()
 	}
 	return s.run(runCtx, func() error {
-		source, _ := items[0].source(folder)
+		source, _ := items[0].Source(folder)
 		sel, err := s.examineLocked(source)
 		if err != nil {
 			return err
@@ -41,7 +43,7 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 			if err = ctx.Err(); err != nil {
 				return err
 			}
-			name, ref := item.source(folder)
+			name, ref := item.Source(folder)
 			if name != source || ref.UID == 0 || ref.Validity == 0 || ref.Validity != sel.UIDValidity {
 				return errors.New("mailbox changed during prefetch")
 			}
@@ -57,7 +59,7 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 	})
 }
 
-func (c Client) Prefetch(ctx context.Context, a Account, folder string, items []Summary, save func(Summary, []byte) error) error {
+func (c Client) Prefetch(ctx context.Context, a account.Account, folder string, items []mail.Summary, save func(mail.Summary, []byte) error) error {
 	if len(items) == 0 {
 		return nil
 	}

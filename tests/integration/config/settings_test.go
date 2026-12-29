@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
 )
@@ -26,30 +27,30 @@ func (s *countingSecrets) Delete(id string) error {
 	return s.Secrets.Delete(id)
 }
 
-func testAccount() mailcore.Account {
-	return mailcore.Account{
+func testAccount() account.Account {
+	return account.Account{
 		Name:     "工作邮箱",
 		Email:    "me@example.org",
-		Incoming: mailcore.Endpoint{Host: "imap.example.org", Port: "993", Username: "me@example.org", Security: "TLS"},
-		Outgoing: mailcore.Endpoint{Host: "smtp.example.org", Port: "465", Username: "me@example.org", Security: "TLS"},
+		Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "me@example.org", Security: "TLS"},
+		Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "me@example.org", Security: "TLS"},
 	}
 }
 
 func TestLegacyAccountConfigUsesCacheDefaults(t *testing.T) {
 	type legacyAccount struct {
 		ID, Name, Email                string
-		Incoming, Outgoing             mailcore.Endpoint
+		Incoming, Outgoing             account.Endpoint
 		IMAPCredential, SMTPCredential string
 		SentFolder                     string
 		ServerSaves                    bool
 	}
 	legacy := struct {
 		Accounts   []legacyAccount
-		Identities []mailcore.Identity
+		Identities []account.Identity
 	}{Accounts: []legacyAccount{{
 		ID: "old", Name: "旧邮箱", Email: "old@example.org",
-		Incoming: mailcore.Endpoint{Host: "imap.example.org", Port: "993", Username: "old@example.org", Security: "TLS"},
-		Outgoing: mailcore.Endpoint{Host: "smtp.example.org", Port: "465", Username: "old@example.org", Security: "TLS"},
+		Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "old@example.org", Security: "TLS"},
+		Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "old@example.org", Security: "TLS"},
 	}}}
 	data, err := json.Marshal(legacy)
 	if err != nil {
@@ -106,7 +107,7 @@ func TestPutAccountCacheSettingsPreserveCredentials(t *testing.T) {
 	}
 	stored := cfg.Accounts[0]
 	imapCredential, smtpCredential := stored.IMAPCredential, stored.SMTPCredential
-	imapKey, smtpKey := mailcore.AccountSecret(stored.ID), mailcore.IdentitySecret(stored.ID)
+	imapKey, smtpKey := account.AccountSecret(stored.ID), account.IdentitySecret(stored.ID)
 	if sec.writes != 2 || sec.Secrets[imapKey] != "imap-code" || sec.Secrets[smtpKey] != "smtp-code" {
 		t.Fatalf("setup credentials: %+v writes=%d secrets=%v", stored, sec.writes, sec.Secrets)
 	}
@@ -116,7 +117,7 @@ func TestPutAccountCacheSettingsPreserveCredentials(t *testing.T) {
 		value := days
 		updated := stored
 		updated.OfflineDays = &value
-		for _, limit := range mailcore.CacheLimitOptions() {
+		for _, limit := range account.CacheLimitOptions() {
 			updated.CacheLimit = limit
 			cfg, err = st.PutAccount(cfg, updated, "", "")
 			if err != nil {

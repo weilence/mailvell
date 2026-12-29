@@ -7,25 +7,26 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 type FolderBranch struct{ Scope, ID string }
 
-var roleLabels = map[mc.FolderRole]string{
-	mc.RoleInbox: "收件箱", mc.RoleStarred: "已加星标", mc.RoleImportant: "重要邮件",
-	mc.RoleSent: "已发送", mc.RoleDrafts: "草稿箱", mc.RoleArchive: "归档",
-	mc.RoleAll: "所有邮件", mc.RoleJunk: "垃圾邮件", mc.RoleTrash: "已删除",
+var roleLabels = map[mail.FolderRole]string{
+	mail.RoleInbox: "收件箱", mail.RoleStarred: "已加星标", mail.RoleImportant: "重要邮件",
+	mail.RoleSent: "已发送", mail.RoleDrafts: "草稿箱", mail.RoleArchive: "归档",
+	mail.RoleAll: "所有邮件", mail.RoleJunk: "垃圾邮件", mail.RoleTrash: "已删除",
 }
 
-func FolderName(f mc.Folder) string {
+func FolderName(f mail.Folder) string {
 	return cmp.Or(roleLabels[f.DisplayRole()], f.Display, f.Name)
 }
 
 // Keep translated siblings distinct. In flat menus show the full path,
 // including non-selectable parents, but always dispatch the remote ID.
-func siblingLabels(fs []mc.Folder) map[string]string {
+func siblingLabels(fs []mail.Folder) map[string]string {
 	type sibling struct{ parent, label string }
 	counts := map[sibling]int{}
 	labels := map[string]string{}
@@ -46,7 +47,7 @@ func siblingLabels(fs []mc.Folder) map[string]string {
 	return labels
 }
 
-func FolderLabels(fs []mc.Folder) map[string]string {
+func FolderLabels(fs []mail.Folder) map[string]string {
 	labels := siblingLabels(fs)
 	parents := make(map[string]string, len(fs))
 	for _, f := range fs {
@@ -68,18 +69,18 @@ func FolderLabels(fs []mc.Folder) map[string]string {
 
 // Message pages, selection and unread counters change independently of
 // the tree. Only changes to the directory structure replace its controls.
-func sameFolderTree(a, b []mc.Folder) bool {
-	return slices.EqualFunc(a, b, func(x, y mc.Folder) bool {
+func sameFolderTree(a, b []mail.Folder) bool {
+	return slices.EqualFunc(a, b, func(x, y mail.Folder) bool {
 		x.Unseen, y.Unseen = 0, 0
 		x.CountKnown, y.CountKnown = false, false
 		return x == y
 	})
 }
 
-func (v *View) sidebarFolders(ac mc.Account, current func() bool) {
-	fallback := []mc.Folder{{Name: "INBOX", Selectable: true}}
-	folders := ui.NewMemoFunc(func() []mc.Folder {
-		var fs []mc.Folder
+func (v *View) sidebarFolders(ac account.Account, current func() bool) {
+	fallback := []mail.Folder{{Name: "INBOX", Selectable: true}}
+	folders := ui.NewMemoFunc(func() []mail.Folder {
+		var fs []mail.Folder
 		if current() {
 			fs = v.state.Box.Get().Folders
 		} else if v.actions.Folders != nil {
@@ -90,14 +91,14 @@ func (v *View) sidebarFolders(ac mc.Account, current func() bool) {
 			return fallback
 		}
 		return fs
-	}, slices.Equal[[]mc.Folder])
+	}, slices.Equal[[]mail.Folder])
 	selected := ui.NewMemo(func() string {
 		if current() {
 			return v.state.Box.Get().Folder
 		}
 		return ""
 	})
-	ui.DynamicOnFunc(folders.Get, func(fs []mc.Folder) {
+	ui.DynamicOnFunc(folders.Get, func(fs []mail.Folder) {
 		index := make(map[string]int, len(fs))
 		for i, f := range fs {
 			index[f.Name] = i
@@ -114,9 +115,9 @@ func (v *View) sidebarFolders(ac mc.Account, current func() bool) {
 	}, sameFolderTree)
 }
 
-func (v *View) folderTree(ac mc.Account, fs []mc.Folder, selected func() string, unseen func(string) uint32) {
+func (v *View) folderTree(ac account.Account, fs []mail.Folder, selected func() string, unseen func(string) uint32) {
 	scope := mailcache.Scope(ac)
-	children := map[string][]mc.Folder{}
+	children := map[string][]mail.Folder{}
 	hasChildren := make(map[string]bool)
 	for _, f := range fs {
 		hasChildren[f.ParentID] = true

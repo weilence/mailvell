@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -25,13 +26,13 @@ func hasTextPart(tt *ui.Tester, part string) bool {
 	return strings.Contains(strings.Join(tt.Texts(), "\n"), part)
 }
 
-func searchFolders() []mc.Folder {
-	return []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}
+func searchFolders() []mail.Folder {
+	return []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Archive", Selectable: true}, {Name: "Trash", Selectable: true}}
 }
 
-func searchTestApp(t *testing.T, ac mc.Account, folders []mc.Folder, disk *mailcache.Cache) *app {
+func searchTestApp(t *testing.T, ac account.Account, folders []mail.Folder, disk *mailcache.Cache) *app {
 	t.Helper()
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{ac}})
+	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []account.Account{ac}})
 	a.disk = disk
 	a.directories[ac.ID] = folders
 	page, err := disk.Load(t.Context(), ac, "INBOX", 0, 100)
@@ -68,17 +69,17 @@ func TestSearchThroughViewOffline(t *testing.T) {
 	}()
 	t.Cleanup(func() { ln.Close() })
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	ac := mc.Account{ID: "local", Name: "Local", Email: "user@example.org",
-		Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "local", Name: "Local", Email: "user@example.org",
+		Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	folders := searchFolders()
 	disk, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	all := []mc.Summary{}
+	all := []mail.Summary{}
 	for uid := 102; uid >= 1; uid-- {
-		s := mc.Summary{UID: imap.UID(uid), Validity: 7, Subject: fmt.Sprintf("周报 %03d", uid),
+		s := mail.Summary{UID: mail.LocalID(uid), Validity: 7, Subject: fmt.Sprintf("周报 %03d", uid),
 			From: "sender@example.org", To: "user@example.org", Date: now.Add(-time.Duration(102-uid) * time.Hour), Seen: uid == 102}
 		switch uid {
 		case 2:
@@ -105,8 +106,8 @@ func TestSearchThroughViewOffline(t *testing.T) {
 	if err = disk.PutBody(ctx, ac, "INBOX", all[101], rawPlainMessage("旧页 Beta 正文", "离线可读的古老正文 UniqueBodyWord")); err != nil {
 		t.Fatal(err)
 	}
-	archive := mc.Summary{UID: 55, Validity: 9, Subject: "归档目标", From: "archivist@example.org", To: "user@example.org"}
-	if err = disk.StorePage(ctx, ac, "Archive", mailcache.Page{Folders: folders, Items: []mc.Summary{archive}}, true); err != nil {
+	archive := mail.Summary{UID: 55, Validity: 9, Subject: "归档目标", From: "archivist@example.org", To: "user@example.org"}
+	if err = disk.StorePage(ctx, ac, "Archive", mailcache.Page{Folders: folders, Items: []mail.Summary{archive}}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -279,13 +280,13 @@ func TestSearchThroughViewOffline(t *testing.T) {
 
 func TestSearchAsyncOrderingAndFallbackStates(t *testing.T) {
 	ctx := t.Context()
-	ac := mc.Account{ID: "local", Email: "user@example.org", Incoming: mc.Endpoint{Host: "127.0.0.1", Port: "1", Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "127.0.0.1", Port: "1", Username: "user", Security: "TLS"}}
 	folders := searchFolders()
 	disk, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := []mc.Summary{
+	items := []mail.Summary{
 		{UID: 3, Validity: 4, Subject: "Alpha 最新", From: "Alice <alice@example.org>", To: "user@example.org"},
 		{UID: 2, Validity: 4, Subject: "Beta 中间", From: "Bob <bob@example.org>", To: "user@example.org"},
 		{UID: 1, Validity: 4, Subject: "Alpha 旧", From: "Alice <alice@example.org>", To: "user@example.org"},
@@ -299,7 +300,7 @@ func TestSearchAsyncOrderingAndFallbackStates(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	finished := make(chan struct{}, 1)
-	a.searchCache = func(ctx context.Context, ac mc.Account, folder, query string, limit int) (mailcache.SearchResult, error) {
+	a.searchCache = func(ctx context.Context, ac account.Account, folder, query string, limit int) (mailcache.SearchResult, error) {
 		if query == "a" {
 			started <- struct{}{}
 			<-release
@@ -351,7 +352,7 @@ func TestSearchAsyncOrderingAndFallbackStates(t *testing.T) {
 	waitUI(t, tt, "clear alpha query", func() bool { return a.Search.Peek() == nil && tt.HasText("Beta 中间") })
 
 	// A database failure falls back to the loaded summaries and says so.
-	a.searchCache = func(context.Context, mc.Account, string, string, int) (mailcache.SearchResult, error) {
+	a.searchCache = func(context.Context, account.Account, string, string, int) (mailcache.SearchResult, error) {
 		return mailcache.SearchResult{}, errors.New("sqlite 测试故障")
 	}
 	if err := tt.Click("搜索已缓存邮件"); err != nil {
@@ -382,7 +383,7 @@ func TestSearchAsyncOrderingAndFallbackStates(t *testing.T) {
 	betaStarted := make(chan struct{}, 1)
 	betaRelease := make(chan struct{})
 	betaFinished := make(chan struct{}, 1)
-	a.searchCache = func(ctx context.Context, ac mc.Account, folder, query string, limit int) (mailcache.SearchResult, error) {
+	a.searchCache = func(ctx context.Context, ac account.Account, folder, query string, limit int) (mailcache.SearchResult, error) {
 		if query == "beta" {
 			betaStarted <- struct{}{}
 			<-betaRelease
@@ -426,13 +427,13 @@ func TestSearchAsyncOrderingAndFallbackStates(t *testing.T) {
 
 func TestSearchResultMutationsOffline(t *testing.T) {
 	ctx := t.Context()
-	ac := mc.Account{ID: "local", Email: "user@example.org", Incoming: mc.Endpoint{Host: "127.0.0.1", Port: "1", Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "127.0.0.1", Port: "1", Username: "user", Security: "TLS"}}
 	folders := searchFolders()
 	disk, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := []mc.Summary{
+	items := []mail.Summary{
 		{UID: 5, Validity: 7, Subject: "Project 报表", From: "a@example.org", To: "user@example.org", Seen: true},
 		{UID: 4, Validity: 7, Subject: "Second 报表", From: "b@example.org", To: "user@example.org", Seen: true},
 		{UID: 3, Validity: 7, Subject: "Third 报表", From: "c@example.org", To: "user@example.org"},
@@ -447,7 +448,7 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{ac}})
+	a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []account.Account{ac}})
 	h := installTestWindows(t, a)
 	a.disk = disk
 	a.directories[ac.ID] = folders
@@ -477,7 +478,7 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 		if sv == nil || sv.Loading || len(sv.Items) != 4 || sv.Total != 4 || sv.Cached != 5 {
 			return false
 		}
-		for i, uid := range []imap.UID{5, 4, 3, 2} {
+		for i, uid := range []mail.LocalID{5, 4, 3, 2} {
 			if sv.Items[i].UID != uid {
 				return false
 			}
@@ -614,7 +615,7 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 	})
 
 	want := []struct {
-		uid    imap.UID
+		uid    mail.LocalID
 		action string
 		target string
 	}{
@@ -665,14 +666,14 @@ func TestSearchUncachedBodyUsesOnDemandRead(t *testing.T) {
 	}()
 	t.Cleanup(func() { ln.Close() })
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	ac := mc.Account{ID: "local", Email: "user@example.org", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	folders := searchFolders()
 	disk, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	summary := mc.Summary{UID: 7, Validity: 3, Subject: "NoBody 独特主题", From: "a@example.org", To: "user@example.org"}
-	if err = disk.StorePage(ctx, ac, "INBOX", mailcache.Page{Folders: folders, Items: []mc.Summary{summary}}, true); err != nil {
+	summary := mail.Summary{UID: 7, Validity: 3, Subject: "NoBody 独特主题", From: "a@example.org", To: "user@example.org"}
+	if err = disk.StorePage(ctx, ac, "INBOX", mailcache.Page{Folders: folders, Items: []mail.Summary{summary}}, true); err != nil {
 		t.Fatal(err)
 	}
 	a := searchTestApp(t, ac, folders, disk)
@@ -710,10 +711,10 @@ func TestSearchUncachedBodyUsesOnDemandRead(t *testing.T) {
 }
 
 func TestSearchFallbackWithoutCache(t *testing.T) {
-	ac := mc.Account{ID: "local", Email: "user@example.org", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}}
-	folders := []mc.Folder{{Name: "INBOX", Selectable: true}}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
-	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: folders, Items: []mc.Summary{
+	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}}
+	folders := []mail.Folder{{Name: "INBOX", Selectable: true}}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: folders, Items: []mail.Summary{
 		{UID: 2, Validity: 1, Subject: "Alpha 计划", From: "Alice <alice@example.org>", To: "user@example.org", Cc: "team@example.org", Preview: "正文摘要专用词"},
 		{UID: 1, Validity: 1, Subject: "Beta 备忘", From: "bob@example.org", To: "user@example.org"},
 	}})
@@ -758,21 +759,21 @@ func TestSearchFallbackWithoutCache(t *testing.T) {
 }
 
 func TestSearchTruncationNotice(t *testing.T) {
-	ac := mc.Account{ID: "local", Email: "user@example.org", Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}}
-	folders := []mc.Folder{{Name: "INBOX", Selectable: true}}
+	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}}
+	folders := []mail.Folder{{Name: "INBOX", Selectable: true}}
 	disk, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}})
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 	a.disk = disk
 	a.directories[ac.ID] = folders
 	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: folders})
 	defer closeOfflineApp(a)
-	a.searchCache = func(_ context.Context, _ mc.Account, _, _ string, limit int) (mailcache.SearchResult, error) {
-		items := make([]mc.Summary, 0, limit)
+	a.searchCache = func(_ context.Context, _ account.Account, _, _ string, limit int) (mailcache.SearchResult, error) {
+		items := make([]mail.Summary, 0, limit)
 		for i := 0; i < limit; i++ {
-			items = append(items, mc.Summary{UID: imap.UID(500 - i), Validity: 1, Subject: fmt.Sprintf("命中 %03d", 500-i), From: "a@example.org", To: "user@example.org"})
+			items = append(items, mail.Summary{UID: mail.LocalID(500 - i), Validity: 1, Subject: fmt.Sprintf("命中 %03d", 500-i), From: "a@example.org", To: "user@example.org"})
 		}
 		return mailcache.SearchResult{Items: items, Total: 500, Cached: 1000, Truncated: true}, nil
 	}

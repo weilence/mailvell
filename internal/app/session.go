@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -58,7 +58,7 @@ func (a *app) prepareSession() {
 			continue
 		}
 		folders := a.directories[ac.ID]
-		if saved.Folder == "" || saved.Folder != "INBOX" && !slices.ContainsFunc(folders, func(f mc.Folder) bool { return f.Name == saved.Folder && f.Selectable }) {
+		if saved.Folder == "" || saved.Folder != "INBOX" && !slices.ContainsFunc(folders, func(f mail.Folder) bool { return f.Name == saved.Folder && f.Selectable }) {
 			a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Folders: folders})
 			continue
 		}
@@ -86,7 +86,7 @@ func (a *app) restoreReading(host *ui.Context, finish func()) {
 	a.warmReads.Go(func() {
 		defer cancel()
 		page, err := disk.LoadFolder(ctx, b.Account, b.Folder)
-		var body *mc.Message
+		var body *mail.Message
 		if err == nil {
 			b.Items, b.More = page.Items, page.More
 			if i := b.Find(selected); selected.Validity != 0 && selected.UID != 0 && i >= 0 && b.Items[i].Cached {

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -29,7 +31,7 @@ type Operation struct {
 	AccountID  string
 	Folder     string
 	Validity   uint32
-	UID        mc.LocalID
+	UID        mail.LocalID
 	Action     string
 	Target     string
 	Failed     bool
@@ -38,14 +40,14 @@ type Operation struct {
 
 // EnqueueOperation stores the intent and applies it to the cache in one
 // transaction. Seen targets "true" or "false"; move targets a folder name.
-func (c *Cache) EnqueueOperation(ctx context.Context, a mc.Account, folder string, s mc.Summary, action, target string) (Operation, error) {
+func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder string, s mail.Summary, action, target string) (Operation, error) {
 	op := Operation{Scope: Scope(a), AccountID: a.ID, Folder: folder, Validity: s.Validity, UID: s.UID, Action: action, Target: target}
 	if folder == "" || s.Validity == 0 || s.UID == 0 {
 		return Operation{}, errors.New("操作缺少邮件所在的文件夹、UIDVALIDITY 或 UID")
 	}
 	switch action {
 	case ActionAddLabel, ActionRemoveLabel:
-		if a.Protocol() == mc.IMAP || target == "" || strings.ContainsAny(target, " \r\n\t") {
+		if a.Protocol() == account.IMAP || target == "" || strings.ContainsAny(target, " \r\n\t") {
 			return Operation{}, mc.ErrInvalidTarget
 		}
 	case ActionSeen:
@@ -112,7 +114,7 @@ func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
 		_, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, folder, op.Validity, op.UID)
 		return err
 	}
-	var s mc.Summary
+	var s mail.Summary
 	if err = json.Unmarshal(data, &s); err != nil {
 		return err
 	}
@@ -157,7 +159,7 @@ func scanOperation(scan func(...any) error) (Operation, error) {
 	var uid uint32
 	var failed bool
 	err := scan(&op.Seq, &op.Scope, &op.AccountID, &op.Folder, &op.Validity, &uid, &op.Action, &op.Target, &failed, &op.Reason, &op.IMAPRemote)
-	op.UID = mc.LocalID(uid)
+	op.UID = mail.LocalID(uid)
 	op.Failed = failed
 	return op, err
 }
@@ -253,7 +255,7 @@ func (c *Cache) AbandonFailed(ctx context.Context) error {
 // ReapplyQueue overlays every queued intent of an account on its cached page.
 // A refresh may briefly bring back stale flags or a moved message; applying
 // this before reading the page keeps the optimistic state authoritative.
-func (c *Cache) ReapplyQueue(ctx context.Context, a mc.Account) error {
+func (c *Cache) ReapplyQueue(ctx context.Context, a account.Account) error {
 	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason,COALESCE(remote,'')
  FROM operations LEFT JOIN gmail_imap_operations USING(seq) WHERE scope=? ORDER BY seq`, Scope(a))
 	if err != nil {

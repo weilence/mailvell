@@ -5,9 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
@@ -17,14 +18,14 @@ func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cache.Close()
-	api := mc.Account{ID: "same", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "first"}}
+	api := account.Account{ID: "same", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: account.Gmail, ID: "first"}}
 	standard := api
-	standard.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: mc.IMAP, ID: "second"}
-	standard.Incoming = mc.Endpoint{Host: "imap.gmail.com", Port: "993", Username: api.Email, Security: "TLS"}
-	store := func(ac mc.Account, subject string) {
+	standard.Grant = mailauth.Grant{Provider: mailauth.Google, Protocol: account.IMAP, ID: "second"}
+	standard.Incoming = account.Endpoint{Host: "imap.gmail.com", Port: "993", Username: api.Email, Security: "TLS"}
+	store := func(ac account.Account, subject string) {
 		t.Helper()
-		p := mailcache.Page{Validity: 1, Items: []mc.Summary{{UID: 1, Validity: 1, Subject: subject}}}
-		if ac.Protocol() == mc.Gmail {
+		p := mailcache.Page{Validity: 1, Items: []mail.Summary{{UID: 1, Validity: 1, Subject: subject}}}
+		if ac.Protocol() == account.Gmail {
 			p.Cursor = "1"
 			p.Items[0].RemoteID = "a1"
 			p.Items[0].Labels = "INBOX"
@@ -39,10 +40,10 @@ func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 	}
 	store(standard, "imap")
 	api.Grant.ID = "third"
-	for _, ac := range []mc.Account{api, standard} {
+	for _, ac := range []account.Account{api, standard} {
 		p, err := cache.LoadFolder(ctx, ac, "INBOX")
 		want := "api"
-		if ac.Protocol() == mc.IMAP {
+		if ac.Protocol() == account.IMAP {
 			want = "imap"
 		}
 		if err != nil || len(p.Items) != 1 || p.Items[0].Subject != want {
@@ -58,18 +59,18 @@ func TestSwitchRequiresEmptyMailboxQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cache.Close()
-	a := mc.Account{ID: "one", Email: "test@example.org"}
+	a := account.Account{ID: "one", Email: "test@example.org"}
 	check := func(blocked bool) {
 		t.Helper()
 		if got, err := cache.HasPendingWork(ctx, a); err != nil || got != blocked {
 			t.Fatalf("pending=%v want=%v err=%v", got, blocked, err)
 		}
-		if got, err := cache.HasPendingWork(ctx, mc.Account{ID: "two"}); err != nil || got {
+		if got, err := cache.HasPendingWork(ctx, account.Account{ID: "two"}); err != nil || got {
 			t.Fatal("unexpected pending work on another account", err)
 		}
 	}
 	check(false)
-	op, err := cache.EnqueueOperation(ctx, a, "INBOX", mc.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
+	op, err := cache.EnqueueOperation(ctx, a, "INBOX", mail.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -69,7 +69,7 @@ func (a *app) runNextCacheSave() {
 	}
 	disk := a.disk
 	prevDays := ac.OfflineWindow()
-	var boxAccount mc.Account
+	var boxAccount account.Account
 	var boxFolder string
 	if cur := a.Box.Peek(); cur != nil && cur.Account.ID != "" {
 		boxAccount, boxFolder = cur.Account, cur.Folder

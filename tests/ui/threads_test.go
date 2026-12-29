@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
@@ -122,9 +124,9 @@ func TestCachedThreadGroupsOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := mc.Account{ID: "test", Email: "local@example.org"}
+	ac := account.Account{ID: "test", Email: "local@example.org"}
 	const subject = "Re: Release planning"
-	items := []mc.Summary{
+	items := []mail.Summary{
 		{UID: 3, Validity: 1, Subject: subject, From: "A <list@example.org>", MessageID: "latest@example.org", Parent: "missing-root@example.org", Seen: true},
 		{UID: 2, Validity: 1, Subject: subject, From: "B <list@example.org>", MessageID: "unrelated@example.org", Parent: "different-root@example.org", Seen: true},
 		{UID: 1, Validity: 1, Subject: subject, From: "C <list@example.org>", MessageID: "earlier@example.org", Parent: "missing-root@example.org", Seen: true},

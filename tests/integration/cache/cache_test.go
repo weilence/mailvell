@@ -9,7 +9,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -33,11 +35,11 @@ func must(t *testing.T, err error) {
 func TestReopenAndIsolation(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	a := mc.Account{ID: "a", Incoming: mc.Endpoint{Host: "imap.example.org", Username: "user"}}
+	a := account.Account{ID: "a", Incoming: account.Endpoint{Host: "imap.example.org", Username: "user"}}
 	c := openTest(t, dir)
-	s := mc.Summary{UID: 9, Validity: 11, Subject: "季度计划"}
-	p := mailcache.Page{Folders: []mc.Folder{{Name: "INBOX"}, {Name: "测试"}}, Items: []mc.Summary{s}}
-	raw, _, err := mc.BuildMessage(mc.Identity{Email: "a@example.org"}, mc.Draft{To: "b@example.org", Body: "正文", Attachments: []mc.Attachment{{Name: "文档.txt", Data: []byte("data")}}})
+	s := mail.Summary{UID: 9, Validity: 11, Subject: "季度计划"}
+	p := mailcache.Page{Folders: []mail.Folder{{Name: "INBOX"}, {Name: "测试"}}, Items: []mail.Summary{s}}
+	raw, _, err := codec.BuildMessage(account.Identity{Email: "a@example.org"}, mail.Draft{To: "b@example.org", Body: "正文", Attachments: []mail.Attachment{{Name: "文档.txt", Data: []byte("data")}}})
 	must(t, err)
 	must(t, c.StorePage(ctx, a, "INBOX", p, true))
 	must(t, c.PutBody(ctx, a, "INBOX", s, raw))
@@ -55,7 +57,7 @@ func TestReopenAndIsolation(t *testing.T) {
 	if !bytes.Equal(got, raw) {
 		t.Fatal("changed raw message")
 	}
-	m, err := mc.DecodeMessage(s, got)
+	m, err := codec.DecodeMessage(s, got)
 	must(t, err)
 	if m.Body != "正文" || len(m.Attachments) != 1 || string(m.Attachments[0].Data) != "data" {
 		t.Fatal("MIME round trip")
@@ -103,9 +105,9 @@ func TestReopenAndIsolation(t *testing.T) {
 func TestPaginationAndQuota(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a"}
-	first := mailcache.Page{Items: []mc.Summary{{UID: 4, Validity: 1}, {UID: 3, Validity: 1}}, More: true}
-	last := mailcache.Page{Items: []mc.Summary{{UID: 2, Validity: 1}, {UID: 1, Validity: 1}}}
+	a := account.Account{ID: "a"}
+	first := mailcache.Page{Items: []mail.Summary{{UID: 4, Validity: 1}, {UID: 3, Validity: 1}}, More: true}
+	last := mailcache.Page{Items: []mail.Summary{{UID: 2, Validity: 1}, {UID: 1, Validity: 1}}}
 	must(t, c.StorePage(ctx, a, "INBOX", first, true))
 	must(t, c.StorePage(ctx, a, "INBOX", last, false))
 	must(t, c.StorePage(ctx, a, "INBOX", first, true))
@@ -139,10 +141,10 @@ func TestPaginationAndQuota(t *testing.T) {
 func TestCachedPreviewAndAttachmentFlag(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a"}
-	s := mc.Summary{UID: 7, Validity: 3, Subject: "项目"}
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mc.Summary{s}}, true))
-	raw, _, err := mc.BuildMessage(mc.Identity{Email: "a@example.org"}, mc.Draft{To: "b@example.org", Body: "第一行\n\n第二行", Attachments: []mc.Attachment{{Name: "报告.txt", Data: []byte("data")}}})
+	a := account.Account{ID: "a"}
+	s := mail.Summary{UID: 7, Validity: 3, Subject: "项目"}
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s}}, true))
+	raw, _, err := codec.BuildMessage(account.Identity{Email: "a@example.org"}, mail.Draft{To: "b@example.org", Body: "第一行\n\n第二行", Attachments: []mail.Attachment{{Name: "报告.txt", Data: []byte("data")}}})
 	must(t, err)
 	must(t, c.PutBody(ctx, a, "INBOX", s, raw))
 	page, err := c.Load(ctx, a, "INBOX", 0, 10)
@@ -152,7 +154,7 @@ func TestCachedPreviewAndAttachmentFlag(t *testing.T) {
 	}
 	// Refreshing summaries or flags keeps the cached preview and marker.
 	s.Seen = true
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mc.Summary{s}}, true))
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Items: []mail.Summary{s}}, true))
 	must(t, c.Update(ctx, a, "INBOX", s, false))
 	page, err = c.Load(ctx, a, "INBOX", 0, 10)
 	must(t, err)
@@ -172,30 +174,30 @@ func TestCachedPreviewAndAttachmentFlag(t *testing.T) {
 func TestIncrementalCacheSync(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a"}
-	s1 := mc.Summary{UID: 10, Validity: 4, Subject: "ten"}
-	s2 := mc.Summary{UID: 11, Validity: 4, Subject: "eleven"}
-	s3 := mc.Summary{UID: 12, Validity: 4, Subject: "twelve"}
-	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Folders: []mc.Folder{{Name: "INBOX"}}, Items: []mc.Summary{s3, s2, s1}, More: true}, true))
-	raw, _, err := mc.BuildMessage(mc.Identity{Email: "a@example.org"}, mc.Draft{To: "b@example.org", Body: "保留的正文\n\n第二段"})
+	a := account.Account{ID: "a"}
+	s1 := mail.Summary{UID: 10, Validity: 4, Subject: "ten"}
+	s2 := mail.Summary{UID: 11, Validity: 4, Subject: "eleven"}
+	s3 := mail.Summary{UID: 12, Validity: 4, Subject: "twelve"}
+	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{Folders: []mail.Folder{{Name: "INBOX"}}, Items: []mail.Summary{s3, s2, s1}, More: true}, true))
+	raw, _, err := codec.BuildMessage(account.Identity{Email: "a@example.org"}, mail.Draft{To: "b@example.org", Body: "保留的正文\n\n第二段"})
 	must(t, err)
 	must(t, c.PutBody(ctx, a, "INBOX", s2, raw))
 
 	state, ok, err := c.State(ctx, a, "INBOX")
 	must(t, err)
-	if !ok || state.Validity != 4 || !slices.Equal(state.UIDs, []imap.UID{10, 11, 12}) {
+	if !ok || state.Validity != 4 || !slices.Equal(state.UIDs, []mail.LocalID{10, 11, 12}) {
 		t.Fatalf("wrong cached state: %+v %v", state, ok)
 	}
 	if _, ok, err = c.State(ctx, a, "Archive"); err != nil || ok {
 		t.Fatal("unknown folder reported cached state", ok, err)
 	}
 
-	s4 := mc.Summary{UID: 13, Validity: 4, Subject: "thirteen"}
+	s4 := mail.Summary{UID: 13, Validity: 4, Subject: "thirteen"}
 	changes := mc.SyncChanges{
 		Validity: 4,
-		Added:    []mc.Summary{s4},
-		Existing: map[imap.UID]bool{11: true, 12: false},
-		Removed:  []imap.UID{10},
+		Added:    []mail.Summary{s4},
+		Existing: map[mail.LocalID]bool{11: true, 12: false},
+		Removed:  []mail.LocalID{10},
 		More:     false,
 	}
 	must(t, c.ApplySync(ctx, a, "INBOX", changes))
@@ -216,7 +218,7 @@ func TestIncrementalCacheSync(t *testing.T) {
 
 	// Saving folders must not disturb cached pages, and State reflects the
 	// applied delta.
-	must(t, c.SaveFolders(ctx, a, []mc.Folder{{Name: "INBOX"}, {Name: "Archive"}}))
+	must(t, c.SaveFolders(ctx, a, []mail.Folder{{Name: "INBOX"}, {Name: "Archive"}}))
 	folders, err := c.Folders(ctx, a)
 	must(t, err)
 	if len(folders) != 2 {
@@ -224,13 +226,13 @@ func TestIncrementalCacheSync(t *testing.T) {
 	}
 	state, ok, err = c.State(ctx, a, "INBOX")
 	must(t, err)
-	if !ok || !slices.Equal(state.UIDs, []imap.UID{11, 12, 13}) {
+	if !ok || !slices.Equal(state.UIDs, []mail.LocalID{11, 12, 13}) {
 		t.Fatalf("state after sync: %+v", state)
 	}
 	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Full: true}); err == nil {
 		t.Fatal("full resync applied incrementally")
 	}
-	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Added: []mc.Summary{{UID: 14, Validity: 5}}}); err == nil {
+	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 4, Added: []mail.Summary{{UID: 14, Validity: 5}}}); err == nil {
 		t.Fatal("stale validity accepted")
 	}
 }
@@ -238,48 +240,48 @@ func TestIncrementalCacheSync(t *testing.T) {
 func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	a := mc.Account{ID: "a"}
-	s1 := mc.Summary{UID: 10, Validity: 4, Subject: "ten"}
-	s2 := mc.Summary{UID: 11, Validity: 4, Subject: "eleven"}
+	a := account.Account{ID: "a"}
+	s1 := mail.Summary{UID: 10, Validity: 4, Subject: "ten"}
+	s2 := mail.Summary{UID: 11, Validity: 4, Subject: "eleven"}
 	must(t, c.StorePage(ctx, a, "INBOX", mailcache.Page{
-		Items: []mc.Summary{s2, s1}, More: true,
+		Items: []mail.Summary{s2, s1}, More: true,
 		Validity: 4, UIDNext: 12, HighestModSeq: 50,
 	}, true))
 	state, ok, err := c.State(ctx, a, "INBOX")
 	must(t, err)
 	if !ok || state.Validity != 4 || state.UIDNext != 12 || state.HighestModSeq != 50 ||
-		!slices.Equal(state.UIDs, []imap.UID{10, 11}) {
+		!slices.Equal(state.UIDs, []mail.LocalID{10, 11}) {
 		t.Fatalf("initial sync baseline: %+v ok=%v", state, ok)
 	}
 	// A failed merge must leave both messages and the modseq/UIDNEXT baseline
 	// untouched. The caller can retry from the last complete pass.
 	if err = c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{
 		Validity: 99, UIDNext: 30, HighestModSeq: 999,
-		Added: []mc.Summary{{UID: 12, Validity: 99}},
+		Added: []mail.Summary{{UID: 12, Validity: 99}},
 	}); err == nil {
 		t.Fatal("stale UIDVALIDITY accepted")
 	}
 	state, ok, err = c.State(ctx, a, "INBOX")
 	must(t, err)
 	if !ok || state.Validity != 4 || state.UIDNext != 12 || state.HighestModSeq != 50 ||
-		!slices.Equal(state.UIDs, []imap.UID{10, 11}) {
+		!slices.Equal(state.UIDs, []mail.LocalID{10, 11}) {
 		t.Fatalf("baseline changed after failed merge: %+v", state)
 	}
 	must(t, c.ApplySync(ctx, a, "INBOX", mc.SyncChanges{
 		Validity: 4, UIDNext: 13, HighestModSeq: 55,
-		Added:    []mc.Summary{{UID: 12, Validity: 4, Subject: "twelve"}},
-		Existing: map[imap.UID]bool{11: true},
-		Removed:  []imap.UID{10},
+		Added:    []mail.Summary{{UID: 12, Validity: 4, Subject: "twelve"}},
+		Existing: map[mail.LocalID]bool{11: true},
+		Removed:  []mail.LocalID{10},
 	}))
 	state, ok, err = c.State(ctx, a, "INBOX")
 	must(t, err)
 	if !ok || state.UIDNext != 13 || state.HighestModSeq != 55 ||
-		!slices.Equal(state.UIDs, []imap.UID{11, 12}) {
+		!slices.Equal(state.UIDs, []mail.LocalID{11, 12}) {
 		t.Fatalf("baseline after successful merge: %+v", state)
 	}
 
 	// An empty mailbox with a recorded UIDVALIDITY is still incremental state.
-	empty := mc.Account{ID: "empty"}
+	empty := account.Account{ID: "empty"}
 	must(t, c.StorePage(ctx, empty, "INBOX", mailcache.Page{Validity: 9, UIDNext: 1, HighestModSeq: 7}, true))
 	state, ok, err = c.State(ctx, empty, "INBOX")
 	must(t, err)
@@ -288,7 +290,7 @@ func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
 	}
 	must(t, c.ApplySync(ctx, empty, "INBOX", mc.SyncChanges{
 		Validity: 9, UIDNext: 2, HighestModSeq: 8,
-		Added: []mc.Summary{{UID: 1, Validity: 9, Subject: "first"}},
+		Added: []mail.Summary{{UID: 1, Validity: 9, Subject: "first"}},
 	}))
 	page, err := c.Load(ctx, empty, "INBOX", 0, 10)
 	must(t, err)
@@ -300,13 +302,13 @@ func TestSyncBaselinePersistenceAndEmptyMailbox(t *testing.T) {
 func TestAccountSentReopen(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
-	a := mc.Account{ID: "a", Email: "user@example.org", Outgoing: mc.Endpoint{Host: "smtp.example.org"}}
+	a := account.Account{ID: "a", Email: "user@example.org", Outgoing: account.Endpoint{Host: "smtp.example.org"}}
 	c := openTest(t, dir)
 	id, err := c.QueueSent(ctx, a, a.DefaultSender(), []byte("pending"))
 	must(t, err)
 	must(t, c.Close())
 	c = openTest(t, dir)
-	jobs, err := c.PendingSent(ctx, mc.Config{Accounts: []mc.Account{a}})
+	jobs, err := c.PendingSent(ctx, mc.Config{Accounts: []account.Account{a}})
 	must(t, err)
 	if len(jobs) != 1 || jobs[0].ID != id || jobs[0].Identity != a.DefaultSender() {
 		t.Fatal("account sender not restored")

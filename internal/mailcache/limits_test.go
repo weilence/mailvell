@@ -12,12 +12,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/emersion/go-imap/v2"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 )
 
-func quotaAccount(id string) mc.Account {
-	return mc.Account{ID: id, Incoming: mc.Endpoint{Host: "imap.example.org", Port: "993", Username: id + "@example.org", Security: "TLS"}}
+func quotaAccount(id string) account.Account {
+	return account.Account{ID: id, Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: id + "@example.org", Security: "TLS"}}
 }
 
 func objectSize(t *testing.T, c *Cache, raw []byte) int64 {
@@ -29,11 +30,11 @@ func objectSize(t *testing.T, c *Cache, raw []byte) int64 {
 	return size
 }
 
-func cachedFlags(t *testing.T, c *Cache, a mc.Account, folder string) map[uint32]mc.Summary {
+func cachedFlags(t *testing.T, c *Cache, a account.Account, folder string) map[uint32]mail.Summary {
 	t.Helper()
 	page, err := c.Load(t.Context(), a, folder, 0, 100)
 	must(t, err)
-	out := map[uint32]mc.Summary{}
+	out := map[uint32]mail.Summary{}
 	for _, s := range page.Items {
 		out[uint32(s.UID)] = s
 	}
@@ -51,14 +52,14 @@ func TestPerAccountLimitsEvictLeastRecentlyOpenedOnly(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
 	a, b := quotaAccount("a"), quotaAccount("b")
-	a1 := mc.Summary{UID: 1, Validity: 5, Subject: "甲旧邮件"}
-	a2 := mc.Summary{UID: 2, Validity: 5, Subject: "甲新邮件"}
-	b1 := mc.Summary{UID: 1, Validity: 5, Subject: "乙邮件"}
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{a2, a1}}, true))
-	must(t, c.StorePage(ctx, b, "INBOX", Page{Items: []mc.Summary{b1}}, true))
-	rawA1, _, err := mc.BuildMessage(mc.Identity{Email: "sender@example.org"}, mc.Draft{
+	a1 := mail.Summary{UID: 1, Validity: 5, Subject: "甲旧邮件"}
+	a2 := mail.Summary{UID: 2, Validity: 5, Subject: "甲新邮件"}
+	b1 := mail.Summary{UID: 1, Validity: 5, Subject: "乙邮件"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{a2, a1}}, true))
+	must(t, c.StorePage(ctx, b, "INBOX", Page{Items: []mail.Summary{b1}}, true))
+	rawA1, _, err := codec.BuildMessage(account.Identity{Email: "sender@example.org"}, mail.Draft{
 		To: "b@example.org", Subject: a1.Subject, Body: "甲的旧正文 UniqueOldBody",
-		Attachments: []mc.Attachment{{Name: "附件.txt", Data: []byte("attachment")}},
+		Attachments: []mail.Attachment{{Name: "附件.txt", Data: []byte("attachment")}},
 	})
 	must(t, err)
 	rawA2 := rawMail(t, "甲的新正文")
@@ -99,8 +100,8 @@ func TestPerAccountLimitsEvictLeastRecentlyOpenedOnly(t *testing.T) {
 	if flagsA[2].Subject != a2.Subject || flagsA[2].Preview != "甲的新正文" || flagsA[2].HasAttachments {
 		t.Fatalf("evicted message lost metadata: %+v", flagsA[2])
 	}
-	expectSearch(t, c, a, "INBOX", "甲的新正文", []imap.UID{2})
-	expectSearch(t, c, a, "INBOX", "甲旧邮件", []imap.UID{1})
+	expectSearch(t, c, a, "INBOX", "甲的新正文", []mail.LocalID{2})
+	expectSearch(t, c, a, "INBOX", "甲旧邮件", []mail.LocalID{1})
 	usedA, err = c.Usage(ctx, a)
 	must(t, err)
 	if usedA != sizeA1 {
@@ -139,10 +140,10 @@ func TestSharedBodyUsageAndReferenceRelease(t *testing.T) {
 	dir := t.TempDir()
 	c := openTest(t, dir)
 	a, b := quotaAccount("a"), quotaAccount("b")
-	sa := mc.Summary{UID: 1, Validity: 3, Subject: "共享甲"}
-	sb := mc.Summary{UID: 1, Validity: 3, Subject: "共享乙"}
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{sa}}, true))
-	must(t, c.StorePage(ctx, b, "INBOX", Page{Items: []mc.Summary{sb}}, true))
+	sa := mail.Summary{UID: 1, Validity: 3, Subject: "共享甲"}
+	sb := mail.Summary{UID: 1, Validity: 3, Subject: "共享乙"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{sa}}, true))
+	must(t, c.StorePage(ctx, b, "INBOX", Page{Items: []mail.Summary{sb}}, true))
 	raw := rawMail(t, "共享正文 SharedNeedle")
 	must(t, c.PutBody(ctx, a, "INBOX", sa, raw))
 	must(t, c.PutBody(ctx, b, "INBOX", sb, raw))
@@ -152,7 +153,7 @@ func TestSharedBodyUsageAndReferenceRelease(t *testing.T) {
 	if len(files) != 1 || objectCount(t, c) != 1 {
 		t.Fatalf("shared body not deduplicated: files=%v", files)
 	}
-	for name, ac := range map[string]mc.Account{"A": a, "B": b} {
+	for name, ac := range map[string]account.Account{"A": a, "B": b} {
 		used, err := c.Usage(ctx, ac)
 		must(t, err)
 		if used != size {
@@ -168,7 +169,7 @@ func TestSharedBodyUsageAndReferenceRelease(t *testing.T) {
 	if flagsA[1].Cached || flagsA[1].Preview != "共享正文 SharedNeedle" {
 		t.Fatalf("account A eviction wrong: %+v", flagsA[1])
 	}
-	expectSearch(t, c, a, "INBOX", "SharedNeedle", []imap.UID{1})
+	expectSearch(t, c, a, "INBOX", "SharedNeedle", []mail.LocalID{1})
 	usedA, err := c.Usage(ctx, a)
 	must(t, err)
 	if usedA != 0 {
@@ -202,14 +203,14 @@ func TestSharedBodyUsageAndReferenceRelease(t *testing.T) {
 	if flagsB[1].Cached || flagsB[1].Preview != "共享正文 SharedNeedle" {
 		t.Fatalf("account B eviction wrong: %+v", flagsB[1])
 	}
-	expectSearch(t, c, b, "INBOX", "SharedNeedle", []imap.UID{1})
+	expectSearch(t, c, b, "INBOX", "SharedNeedle", []mail.LocalID{1})
 	if objectCount(t, c) != 0 {
 		t.Fatal("unreferenced object row remained")
 	}
 	if _, err = os.Stat(files[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unreferenced file remained: %v", err)
 	}
-	for name, ac := range map[string]mc.Account{"A": a, "B": b} {
+	for name, ac := range map[string]account.Account{"A": a, "B": b} {
 		used, err := c.Usage(ctx, ac)
 		must(t, err)
 		if used != 0 {
@@ -222,9 +223,9 @@ func TestUsageCountsDistinctObjectsOncePerAccount(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
 	a := quotaAccount("a")
-	s1 := mc.Summary{UID: 1, Validity: 1, Subject: "同正文一"}
-	s2 := mc.Summary{UID: 2, Validity: 1, Subject: "同正文二"}
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s2, s1}}, true))
+	s1 := mail.Summary{UID: 1, Validity: 1, Subject: "同正文一"}
+	s2 := mail.Summary{UID: 2, Validity: 1, Subject: "同正文二"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{s2, s1}}, true))
 	raw := rawMail(t, "同一份正文")
 	must(t, c.PutBody(ctx, a, "INBOX", s1, raw))
 	must(t, c.PutBody(ctx, a, "INBOX", s2, raw))
@@ -255,9 +256,9 @@ func TestCacheLimitFallbackAndTrimAfterChange(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
 	a := quotaAccount("a")
-	s1 := mc.Summary{UID: 1, Validity: 2, Subject: "第一条"}
-	s2 := mc.Summary{UID: 2, Validity: 2, Subject: "第二条"}
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s2, s1}}, true))
+	s1 := mail.Summary{UID: 1, Validity: 2, Subject: "第一条"}
+	s2 := mail.Summary{UID: 2, Validity: 2, Subject: "第二条"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{s2, s1}}, true))
 	raw1, raw2 := rawMail(t, "第一条正文"), rawMail(t, "第二条正文")
 	must(t, c.PutBody(ctx, a, "INBOX", s1, raw1))
 	must(t, c.PutBody(ctx, a, "INBOX", s2, raw2))
@@ -268,8 +269,8 @@ func TestCacheLimitFallbackAndTrimAfterChange(t *testing.T) {
 		t.Fatalf("usage=%d want %d", used, size1+size2)
 	}
 	// Zero, negative and invalid limits fall back to the default 5 GiB.
-	if mc.DefaultCacheLimit != 5<<30 {
-		t.Fatalf("default cache limit=%d", mc.DefaultCacheLimit)
+	if account.DefaultCacheLimit != 5<<30 {
+		t.Fatalf("default cache limit=%d", account.DefaultCacheLimit)
 	}
 	for _, limit := range []int64{0, -1, -(1 << 40)} {
 		c.SetCacheLimit(a, limit)
@@ -302,10 +303,10 @@ func TestTrimRemovesOrphanedObjectsAfterReferenceRemoval(t *testing.T) {
 	dir := t.TempDir()
 	c := openTest(t, dir)
 	a, b := quotaAccount("a"), quotaAccount("b")
-	sa := mc.Summary{UID: 1, Validity: 4, Subject: "孤儿甲"}
-	sb := mc.Summary{UID: 1, Validity: 4, Subject: "孤儿乙"}
-	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{sa}}, true))
-	must(t, c.StorePage(ctx, b, "INBOX", Page{Items: []mc.Summary{sb}}, true))
+	sa := mail.Summary{UID: 1, Validity: 4, Subject: "孤儿甲"}
+	sb := mail.Summary{UID: 1, Validity: 4, Subject: "孤儿乙"}
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{sa}}, true))
+	must(t, c.StorePage(ctx, b, "INBOX", Page{Items: []mail.Summary{sb}}, true))
 	raw := rawMail(t, "孤儿正文 OrphanNeedle")
 	must(t, c.PutBody(ctx, a, "INBOX", sa, raw))
 	must(t, c.PutBody(ctx, b, "INBOX", sb, raw))
@@ -339,17 +340,17 @@ func TestTrimRemovesOrphanedObjectsAfterReferenceRemoval(t *testing.T) {
 func TestPerAccountQuotaConcurrentReadsWritesAndTrim(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
-	accounts := []mc.Account{quotaAccount("a"), quotaAccount("b")}
+	accounts := []account.Account{quotaAccount("a"), quotaAccount("b")}
 	type entry struct {
-		s   mc.Summary
+		s   mail.Summary
 		raw []byte
 	}
 	fixtures := map[string][]entry{}
 	for idx, ac := range accounts {
-		var items []mc.Summary
+		var items []mail.Summary
 		for i := 0; i < 4; i++ {
-			s := mc.Summary{UID: imap.UID(i + 1), Validity: 6, Subject: fmt.Sprintf("%s-%d", ac.ID, i)}
-			items = append([]mc.Summary{s}, items...)
+			s := mail.Summary{UID: mail.LocalID(i + 1), Validity: 6, Subject: fmt.Sprintf("%s-%d", ac.ID, i)}
+			items = append([]mail.Summary{s}, items...)
 			data := make([]byte, 8192)
 			rng := rand.New(rand.NewSource(int64(idx*10 + i + 1)))
 			if _, err := rng.Read(data); err != nil {

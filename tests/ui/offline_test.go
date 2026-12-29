@@ -10,6 +10,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
@@ -136,16 +138,16 @@ func (p *toggleIMAPProxy) handle(c net.Conn) {
 	<-done
 }
 
-func offlineAccount(proxy *toggleIMAPProxy) mc.Account {
+func offlineAccount(proxy *toggleIMAPProxy) account.Account {
 	host, port := proxy.address()
-	return mc.Account{ID: "local", Name: "Local", Email: "user@example.org",
-		Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	return account.Account{ID: "local", Name: "Local", Email: "user@example.org",
+		Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 }
 
-func inspectFolder(t *testing.T, roots *x509.CertPool, target, folder string) []mc.Summary {
+func inspectFolder(t *testing.T, roots *x509.CertPool, target, folder string) []mail.Summary {
 	t.Helper()
 	host, port, _ := net.SplitHostPort(target)
-	ac := mc.Account{ID: "inspect", Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
+	ac := account.Account{ID: "inspect", Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	client := loopbackClient(ac, roots)
 	items, err := client.List(t.Context(), ac, folder, 0, 100)
 	if err != nil {
@@ -154,16 +156,16 @@ func inspectFolder(t *testing.T, roots *x509.CertPool, target, folder string) []
 	return items
 }
 
-func findSummary(items []mc.Summary, subject string) (mc.Summary, bool) {
+func findSummary(items []mail.Summary, subject string) (mail.Summary, bool) {
 	for _, s := range items {
 		if s.Subject == subject {
 			return s, true
 		}
 	}
-	return mc.Summary{}, false
+	return mail.Summary{}, false
 }
 
-func loadFolder(t *testing.T, a *inboxSession, ac mc.Account, folder string) []mc.Summary {
+func loadFolder(t *testing.T, a *inboxSession, ac account.Account, folder string) []mail.Summary {
 	t.Helper()
 	page, err := a.disk.Load(t.Context(), ac, folder, 0, 100)
 	if err != nil {
@@ -556,7 +558,7 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = seed.EnqueueOperation(t.Context(), ac, "INBOX", mc.Summary{UID: actual.UID, Validity: actual.Validity + 1}, mailcache.ActionSeen, "true"); err != nil {
+	if _, err = seed.EnqueueOperation(t.Context(), ac, "INBOX", mail.Summary{UID: actual.UID, Validity: actual.Validity + 1}, mailcache.ActionSeen, "true"); err != nil {
 		t.Fatal(err)
 	}
 	seed.Close()
@@ -610,7 +612,7 @@ func TestQueueAccountChangeConflictThroughView(t *testing.T) {
 		frame := a.Snapshot()
 		return len(frame.Box.Items) == 0 && frame.QueuePending == 2 && lenQueue(t, a) == 2 && !frame.Locked
 	})
-	changed := mc.Config{Accounts: []mc.Account{ac}}
+	changed := mc.Config{Accounts: []account.Account{ac}}
 	changed.Accounts[0].Incoming.Username = "renamed-user"
 	a.UpdateConfig(changed)
 	uitest.Wait(t, tt, "changed login stops the old queue", func() bool {

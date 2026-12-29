@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestWriteAttachment(t *testing.T) {
 	dir := t.TempDir()
 	for i, name := range []string{"report.txt", "../report.txt", "..\\report.txt", "..", "bad:name"} {
-		if err := writeAttachment(dir, mc.Attachment{Name: name, Data: []byte{byte(i)}}); err != nil {
+		if err := writeAttachment(dir, mail.Attachment{Name: name, Data: []byte{byte(i)}}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -7,7 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 )
 
 // Limit both the number of retained MIME trees and their decoded payload.
@@ -25,7 +27,7 @@ type decodedKey struct {
 
 type decodedEntry struct {
 	key     decodedKey
-	message mc.Message
+	message mail.Message
 	size    int
 }
 
@@ -36,12 +38,12 @@ type decodedLRU struct {
 	size  int
 }
 
-func (l *decodedLRU) get(k decodedKey) (mc.Message, bool) {
+func (l *decodedLRU) get(k decodedKey) (mail.Message, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e := l.items[k]
 	if e == nil {
-		return mc.Message{}, false
+		return mail.Message{}, false
 	}
 	l.order.MoveToFront(e)
 	return e.Value.(decodedEntry).message, true
@@ -49,7 +51,7 @@ func (l *decodedLRU) get(k decodedKey) (mc.Message, bool) {
 
 // Keep only decoded content. The current summary and image authorization
 // are taken from the authoritative row on every open, including hits.
-func (l *decodedLRU) add(k decodedKey, m mc.Message) bool {
+func (l *decodedLRU) add(k decodedKey, m mail.Message) bool {
 	size := len(m.HTML) + len(m.Body)
 	for _, a := range m.Attachments {
 		size += len(a.Name) + cap(a.Data) + 64
@@ -60,7 +62,7 @@ func (l *decodedLRU) add(k decodedKey, m mc.Message) bool {
 	if size > maxDecodedEntry {
 		return false
 	}
-	m.Summary = mc.Summary{}
+	m.Summary = mail.Summary{}
 	m.RemoteImagesAllowed = false
 	m.Raw = nil
 	l.mu.Lock()
@@ -82,7 +84,7 @@ func (l *decodedLRU) add(k decodedKey, m mc.Message) bool {
 	return true
 }
 
-func copyDecoded(m mc.Message) mc.Message {
+func copyDecoded(m mail.Message) mail.Message {
 	m.Attachments = slices.Clone(m.Attachments)
 	for i := range m.Attachments {
 		m.Attachments[i].Data = bytes.Clone(m.Attachments[i].Data)
@@ -97,12 +99,12 @@ func copyDecoded(m mc.Message) mc.Message {
 	return m
 }
 
-func (c *Cache) Message(ctx context.Context, a mc.Account, folder string, s mc.Summary) (mc.Message, error) {
+func (c *Cache) Message(ctx context.Context, a account.Account, folder string, s mail.Summary) (mail.Message, error) {
 	c.files.Lock()
 	k, allowed, err := c.bodyRef(ctx, a, folder, s)
 	if err != nil {
 		c.files.Unlock()
-		return mc.Message{}, err
+		return mail.Message{}, err
 	}
 	msg, hit := c.decoded.get(k)
 	if hit {
@@ -113,11 +115,11 @@ func (c *Cache) Message(ctx context.Context, a mc.Account, folder string, s mc.S
 		raw, err := c.loadObject(ctx, k.hash)
 		c.files.Unlock()
 		if err != nil {
-			return mc.Message{}, err
+			return mail.Message{}, err
 		}
-		msg, err = mc.DecodeMessage(s, raw)
+		msg, err = codec.DecodeMessage(s, raw)
 		if err != nil {
-			return mc.Message{}, err
+			return mail.Message{}, err
 		}
 		if c.decoded.add(k, msg) {
 			msg = copyDecoded(msg)
@@ -132,7 +134,7 @@ func (c *Cache) Message(ctx context.Context, a mc.Account, folder string, s mc.S
 // WarmMessage reads an immutable object without taking the foreground file
 // lock, touching disk recency or repairing failures. Eviction may race us;
 // a later open always rechecks the row and content hash.
-func (c *Cache) WarmMessage(ctx context.Context, a mc.Account, folder string, s mc.Summary) {
+func (c *Cache) WarmMessage(ctx context.Context, a account.Account, folder string, s mail.Summary) {
 	if ctx.Err() != nil || !s.Cached || s.Size > maxDecodedEntry {
 		return
 	}
@@ -151,7 +153,7 @@ func (c *Cache) WarmMessage(ctx context.Context, a mc.Account, folder string, s 
 	if err != nil || ctx.Err() != nil || digest(raw) != k.hash {
 		return
 	}
-	m, err := mc.DecodeMessage(s, raw)
+	m, err := codec.DecodeMessage(s, raw)
 	if err == nil && ctx.Err() == nil {
 		c.decoded.add(k, m)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -13,28 +14,28 @@ import (
 // submission again. Keep the bytes outside the evictable message cache.
 type Pending struct {
 	ID       string
-	Account  mc.Account
-	Identity mc.Identity
+	Account  account.Account
+	Identity account.Identity
 }
 
 // HasPendingWork includes failed operations and sent copies awaiting archival.
-func (c *Cache) HasPendingWork(ctx context.Context, a mc.Account) (bool, error) {
+func (c *Cache) HasPendingWork(ctx context.Context, a account.Account) (bool, error) {
 	var pending bool
 	err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE account_id=?)
  OR EXISTS(SELECT 1 FROM pending_sent WHERE scope=?)`, a.ID, sentScope(a)).Scan(&pending)
 	return pending, err
 }
 
-func sentScope(a mc.Account) string {
+func sentScope(a account.Account) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(Scope(a)+"\x00"+a.Email)))
 }
 
 // SameSentMailbox applies the durable archive scope to session-only copies too.
-func SameSentMailbox(original, current mc.Account) bool {
+func SameSentMailbox(original, current account.Account) bool {
 	return sentScope(original) == sentScope(current)
 }
 
-func (c *Cache) QueueSent(ctx context.Context, a mc.Account, i mc.Identity, raw []byte) (string, error) {
+func (c *Cache) QueueSent(ctx context.Context, a account.Account, i account.Identity, raw []byte) (string, error) {
 	id := mc.NewID()
 	_, err := c.db.ExecContext(ctx, "INSERT INTO pending_sent VALUES(?,?,?,?,?)", id, sentScope(a), i.ID, time.Now().UnixNano(), raw)
 	if err != nil {
@@ -68,7 +69,7 @@ func (c *Cache) PendingSent(ctx context.Context, cfg mc.Config) ([]Pending, erro
 	}
 	return out, rows.Err()
 }
-func (c *Cache) SentBytes(ctx context.Context, id string, a mc.Account, i mc.Identity) ([]byte, error) {
+func (c *Cache) SentBytes(ctx context.Context, id string, a account.Account, i account.Identity) ([]byte, error) {
 	var raw []byte
 	err := c.db.QueryRowContext(ctx, "SELECT raw FROM pending_sent WHERE id=? AND scope=? AND identity_id=?", id, sentScope(a), i.ID).Scan(&raw)
 	return raw, err

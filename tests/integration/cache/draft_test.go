@@ -6,11 +6,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func sameAttachments(got, want []mc.Attachment) bool {
+func sameAttachments(got, want []mail.Attachment) bool {
 	if len(got) != len(want) {
 		return false
 	}
@@ -31,7 +31,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 		AccountID: "a", SenderID: "sender-a", AccountSignature: "account-sig-a", SenderSignature: "sender-sig-a",
 		Mode: "回复", InReplyTo: "<first@example.org>", References: "root@example.org parent@example.org", RemoteThread: "native", To: "friend@example.org", Cc: "team@example.org",
 		Bcc: "private@example.org", Subject: "第一份草稿", Body: "第一行\n第二行", Inline: true,
-		Attachments: []mc.Attachment{
+		Attachments: []mail.Attachment{
 			{Name: "报告.txt", Data: []byte{0, 1, 2, 255}},
 			{Name: "空.bin", Data: nil},
 		},
@@ -55,7 +55,7 @@ func TestDraftSaveReopenUpdateAttachmentsAndIsolation(t *testing.T) {
 	update := first
 	update.Subject = "第一份草稿（已更新）"
 	update.Body = "更新后的正文"
-	update.Attachments = []mc.Attachment{{Name: "新版.bin", Data: bytes.Repeat([]byte{7, 8, 9}, 100)}}
+	update.Attachments = []mail.Attachment{{Name: "新版.bin", Data: bytes.Repeat([]byte{7, 8, 9}, 100)}}
 	updated, err := c.SaveDraft(ctx, update)
 	must(t, err)
 	if updated.ID != first.ID || updated.Created != first.Created || updated.Updated < first.Updated {

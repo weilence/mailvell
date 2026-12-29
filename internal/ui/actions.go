@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
-	"github.com/egoist/mygo"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -16,15 +18,15 @@ type ReaderFactory func(mc.ImageProxySettings) (*mygo.WebView, error)
 type AccountSubmission struct {
 	RefreshOnly  bool
 	Provider     mailauth.Provider
-	Protocol     mc.Protocol
+	Protocol     account.Protocol
 	Editor       *AccountEditor
 	ID           string
 	Name         string
 	Email        string
 	SentFolder   string
 	ServerSaves  bool
-	Incoming     mc.Endpoint
-	Outgoing     mc.Endpoint
+	Incoming     account.Endpoint
+	Outgoing     account.Endpoint
 	IMAPPassword string
 	SMTPPassword string
 	PresetSecret string
@@ -41,7 +43,7 @@ type IdentitySubmission struct {
 	Email        string
 	SentFolder   string
 	ServerSaves  bool
-	Outgoing     mc.Endpoint
+	Outgoing     account.Endpoint
 	SMTPPassword string
 }
 
@@ -55,14 +57,14 @@ type Actions struct {
 	RetryQueue       func()
 	AbandonQueue     func()
 	RetryArchive     func()
-	SaveAttachment   func(mc.Attachment)
-	SaveAttachments  func([]mc.Attachment)
+	SaveAttachment   func(mail.Attachment)
+	SaveAttachments  func([]mail.Attachment)
 	CopyMIME         func(Key)
 	NewReaderView    ReaderFactory
 	SetImageSender   func(string, string, bool)
 	GrantImages      func(Key)
 	SaveImageProxy   func(mc.ImageProxySettings, *ui.Signal[string])
-	OpenFolder       func(mc.Account, string)
+	OpenFolder       func(account.Account, string)
 	OpenSettings     func()
 	OpenAccounts     func(string)
 	AddAccount       func()
@@ -79,8 +81,8 @@ type Actions struct {
 	ThreadSeen       func(Key)
 	SetLabel         func(Key, string, bool)
 	Move             func(k Key, dest, role string)
-	Respond          func(Key, *mc.Message, string)
-	Folders          func(accountID string) []mc.Folder
+	Respond          func(Key, *mail.Message, string)
+	Folders          func(accountID string) []mail.Folder
 
 	// Inline account and sender-identity editors.
 	CancelAuthorization func()
@@ -110,4 +112,4 @@ type Actions struct {
 }
 
 // ThreadLoader delivers individual messages without changing read flags.
-type ThreadLoader func(context.Context, []Key, func(Key, *mc.Message, error))
+type ThreadLoader func(context.Context, []Key, func(Key, *mail.Message, error))

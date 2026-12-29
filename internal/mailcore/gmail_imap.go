@@ -18,34 +18,20 @@ import (
 	"github.com/emersion/go-imap/responses"
 	"github.com/emersion/go-imap/utf7"
 	"github.com/emersion/go-imap/v2"
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 const gmailExt = "X-GM-EXT-1"
-
-// IMAPLocation is the real, read-only source of a projected message.
-// Local keys must never be sent as IMAP UIDs.
-type IMAPLocation struct {
-	Folder   string
-	Validity uint32
-	UID      LocalID
-	Views    []string
-}
-
-func (s Summary) source(folder string) (string, Summary) {
-	if p := s.IMAP; p != nil {
-		folder, s.Validity, s.UID = p.Folder, p.Validity, p.UID
-	}
-	return folder, s
-}
 
 // go-imap/v2 does not expose arbitrary FETCH items. Only the extension
 // reader uses v1, on a separate authenticated connection. The existing
 // v2 session owns IDLE, header/body fetching and all standard commands.
 type gmailReader struct {
 	client  Client
-	account Account
+	account acct.Account
 	conn    *legacy.Client
-	folders []Folder
+	folders []mail.Folder
 	listed  bool
 }
 
@@ -64,7 +50,7 @@ func (g *gmailReader) open(ctx context.Context, lifetime context.Context) error 
 	if err := ep.Validate(); err != nil {
 		return err
 	}
-	auth, err := g.client.credentials(ctx, g.account.Grant, ep, true, g.account.secretKey())
+	auth, err := g.client.credentials(ctx, g.account.Grant, ep, true, g.account.SecretKey())
 	if err != nil {
 		return err
 	}
@@ -135,64 +121,42 @@ func (g *gmailReader) search(key string, value any) ([]uint32, error) {
 
 // Resolve mutations in the requested IMAP mailbox, not the All Mail
 // mailbox. A removed label must never cause a MOVE on a different message.
-func (c Client) gmailTarget(ctx context.Context, a Account, folder string, s Summary) (Summary, error) {
+func (c Client) gmailTarget(ctx context.Context, a acct.Account, folder string, s mail.Summary) (mail.Summary, error) {
 	id, err := strconv.ParseUint(s.RemoteID, 10, 64)
 	if err != nil || id == 0 {
-		return Summary{}, permanent(ErrInvalidTarget)
+		return mail.Summary{}, permanent(ErrInvalidTarget)
 	}
 	g := gmailReader{client: c, account: a}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	if err = g.open(ctx, ctx); err != nil {
-		return Summary{}, err
+		return mail.Summary{}, err
 	}
 	defer g.close()
 	box, err := g.conn.Select(folder, true)
 	if err != nil {
-		return Summary{}, err
+		return mail.Summary{}, err
 	}
 	ids, err := g.search("X-GM-MSGID", wire.RawString(strconv.FormatUint(id, 10)))
 	if err != nil {
-		return Summary{}, err
+		return mail.Summary{}, err
 	}
 	if len(ids) == 0 {
-		return Summary{}, nil
+		return mail.Summary{}, nil
 	}
 	if len(ids) != 1 || ids[0] == 0 || box.UidValidity == 0 {
-		return Summary{}, permanent(ErrInvalidTarget)
+		return mail.Summary{}, permanent(ErrInvalidTarget)
 	}
-	return Summary{UID: LocalID(ids[0]), Validity: box.UidValidity}, nil
+	return mail.Summary{UID: mail.LocalID(ids[0]), Validity: box.UidValidity}, nil
 }
 
-var systemLabels = map[FolderRole]string{
-	RoleInbox: "\\Inbox", RoleSent: "\\Sent", RoleDrafts: "\\Draft", RoleStarred: "\\Starred", RoleImportant: "\\Important",
-}
-
-func (g *gmailReader) role(name string) FolderRole {
-	for _, f := range g.folders {
-		if f.Selectable && f.Name == name {
-			return f.Role
-		}
-	}
-	return ""
-}
-
-func (g *gmailReader) source(folder string) string {
-	switch g.role(folder) {
-	case RoleJunk, RoleTrash:
-		return folder
-	}
-	for _, f := range g.folders {
-		if f.Selectable && f.Role == RoleAll {
-			return f.Name
-		}
-	}
-	return ""
+var systemLabels = map[mail.FolderRole]string{
+	mail.RoleInbox: "\\Inbox", mail.RoleSent: "\\Sent", mail.RoleDrafts: "\\Draft", mail.RoleStarred: "\\Starred", mail.RoleImportant: "\\Important",
 }
 
 // Both the capability and a selectable SPECIAL-USE All mailbox must
 // be present. A translated folder name alone never selects this mode.
-func (s *Session) listedFolders(data []*imap.ListData) []Folder {
+func (s *Session) listedFolders(data []*imap.ListData) []mail.Folder {
 	fs := IMAPFolders(s.host, data)
 	if s.gm == nil {
 		return fs
@@ -200,7 +164,7 @@ func (s *Session) listedFolders(data []*imap.ListData) []Folder {
 	s.gm.listed = true
 	s.gm.folders = nil
 	for _, row := range data {
-		if imapRole(row.Mailbox, row.Attrs) != RoleAll {
+		if imapRole(row.Mailbox, row.Attrs) != mail.RoleAll {
 			continue
 		}
 		for _, f := range fs {
@@ -216,8 +180,6 @@ func (s *Session) listedFolders(data []*imap.ListData) []Folder {
 	return fs
 }
 
-func SharedViews(fs []Folder) bool { return len(fs) > 0 && fs[0].AccountView }
-
 func (s *Session) GmailListReady() bool { return s.gm != nil && s.gm.listed }
 
 func (s *Session) HasGmailExtension() bool { return s.gm != nil }
@@ -226,11 +188,11 @@ func (s *Session) GmailSource(folder string) string {
 	if s.gm == nil || len(s.gm.folders) == 0 {
 		return ""
 	}
-	return s.gm.source(folder)
+	return mail.GmailViews(s.gm.folders).Source(folder)
 }
 
 func (g *gmailReader) views(source string, m *wire.Message) ([]string, error) {
-	if g.role(source) != RoleAll {
+	if mail.GmailViews(g.folders).Role(source) != mail.RoleAll {
 		return []string{source}, nil
 	}
 	labels, ok := m.Items["X-GM-LABELS"].([]any)
@@ -260,14 +222,14 @@ func (g *gmailReader) views(source string, m *wire.Message) ([]string, error) {
 	}
 	views := []string{source}
 	for _, f := range g.folders {
-		if !f.Selectable || f.Name == source || f.Role == RoleTrash || f.Role == RoleJunk {
+		if !f.Selectable || f.Name == source || f.Role == mail.RoleTrash || f.Role == mail.RoleJunk {
 			continue
 		}
 		name := strings.ToLower(systemLabels[f.Role])
 		if name == "" {
 			name = f.Name
 		}
-		if names[name] || f.Role == RoleDrafts && names["\\drafts"] {
+		if names[name] || f.Role == mail.RoleDrafts && names["\\drafts"] {
 			views = append(views, f.Name)
 		}
 	}
@@ -277,7 +239,7 @@ func (g *gmailReader) views(source string, m *wire.Message) ([]string, error) {
 type GmailIMAPPage struct {
 	Validity uint32
 	Source   string
-	Items    []Summary
+	Items    []mail.Summary
 	More     bool
 	Depth    int
 }
@@ -304,7 +266,7 @@ func (g *gmailReader) fetch(set *wire.SeqSet, byUID bool, out map[uint32]*wire.M
 
 // Refresh the recent source window and all previously indexed UIDs.
 // Sparse labels can reach further back than All Mail's first page.
-func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known []Summary) (GmailIMAPPage, error) {
+func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known []mail.Summary) (GmailIMAPPage, error) {
 	g := s.gm
 	source := s.GmailSource(folder)
 	page := GmailIMAPPage{Source: source, Depth: depth}
@@ -346,7 +308,7 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 	}
 	page.More = int(total) > depth
 	if folder != source && page.More {
-		label := systemLabels[g.role(folder)]
+		label := systemLabels[mail.GmailViews(g.folders).Role(folder)]
 		if label == "" {
 			label, err = utf7.Encoding.NewEncoder().String(folder)
 			if err != nil {
@@ -372,7 +334,7 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 			return page, err
 		}
 	}
-	cached := map[string]Summary{}
+	cached := map[string]mail.Summary{}
 	for _, item := range known {
 		if item.IMAP != nil && item.IMAP.Validity == validity {
 			cached[item.RemoteID] = item
@@ -391,7 +353,7 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 		}
 	}
 	// Fetch headers once, through the same parser used for ordinary IMAP.
-	headers := map[imap.UID]Summary{}
+	headers := map[imap.UID]mail.Summary{}
 	if len(missing) > 0 {
 		err = s.run(ctx, func() error {
 			sel, e := s.examineLocked(source)
@@ -433,35 +395,11 @@ func (s *Session) GmailPage(ctx context.Context, folder string, depth int, known
 		if e != nil {
 			return page, e
 		}
-		item.IMAP = &IMAPLocation{Folder: source, Validity: validity, UID: imap.UID(uid), Views: views}
+		item.IMAP = &mail.IMAPLocation{Folder: source, Validity: validity, UID: mail.LocalID(uid), Views: views}
 		item.RemoteID = id
 		item.RemoteThread, _ = wire.ParseString(m.Items["X-GM-THRID"])
 		item.Seen = slices.Contains(m.Flags, wire.SeenFlag)
 		page.Items = append(page.Items, item)
 	}
 	return page, nil
-}
-
-// ApplyIMAPMove projects a pending MOVE without changing the physical UID
-// used to read the cached message before the next reconciliation.
-func (s *Summary) ApplyIMAPMove(folders []Folder, from, to string) bool {
-	loc := *s.IMAP
-	loc.Views = slices.Clone(loc.Views)
-	g := gmailReader{folders: folders}
-	if g.role(to) == RoleJunk || g.role(to) == RoleTrash {
-		loc.Views = []string{to}
-	} else {
-		remove := from
-		if g.role(to) == RoleAll {
-			remove = "INBOX"
-		}
-		loc.Views = slices.DeleteFunc(loc.Views, func(v string) bool { return v == remove || g.role(v) == RoleJunk || g.role(v) == RoleTrash })
-		for _, name := range []string{to, g.source(to)} {
-			if name != "" && !slices.Contains(loc.Views, name) {
-				loc.Views = append(loc.Views, name)
-			}
-		}
-	}
-	s.IMAP = &loc
-	return slices.Contains(loc.Views, from)
 }

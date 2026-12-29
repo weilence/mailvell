@@ -14,7 +14,10 @@ import (
 
 	"github.com/egoist/mygo"
 	myui "github.com/egoist/mygo/ui"
+	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/drafts"
+	mailmodel "github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -23,15 +26,15 @@ import (
 // reply builds the initial draft of a reply, reply-all or forward. The
 // original message stays in the inbox view while the draft opens in its own
 // native compose window.
-func reply(s mc.Summary, body, mode string, c mc.Config) mc.Draft {
-	d := mc.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + mc.AddressDisplay(s.From, true) + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
+func reply(s mailmodel.Summary, body, mode string, c mc.Config) mailmodel.Draft {
+	d := mailmodel.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + codec.AddressDisplay(s.From, true) + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
 	if mode == "转发" {
 		if !strings.HasPrefix(strings.ToLower(d.Subject), "fwd:") {
 			d.Subject = "Fwd: " + s.Subject
 		}
-		d.Body = "\n\n---------- 转发的邮件 ----------\n发件人: " + mc.AddressDisplay(s.From, true) + "\n日期: " + s.Date.Local().Format("2006-01-02 15:04") + "\n主题: " + s.Subject + "\n收件人: " + mc.AddressDisplay(s.To, true)
+		d.Body = "\n\n---------- 转发的邮件 ----------\n发件人: " + codec.AddressDisplay(s.From, true) + "\n日期: " + s.Date.Local().Format("2006-01-02 15:04") + "\n主题: " + s.Subject + "\n收件人: " + codec.AddressDisplay(s.To, true)
 		if s.Cc != "" {
-			d.Body += "\n抄送: " + mc.AddressDisplay(s.Cc, true)
+			d.Body += "\n抄送: " + codec.AddressDisplay(s.Cc, true)
 		}
 		d.Body += "\n\n" + body
 		return d
@@ -76,20 +79,20 @@ func reply(s mc.Summary, body, mode string, c mc.Config) mc.Draft {
 	return d
 }
 
-func readFile(path string) (mc.Attachment, error) {
+func readFile(path string) (mailmodel.Attachment, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return mc.Attachment{}, err
+		return mailmodel.Attachment{}, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, mailcache.MaxDraftAttachmentBytes+1))
 	if len(data) > mailcache.MaxDraftAttachmentBytes {
-		return mc.Attachment{}, fmt.Errorf("附件超过 18 MiB")
+		return mailmodel.Attachment{}, fmt.Errorf("附件超过 18 MiB")
 	}
-	return mc.Attachment{Name: filepath.Base(path), Data: data}, err
+	return mailmodel.Attachment{Name: filepath.Base(path), Data: data}, err
 }
 
-func senderChoices(cfg mc.Config, ac mc.Account, replyTo *mc.Summary) ([]mc.Identity, int) {
+func senderChoices(cfg mc.Config, ac acct.Account, replyTo *mailmodel.Summary) ([]acct.Identity, int) {
 	senders := cfg.Senders(ac)
 	if replyTo != nil {
 		for _, line := range []string{replyTo.To, replyTo.Cc} {
@@ -108,7 +111,7 @@ func senderChoices(cfg mc.Config, ac mc.Account, replyTo *mc.Summary) ([]mc.Iden
 
 // senderLabels shows each sender's name and address. Senders sharing an
 // address are told apart by their SMTP host, then by an ordinal.
-func senderLabels(senders []mc.Identity) []string {
+func senderLabels(senders []acct.Identity) []string {
 	counts := map[string]int{}
 	for _, i := range senders {
 		counts[strings.ToLower(i.Email)]++
@@ -148,14 +151,14 @@ type composer struct {
 	*view.Composer
 	Editor         *drafts.Editor
 	app            *app
-	account        mc.Account
-	senders        []mc.Identity
-	senderAccounts []mc.Account
+	account        acct.Account
+	senders        []acct.Identity
+	senderAccounts []acct.Account
 	remoteThread   string
 	inReplyTo      string
 	references     string
 	initial        composerValues
-	initialFiles   []mc.Attachment
+	initialFiles   []mailmodel.Attachment
 	originInline   bool
 	origin         drafts.Origin
 	win            nativeWindow
@@ -163,15 +166,15 @@ type composer struct {
 	sendSerial     int
 }
 
-func (a *app) buildComposer(ac mc.Account, senders []mc.Identity, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
-	accounts := make([]mc.Account, len(senders))
+func (a *app) buildComposer(ac acct.Account, senders []acct.Identity, selected int, mode string, d mailmodel.Draft, files []mailmodel.Attachment, inline bool, target key) *composer {
+	accounts := make([]acct.Account, len(senders))
 	for j := range accounts {
 		accounts[j] = ac
 	}
 	return a.newComposer(ac, senders, accounts, selected, mode, d, files, inline, target)
 }
 
-func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts []mc.Account, selected int, mode string, d mc.Draft, files []mc.Attachment, inline bool, target key) *composer {
+func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccounts []acct.Account, selected int, mode string, d mailmodel.Draft, files []mailmodel.Attachment, inline bool, target key) *composer {
 	labels := senderLabels(senders)
 	if selected < 0 || selected >= len(labels) {
 		selected = 0
@@ -181,12 +184,12 @@ func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts [
 		from = labels[selected]
 	}
 	if len(senderAccounts) != len(senders) {
-		senderAccounts = make([]mc.Account, len(senders))
+		senderAccounts = make([]acct.Account, len(senders))
 		for j := range senderAccounts {
 			senderAccounts[j] = ac
 		}
 	}
-	initial := append([]mc.Attachment(nil), files...)
+	initial := append([]mailmodel.Attachment(nil), files...)
 	uiComposer := view.NewComposer(mode, labels, d, files, inline)
 	uiComposer.From.Set(from)
 	uiComposer.Target = target
@@ -195,7 +198,7 @@ func (a *app) newComposer(ac mc.Account, senders []mc.Identity, senderAccounts [
 		app:            a,
 		account:        ac,
 		senders:        senders,
-		senderAccounts: append([]mc.Account(nil), senderAccounts...),
+		senderAccounts: append([]acct.Account(nil), senderAccounts...),
 		remoteThread:   d.RemoteThread,
 		inReplyTo:      d.InReplyTo,
 		references:     d.References,
@@ -270,10 +273,10 @@ func (c *composer) senderIndex(label string) int {
 	return c.SenderIndex(label)
 }
 
-func (c *composer) senderSelection() (mc.Account, mc.Identity, bool) {
+func (c *composer) senderSelection() (acct.Account, acct.Identity, bool) {
 	j := c.senderIndex(c.From.Peek())
 	if j < 0 || j >= len(c.senders) || j >= len(c.senderAccounts) {
-		return mc.Account{}, mc.Identity{}, false
+		return acct.Account{}, acct.Identity{}, false
 	}
 	return c.senderAccounts[j], c.senders[j], true
 }
@@ -305,10 +308,10 @@ func (c *composer) send(win *myui.Context) {
 		c.Failure.Set("请选择有效的发件身份")
 		return
 	}
-	draft := mc.Draft{
+	draft := mailmodel.Draft{
 		To: c.To.Peek(), Cc: c.Cc.Peek(), Bcc: c.Bcc.Peek(),
 		Subject: c.Subject.Peek(), Body: c.Body.Peek(), RemoteThread: c.remoteThread, InReplyTo: c.inReplyTo, References: c.references,
-		Attachments: append([]mc.Attachment(nil), *c.Attachments.Peek()...),
+		Attachments: append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	deliver := c.app.deliverMail
 	fallback := c.app.Win
@@ -337,7 +340,7 @@ func (c *composer) send(win *myui.Context) {
 	}()
 }
 
-func (c *composer) finish(serial int, account mc.Account, identity mc.Identity, id string, raw []byte, archiveErr, err error) {
+func (c *composer) finish(serial int, account acct.Account, identity acct.Identity, id string, raw []byte, archiveErr, err error) {
 	if serial != c.sendSerial {
 		return
 	}
@@ -362,7 +365,7 @@ func (c *composer) finish(serial int, account mc.Account, identity mc.Identity, 
 		}
 		c.app.setStatus(statusPlain, note+" · "+archiveErr.Error())
 	} else {
-		if account.Protocol() == mc.Gmail && identity.ID == account.ID {
+		if account.Protocol() == acct.Gmail && identity.ID == account.ID {
 			c.app.setStatus(statusPlain, "Gmail 已接受邮件")
 		} else {
 			c.app.setStatus(statusPlain, "SMTP 已接受邮件")
@@ -385,7 +388,7 @@ func (c *composer) addFiles(win *myui.Context) {
 			fn()
 		})
 	}
-	prev := append([]mc.Attachment(nil), *c.Attachments.Peek()...)
+	prev := append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...)
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Multiple: true})
 		if err != nil {
@@ -485,7 +488,7 @@ func (c *composer) windowClosed() {
 	c.app.removeComposer(c)
 }
 
-func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (id string, raw []byte, archiveErr, err error) {
+func (a *app) deliverMessage(ctx context.Context, ac acct.Account, i acct.Identity, d mailmodel.Draft) (id string, raw []byte, archiveErr, err error) {
 	result, err := a.delivery.Deliver(ctx, ac, i, d)
 	if err != nil {
 		return "", nil, nil, err
@@ -527,12 +530,12 @@ func (a *app) newMessage() {
 		ac = latest
 	}
 	senders := cfg.Senders(ac)
-	c := a.buildComposer(ac, senders, 0, "写邮件", mc.Draft{}, nil, false, key{})
+	c := a.buildComposer(ac, senders, 0, "写邮件", mailmodel.Draft{}, nil, false, key{})
 	a.openComposer(c)
 }
 
 // respondToMessage opens an independent composer for the displayed message.
-func (a *app) respondToMessage(k key, m *mc.Message, mode string) {
+func (a *app) respondToMessage(k key, m *mailmodel.Message, mode string) {
 	if a.Locked.Peek() {
 		return
 	}
@@ -546,7 +549,7 @@ func (a *app) respondToMessage(k key, m *mc.Message, mode string) {
 	if latest, ok := cfg.AccountByID(ac.ID); ok {
 		ac = latest
 	}
-	var attachments []mc.Attachment
+	var attachments []mailmodel.Attachment
 	matchRecipient := &summary
 	if mode == "转发" {
 		matchRecipient = nil
@@ -643,7 +646,7 @@ func (a *app) draftRecordFor(c *composer) mailcache.Draft {
 		Subject:      c.Subject.Peek(),
 		Body:         c.Body.Peek(),
 		Inline:       c.originInline,
-		Attachments:  append([]mc.Attachment(nil), *c.Attachments.Peek()...),
+		Attachments:  append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	if ac, identity, ok := c.senderSelection(); ok {
 		d.AccountID = ac.ID

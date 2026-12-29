@@ -6,12 +6,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 // enqueuePrefetch schedules one low-priority 100-message / 25 MiB batch after
 // a successful folder sync. It is triggered by sync, never by a timer.
-func (w *accountSyncWorker) enqueuePrefetch(ac mc.Account, folder string, items []mc.Summary) {
+func (w *accountSyncWorker) enqueuePrefetch(ac account.Account, folder string, items []mail.Summary) {
 	cache := w.cache()
 	if cache == nil || w.session == nil || w.ctx.Err() != nil || w.coord == nil {
 		return
@@ -41,7 +43,7 @@ func (w *accountSyncWorker) enqueuePrefetch(ac mc.Account, folder string, items 
 	w.prefetchQueue = append(w.prefetchQueue, prefetchTask{folder: folder, items: batch, seq: w.prefetchSeq})
 }
 
-func (w *accountSyncWorker) takePrefetch() (string, []mc.Summary, bool) {
+func (w *accountSyncWorker) takePrefetch() (string, []mail.Summary, bool) {
 	if len(w.prefetchQueue) == 0 || w.cache() == nil || w.ctx.Err() != nil {
 		return "", nil, false
 	}
@@ -54,7 +56,7 @@ func (w *accountSyncWorker) takePrefetch() (string, []mc.Summary, bool) {
 // folder request or due check is pending. A queued request cancels the batch
 // between messages; unsaved items are queued again for later without opening a
 // second connection.
-func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
+func (w *accountSyncWorker) runPrefetchTask(folder string, items []mail.Summary) {
 	cache := w.cache()
 	if cache == nil || w.session == nil || w.ctx.Err() != nil || len(items) == 0 || w.coord == nil {
 		return
@@ -66,8 +68,8 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
 	if ac.OfflineWindow() <= 0 {
 		return
 	}
-	if ac.Protocol() == mc.Gmail || items[0].IMAP != nil {
-		items = slices.DeleteFunc(items, func(s mc.Summary) bool { return cache.HasBody(w.ctx, ac, folder, s) })
+	if ac.Protocol() == account.Gmail || items[0].IMAP != nil {
+		items = slices.DeleteFunc(items, func(s mail.Summary) bool { return cache.HasBody(w.ctx, ac, folder, s) })
 		if len(items) == 0 {
 			return
 		}
@@ -85,7 +87,7 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
 	w.mu.Unlock()
 
 	done := map[MessageRef]bool{}
-	err := w.session.PrefetchWithYield(ctx, folder, items, func(s mc.Summary, raw []byte) error {
+	err := w.session.PrefetchWithYield(ctx, folder, items, func(s mail.Summary, raw []byte) error {
 		if err := cache.PutBody(ctx, ac, folder, s, raw); err != nil {
 			return cacheError(err)
 		}
@@ -110,7 +112,7 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
 		return
 	}
 	if canceled {
-		var remaining []mc.Summary
+		var remaining []mail.Summary
 		for _, item := range items {
 			if !done[messageRef(ac, folder, item)] {
 				remaining = append(remaining, item)
@@ -122,7 +124,7 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
 	}
 	loadCtx, loadCancel := context.WithTimeout(w.ctx, time.Minute)
 	defer loadCancel()
-	meta := map[MessageRef]mc.Summary{}
+	meta := map[MessageRef]mail.Summary{}
 	if len(done) > 0 {
 		if page, loadErr := cache.Load(loadCtx, ac, folder, 0, max(100, w.loadedCount(folder))); loadErr == nil {
 			for _, s := range page.Items {
@@ -175,19 +177,19 @@ func (w *accountSyncWorker) prefetchShouldYield() bool {
 	return false
 }
 
-func messageRef(ac mc.Account, folder string, s mc.Summary) MessageRef {
+func messageRef(ac account.Account, folder string, s mail.Summary) MessageRef {
 	return MessageRef{AccountID: ac.ID, Folder: folder, Validity: s.Validity, UID: uint32(s.UID)}
 }
 
 // PrefetchBatch picks the automatic background batch for an account's offline
 // window in days. Zero days disables automatic prefetch; opening a message
 // still caches its body on demand. The per-batch limits stay fixed.
-func PrefetchBatch(items []mc.Summary, days int, now time.Time) []mc.Summary {
+func PrefetchBatch(items []mail.Summary, days int, now time.Time) []mail.Summary {
 	if days <= 0 {
 		return nil
 	}
 	cutoff := now.AddDate(0, 0, -days)
-	var batch []mc.Summary
+	var batch []mail.Summary
 	var size int64
 	for _, s := range items {
 		if s.Cached || s.Date.Before(cutoff) || s.Size <= 0 || s.Size > 5<<20 {

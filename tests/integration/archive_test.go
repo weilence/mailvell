@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mail/delivery"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -29,9 +32,9 @@ func TestPendingArchiveStackAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer disk.Close()
-	ac := mc.Account{ID: "work", Name: "Work", Email: "work@example.org"}
+	ac := account.Account{ID: "work", Name: "Work", Email: "work@example.org"}
 	identity := ac.DefaultSender()
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	id, err := disk.QueueSent(t.Context(), ac, identity, []byte("raw"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,10 +67,10 @@ func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := imapmock.NewMemory(t, imap.CapSet{imap.CapIMAP4rev1: {}}, false, "INBOX", "Sent")
 			ac, client := mailbox(t, srv)
-			sender := mc.Identity{ID: "alias", AccountID: ac.ID, Email: "alias@example.org", SentFolder: "Sent"}
-			cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{sender}}
+			sender := account.Identity{ID: "alias", AccountID: ac.ID, Email: "alias@example.org", SentFolder: "Sent"}
+			cfg := mc.Config{Accounts: []account.Account{ac}, Identities: []account.Identity{sender}}
 			ctx := deadline(t)
-			raw, _, err := mc.BuildMessage(sender, mc.Draft{To: "recipient@example.org", Subject: "Pending", Body: "Test"})
+			raw, _, err := codec.BuildMessage(sender, mail.Draft{To: "recipient@example.org", Subject: "Pending", Body: "Test"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,8 +88,8 @@ func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
 				renamed := ac
 				renamed.Incoming.Username = "other"
 				for _, changed := range []mc.Config{
-					{Accounts: []mc.Account{other}, Identities: cfg.Identities},
-					{Accounts: []mc.Account{renamed}, Identities: cfg.Identities},
+					{Accounts: []account.Account{other}, Identities: cfg.Identities},
+					{Accounts: []account.Account{renamed}, Identities: cfg.Identities},
 					{Accounts: cfg.Accounts},
 					{},
 				} {
@@ -119,7 +122,7 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 	var wire <-chan string
 	ac.Outgoing, wire = smtpSink(t, srv.TLS, true, "out")
 	withDelivery(t, dir, client, func(_ *mailcache.Cache, service *delivery.Service) {
-		result, err := service.Deliver(ctx, ac, ac.DefaultSender(), mc.Draft{To: "recipient@example.org", Subject: "Once", Body: "Archive me"})
+		result, err := service.Deliver(ctx, ac, ac.DefaultSender(), mail.Draft{To: "recipient@example.org", Subject: "Once", Body: "Archive me"})
 		if err != nil || result.ID == "" || result.ArchiveErr == nil {
 			t.Fatal("expected accepted message with durable pending copy", err, result.ArchiveErr)
 		}
@@ -133,7 +136,7 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	withDelivery(t, dir, client, func(disk *mailcache.Cache, service *delivery.Service) {
-		cfg := mc.Config{Accounts: []mc.Account{ac}}
+		cfg := mc.Config{Accounts: []account.Account{ac}}
 		if err := service.RestorePending(ctx, cfg); err != nil || !service.HasPending() {
 			t.Fatal("pending copy lost", err)
 		}
@@ -143,7 +146,7 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 		if err := service.RetryArchive(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
-		pending, err := disk.PendingSent(ctx, mc.Config{Accounts: []mc.Account{ac}})
+		pending, err := disk.PendingSent(ctx, mc.Config{Accounts: []account.Account{ac}})
 		if err != nil || len(pending) != 0 || service.HasPending() {
 			t.Fatal("pending copy not cleared", err)
 		}

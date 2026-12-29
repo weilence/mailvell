@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -32,7 +33,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 	cfg := *a.Config.Peek()
 	ed.Error.Set("")
 	if sub.Provider != "" {
-		item := mc.Account{Name: sub.Name, Email: sub.Email}
+		item := acct.Account{Name: sub.Name, Email: sub.Email}
 		if sub.ID != "" {
 			old, ok := cfg.AccountByID(sub.ID)
 			if !ok || (old.Grant.Provider != sub.Provider && old.UpgradeProvider() != sub.Provider) {
@@ -51,7 +52,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 					return
 				}
 				item.Name = sub.Name
-				if sub.Protocol == mc.IMAP {
+				if sub.Protocol == acct.IMAP {
 					item.SentFolder = sub.SentFolder
 					item.ServerSaves = sub.ServerSaves
 				}
@@ -129,7 +130,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 		})
 		return
 	}
-	item := mc.Account{
+	item := acct.Account{
 		ID: sub.ID, Name: sub.Name, Email: sub.Email,
 		Incoming: sub.Incoming, Outgoing: sub.Outgoing,
 		SentFolder: sub.SentFolder, ServerSaves: sub.ServerSaves,
@@ -140,14 +141,14 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 		item = old
 		item.Name = sub.Name
 		item.Email = sub.Email
-		if old.Protocol() == mc.IMAP {
+		if old.Protocol() == acct.IMAP {
 			item.Incoming = sub.Incoming
 			item.Outgoing = sub.Outgoing
 			item.SentFolder = sub.SentFolder
 			item.ServerSaves = sub.ServerSaves
 		} else {
-			item.Incoming = mc.Endpoint{}
-			item.Outgoing = mc.Endpoint{}
+			item.Incoming = acct.Endpoint{}
+			item.Outgoing = acct.Endpoint{}
 			item.ServerSaves = true
 			item.SentFolder = ""
 		}
@@ -180,7 +181,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 // cache scope did not change. A changed server or login invalidates that
 // account's snapshots and reloads its current folder because old messages no
 // longer belong to it.
-func (a *app) applyAccountEdit(oldCfg mc.Config, item mc.Account, warning *mc.CleanupError) {
+func (a *app) applyAccountEdit(oldCfg mc.Config, item acct.Account, warning *mc.CleanupError) {
 	old, had := oldCfg.AccountByID(item.ID)
 	scopeChanged := !had || mailcache.Scope(old) != mailcache.Scope(item)
 	a.SettingsID.Set(item.ID)
@@ -242,7 +243,7 @@ func (a *app) saveIdentity(sub view.IdentitySubmission, onSaved func()) {
 	cfg := *a.Config.Peek()
 	ed.Error.Set("")
 	a.runForm("保存发件身份", ed.Error, func(ctx context.Context) (func(), error) {
-		next, err := a.store.PutIdentity(cfg, mc.Identity{
+		next, err := a.store.PutIdentity(cfg, acct.Identity{
 			ID: sub.ID, AccountID: sub.AccountID, Name: sub.Name, Email: sub.Email,
 			Outgoing: sub.Outgoing, SentFolder: sub.SentFolder, ServerSaves: sub.ServerSaves,
 		}, sub.SMTPPassword)

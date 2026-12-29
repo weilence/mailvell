@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestPlainBlocks(t *testing.T) {
@@ -23,7 +23,7 @@ func TestPlainBlocks(t *testing.T) {
 func TestPlainReaderLinksAndQuotes(t *testing.T) {
 	const url = "https://example.org/wiki/Go_(lang)?x=1&y=2#part"
 	const body = "正文\n> 引用\n>> 第二层\n> > > 第三层\n> 返回\n继续\n> Read (" + url + "). 以及 www.example.org。链接：http://example.org/help！\nfile:///secret javascript:alert(1) https://a@bad.example user@www.example.net"
-	card, links := renderBody(readerItem{Message: &mc.Message{Body: body}}, false)
+	card, links := renderBody(readerItem{Message: &mail.Message{Body: body}}, false)
 	if !slices.Equal(links, []string{url, "https://www.example.org", "http://example.org/help"}) || card.Plain[3].Depth != 3 {
 		t.Fatal(links, card.Plain)
 	}

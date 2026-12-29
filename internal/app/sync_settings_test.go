@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
@@ -23,8 +24,8 @@ import (
 func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	dir := t.TempDir()
 	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
-	ac := mc.Account{ID: "local", Name: "本机邮箱", Email: "user@example.org"}
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	ac := account.Account{ID: "local", Name: "本机邮箱", Email: "user@example.org"}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -221,10 +222,10 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(cert.Certificate())
 	days := 0
-	ac := mc.Account{
+	ac := account.Account{
 		ID: "local", Name: "Local", Email: "user@example.org",
-		Incoming:    mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
-		Outgoing:    mc.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"},
+		Incoming:    account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
+		Outgoing:    account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"},
 		OfflineDays: &days,
 	}
 	initial := mc.SyncSettings{
@@ -233,7 +234,7 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 	}
 	dir := t.TempDir()
 	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
-	cfg := mc.Config{Accounts: []mc.Account{ac}, Sync: &initial}
+	cfg := mc.Config{Accounts: []account.Account{ac}, Sync: &initial}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func syntheticReader(n int) readerSnapshot {
 	s := readerSnapshot{Thread: 1, Selected: 1, Focus: 1, Scale: 1}
 	for i := 1; i <= n; i++ {
-		item := readerItem{ID: i, Row: mc.Summary{Subject: "Test", From: "Alex <user@example.org>", To: "Team <team@example.org>", Seen: true}}
+		item := readerItem{ID: i, Row: mail.Summary{Subject: "Test", From: "Alex <user@example.org>", To: "Team <team@example.org>", Seen: true}}
 		if i == 1 {
 			item.Open = true
-			item.Message = &mc.Message{HTML: "<p>Hello</p>"}
+			item.Message = &mail.Message{HTML: "<p>Hello</p>"}
 		}
 		s.Items = append(s.Items, item)
 	}

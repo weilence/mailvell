@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -150,11 +151,11 @@ func (c *Coordinator) UpdateConfig(next mc.Config) {
 	if oldPtr != nil {
 		oldCfg = *oldPtr
 	}
-	oldByID := make(map[string]mc.Account, len(oldCfg.Accounts))
+	oldByID := make(map[string]account.Account, len(oldCfg.Accounts))
 	for _, ac := range oldCfg.Accounts {
 		oldByID[ac.ID] = ac
 	}
-	newByID := make(map[string]mc.Account, len(next.Accounts))
+	newByID := make(map[string]account.Account, len(next.Accounts))
 	for _, ac := range next.Accounts {
 		newByID[ac.ID] = ac
 	}
@@ -345,11 +346,11 @@ type Request struct {
 	seq           uint64
 }
 
-func accountByID(accounts []mc.Account, id string) (mc.Account, bool) {
+func accountByID(accounts []account.Account, id string) (account.Account, bool) {
 	for _, ac := range accounts {
 		if ac.ID == id {
 			return ac, true
 		}
 	}
-	return mc.Account{}, false
+	return account.Account{}, false
 }

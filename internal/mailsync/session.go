@@ -7,11 +7,13 @@ import (
 	"slices"
 	"time"
 
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func (w *accountSyncWorker) newSession(ac mc.Account) error {
+func (w *accountSyncWorker) newSession(ac acct.Account) error {
 	if w.coord == nil || w.coord.client == nil {
 		return errors.New("邮件客户端不可用")
 	}
@@ -71,9 +73,9 @@ func IsCacheError(err error) bool {
 }
 
 type folderUpdate struct {
-	account mc.Account
+	account acct.Account
 	folder  string
-	items   []mc.Summary
+	items   []mail.Summary
 	more    bool
 }
 
@@ -167,7 +169,7 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 // baseline and matching STATUS prove that no message state changed. Any
 // missing CONDSTORE/NOMODSEQ/error returns false so the caller reconciles
 // flags reliably with EXAMINE instead of trusting MESSAGES/UNSEEN counts.
-func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account, folder string) (bool, error) {
+func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac acct.Account, folder string) (bool, error) {
 	cache := w.cache()
 	probe, supported := w.session.(mc.StatusSession)
 	if cache == nil || !supported || !probe.SupportsCondStore() {
@@ -196,8 +198,8 @@ func (w *accountSyncWorker) probeOtherFolder(ctx context.Context, ac mc.Account,
 	return unchanged, nil
 }
 
-func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) error {
-	var folders []mc.Folder
+func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac acct.Account) error {
+	var folders []mail.Folder
 	var statuses map[string]mc.FolderStatus
 	var combined bool
 	var err error
@@ -213,7 +215,7 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) e
 		return err
 	}
 	w.mu.Lock()
-	if mc.SharedViews(folders) {
+	if mail.SharedViews(folders) {
 		w.sharedFolders = folders
 		w.trackLocked(w.selected)
 	} else if len(w.sharedFolders) > 0 {
@@ -249,7 +251,7 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) e
 // probe timestamp. Unchanged folders are marked verified; any change, missing
 // CONDSTORE/NOMODSEQ baseline or incomplete status queues a safe EXAMINE pass.
 // Selected folders, INBOX and the currently executing folder are excluded.
-func (w *accountSyncWorker) reconcileFolderStatuses(ctx context.Context, ac mc.Account, statuses map[string]mc.FolderStatus, now time.Time) {
+func (w *accountSyncWorker) reconcileFolderStatuses(ctx context.Context, ac acct.Account, statuses map[string]mc.FolderStatus, now time.Time) {
 	cache := w.cache()
 	if len(statuses) == 0 || cache == nil {
 		return
@@ -328,7 +330,7 @@ func (w *accountSyncWorker) refreshUnread() {
 	defer cancel()
 	// A large All Mail count may span multiple API pages. Let an explicit
 	// navigation or refresh interrupt HTTP reads without closing IMAP.
-	if ac.Protocol() == mc.Gmail {
+	if ac.Protocol() == acct.Gmail {
 		w.mu.Lock()
 		w.unreadCancel = cancel
 		if len(w.requests) > 0 {
@@ -337,7 +339,7 @@ func (w *accountSyncWorker) refreshUnread() {
 		w.mu.Unlock()
 	}
 	counts := reader.UnreadCounts(ctx, batch)
-	if ac.Protocol() == mc.Gmail {
+	if ac.Protocol() == acct.Gmail {
 		w.mu.Lock()
 		w.unreadCancel = nil
 		w.mu.Unlock()
@@ -352,7 +354,7 @@ func (w *accountSyncWorker) refreshUnread() {
 	if len(counts) > 0 {
 		w.coord.emit(UnreadEvent{Account: ac, Counts: counts})
 	}
-	if ctx.Err() != nil && ac.Protocol() == mc.IMAP {
+	if ctx.Err() != nil && ac.Protocol() == acct.IMAP {
 		w.dropSession()
 	}
 }
@@ -364,7 +366,7 @@ func (w *accountSyncWorker) recordFoldersFailure(err error, now time.Time) {
 	w.foldersNext = now.Add(backoffDuration(w.policyNow(), w.foldersFailures))
 }
 
-func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folder string, req folderSyncRequest) (folderUpdate, error) {
+func (w *accountSyncWorker) syncFolder(ctx context.Context, ac acct.Account, folder string, req folderSyncRequest) (folderUpdate, error) {
 	update := folderUpdate{account: ac, folder: folder}
 	cache := w.cache()
 	if cache == nil {
@@ -401,7 +403,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 			if err = cache.StoreGmailIMAP(ctx, ac, folder, page, known); err != nil {
 				return cacheError(err)
 			}
-		} else if ac.Protocol() == mc.Gmail {
+		} else if ac.Protocol() == acct.Gmail {
 			if err := w.syncGmail(ctx, cache, ac, folder, req.more); err != nil {
 				return err
 			}
@@ -486,7 +488,7 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 
 // A Gmail history pass reconciles every label. Only the first visit to
 // a label or an explicit load-more needs a messages.list call.
-func (w *accountSyncWorker) syncGmail(ctx context.Context, cache *mailcache.Cache, ac mc.Account, folder string, more bool) error {
+func (w *accountSyncWorker) syncGmail(ctx context.Context, cache *mailcache.Cache, ac acct.Account, folder string, more bool) error {
 	state, ok, err := cache.State(ctx, ac, folder)
 	if err != nil {
 		return cacheError(err)

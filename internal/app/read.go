@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func (a *app) read(k key) {
@@ -22,8 +23,8 @@ func (a *app) read(k key) {
 	}
 	remoteHit := a.Search.Peek() != nil && a.Search.Peek().Remote && b.Find(k) < 0
 	a.runProgress(statusReading, "读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
-		show := func(m mc.Message, status string, snapshot operations.Snapshot, queued bool) func() {
-			m.Summary.Preview = mc.PreviewText(m.Body)
+		show := func(m mail.Message, status string, snapshot operations.Snapshot, queued bool) func() {
+			m.Summary.Preview = codec.PreviewText(m.Body)
 			m.Summary.HasAttachments = len(m.Attachments) > 0
 			return func() {
 				if queued {
@@ -39,7 +40,7 @@ func (a *app) read(k key) {
 						a.publish(&next)
 					}
 				} else if next.Items[at] != m.Summary {
-					next.Items = append([]mc.Summary(nil), next.Items...)
+					next.Items = append([]mail.Summary(nil), next.Items...)
 					if !next.Items[at].Seen && m.Summary.Seen {
 						next.AdjustUnread(next.Items[at], m.Summary, next.Folder)
 					}
@@ -48,7 +49,7 @@ func (a *app) read(k key) {
 				}
 				a.searchReplace(k, m.Summary)
 				if picked := a.Picked.Peek(); picked != nil && *picked != m.Summary {
-					a.updatePicked(k, func(p *mc.Summary) { *p = m.Summary })
+					a.updatePicked(k, func(p *mail.Summary) { *p = m.Summary })
 				}
 				a.Message.Set(&m)
 				a.warmNeighbors(&next, k)
@@ -80,7 +81,7 @@ func (a *app) read(k key) {
 				post(func() {
 					next := *a.Box.Peek()
 					if at := next.Find(k); at >= 0 {
-						next.Items = append([]mc.Summary(nil), next.Items...)
+						next.Items = append([]mail.Summary(nil), next.Items...)
 						next.Items[at].Cached = false
 						a.publish(&next)
 					}
@@ -143,7 +144,7 @@ func (a *app) warmNeighbors(b *mailbox, k key) {
 	if i < 0 {
 		return
 	}
-	var items []mc.Summary
+	var items []mail.Summary
 	for _, j := range []int{i + 1, i - 1, i + 2, i - 2} {
 		if j >= 0 && j < len(b.Items) && b.Items[j].Cached {
 			items = append(items, b.Items[j])

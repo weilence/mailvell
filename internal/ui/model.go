@@ -3,7 +3,8 @@ package ui
 import (
 	"slices"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // Key identifies a message by account scope, folder, UIDVALIDITY and UID.
@@ -14,7 +15,7 @@ type Key struct {
 
 // Row is a rendered mail, optionally representing a thread.
 type Row struct {
-	mc.Summary
+	mail.Summary
 	Key          Key
 	Members      []Key
 	Unread       int
@@ -26,14 +27,14 @@ type Row struct {
 
 // Mailbox is the immutable view snapshot of one open folder.
 type Mailbox struct {
-	Account mc.Account
+	Account account.Account
 	Folder  string
-	Folders []mc.Folder
-	Items   []mc.Summary
+	Folders []mail.Folder
+	Items   []mail.Summary
 	More    bool
 }
 
-func (b Mailbox) Key(s mc.Summary) Key {
+func (b Mailbox) Key(s mail.Summary) Key {
 	return Key{b.Account.ID, b.Folder, s.Validity, uint32(s.UID)}
 }
 
@@ -48,15 +49,15 @@ func (b Mailbox) Find(k Key) int {
 
 // Count unread messages in every affected view, including other Gmail
 // labels on the same message. Parent folders do not aggregate children.
-func (b *Mailbox) AdjustUnread(before, after mc.Summary, dest string) bool {
-	membership := func(s mc.Summary, folder string) []string {
+func (b *Mailbox) AdjustUnread(before, after mail.Summary, dest string) bool {
+	membership := func(s mail.Summary, folder string) []string {
 		if s.Seen {
 			return nil
 		}
 		if s.IMAP != nil {
 			return s.IMAP.Views
 		}
-		if b.Account.Protocol() == mc.Gmail {
+		if b.Account.Protocol() == account.Gmail {
 			return s.GmailFolders()
 		}
 		return []string{folder}
@@ -91,7 +92,7 @@ type SearchView struct {
 	Remote    bool
 	Query     string
 	Loading   bool
-	Items     []mc.Summary
+	Items     []mail.Summary
 	Total     int
 	Cached    int
 	Truncated bool
@@ -102,7 +103,7 @@ type SearchView struct {
 
 func (sv *SearchView) Clone() *SearchView {
 	cp := *sv
-	cp.Items = append([]mc.Summary(nil), sv.Items...)
+	cp.Items = append([]mail.Summary(nil), sv.Items...)
 	return &cp
 }
 
@@ -117,7 +118,7 @@ func SearchRows(b *Mailbox, sv *SearchView) []Row {
 
 // ResolveSelection is the reactive form of locating a selected message in the
 // loaded page, current search results, pinned summary or open message.
-func ResolveSelection(b *Mailbox, sv *SearchView, picked *mc.Summary, m *mc.Message, k Key) (mc.Summary, bool) {
+func ResolveSelection(b *Mailbox, sv *SearchView, picked *mail.Summary, m *mail.Message, k Key) (mail.Summary, bool) {
 	if j := b.Find(k); j >= 0 {
 		return b.Items[j], true
 	}
@@ -134,5 +135,5 @@ func ResolveSelection(b *Mailbox, sv *SearchView, picked *mc.Summary, m *mc.Mess
 	if m != nil && b.Key(m.Summary) == k {
 		return m.Summary, true
 	}
-	return mc.Summary{}, false
+	return mail.Summary{}, false
 }

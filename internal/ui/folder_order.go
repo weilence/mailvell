@@ -5,7 +5,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // FolderOrder is a local preference for one sibling group. Published slices
@@ -20,15 +20,15 @@ type folderDrag struct {
 	ID     string
 }
 
-func orderedSiblings(fs []mc.Folder, ids []string) []mc.Folder {
+func orderedSiblings(fs []mail.Folder, ids []string) []mail.Folder {
 	if len(ids) == 0 {
 		return fs
 	}
-	remaining := make(map[string]mc.Folder, len(fs))
+	remaining := make(map[string]mail.Folder, len(fs))
 	for _, f := range fs {
 		remaining[f.Name] = f
 	}
-	out := make([]mc.Folder, 0, len(fs))
+	out := make([]mail.Folder, 0, len(fs))
 	for _, id := range ids {
 		if f, ok := remaining[id]; ok {
 			out = append(out, f)
@@ -53,7 +53,7 @@ func (st *State) setFolderOrder(parent FolderBranch, ids []string) {
 	st.FolderOrders.Set(orders)
 }
 
-func (v *View) folderReorder(el ui.Element, parent FolderBranch, rows []mc.Folder, index int, custom bool) {
+func (v *View) folderReorder(el ui.Element, parent FolderBranch, rows []mail.Folder, index int, custom bool) {
 	target := rows[index].Name
 	move := func(source string, after bool) {
 		ids := make([]string, len(rows))

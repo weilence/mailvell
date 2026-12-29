@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/app"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -24,7 +25,7 @@ type syncEnv struct {
 	app  *app.Headless
 	opts app.HeadlessOptions
 	tt   *ui.Tester
-	ac   mc.Account
+	ac   account.Account
 	disk *mailcache.Cache
 }
 
@@ -63,17 +64,17 @@ func newSyncEnvWithOptions(t *testing.T, options imapmock.Options, prefetch bool
 	if prefetch {
 		days = 90
 	}
-	ac := mc.Account{
+	ac := account.Account{
 		ID: "local", Name: "Mock", Email: "user@example.org",
-		Incoming:    mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
-		Outgoing:    mc.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"},
+		Incoming:    account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
+		Outgoing:    account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"},
 		OfflineDays: &days,
 	}
 	disk, err := mailcache.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := app.HeadlessOptions{Store: mc.Store{Secrets: testutil.Secrets{mc.AccountSecret(ac.ID): "test"}}, Config: mc.Config{Accounts: []mc.Account{ac}}, Cache: disk, Roots: roots, Policy: &policy}
+	opts := app.HeadlessOptions{Store: mc.Store{Secrets: testutil.Secrets{account.AccountSecret(ac.ID): "test"}}, Config: mc.Config{Accounts: []account.Account{ac}}, Cache: disk, Roots: roots, Policy: &policy}
 	a := app.NewHeadless(opts)
 	tt := ui.NewTester(a.Start, 1200, 750)
 	env := &syncEnv{srv: srv, app: a, tt: tt, ac: ac, disk: disk, opts: opts}

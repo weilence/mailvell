@@ -14,23 +14,26 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
-func cacheTestAccount() mc.Account {
-	return mc.Account{
+func cacheTestAccount() account.Account {
+	return account.Account{
 		ID: "work", Name: "工作邮箱", Email: "work@example.org",
-		Incoming: mc.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
-		Outgoing: mc.Endpoint{Host: "smtp.work.example", Port: "465", Username: "work@example.org", Security: "TLS"},
+		Incoming: account.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
+		Outgoing: account.Endpoint{Host: "smtp.work.example", Port: "465", Username: "work@example.org", Security: "TLS"},
 	}
 }
 
-func seedCachedBody(t *testing.T, disk *mailcache.Cache, ac mc.Account, folder string, s mc.Summary, raw []byte) {
+func seedCachedBody(t *testing.T, disk *mailcache.Cache, ac account.Account, folder string, s mail.Summary, raw []byte) {
 	t.Helper()
-	if err := disk.StorePage(t.Context(), ac, folder, mailcache.Page{Items: []mc.Summary{s}}, true); err != nil {
+	if err := disk.StorePage(t.Context(), ac, folder, mailcache.Page{Items: []mail.Summary{s}}, true); err != nil {
 		t.Fatal(err)
 	}
 	if raw != nil {
@@ -47,9 +50,9 @@ func largeCacheBody(t *testing.T, seed int64, subject, marker string) []byte {
 	if _, err := rng.Read(data); err != nil {
 		t.Fatal(err)
 	}
-	raw, _, err := mc.BuildMessage(mc.Identity{Email: "sender@example.org"}, mc.Draft{
+	raw, _, err := codec.BuildMessage(account.Identity{Email: "sender@example.org"}, mail.Draft{
 		To: "b@example.org", Subject: subject, Body: marker + " 正文",
-		Attachments: []mc.Attachment{{Name: "payload.bin", Data: data}},
+		Attachments: []mail.Attachment{{Name: "payload.bin", Data: data}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +83,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	personal.Incoming.Username, personal.Outgoing.Username = personal.Email, personal.Email
 	personal.OfflineDays = &off
 	personal.CacheLimit = 2 << 30
-	cfg := mc.Config{Accounts: []mc.Account{work, personal}}
+	cfg := mc.Config{Accounts: []account.Account{work, personal}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +102,8 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer disk.Close()
-	sWork := mc.Summary{UID: 1, Validity: 1, Subject: "工作邮件"}
-	sPersonal := mc.Summary{UID: 1, Validity: 1, Subject: "个人邮件"}
+	sWork := mail.Summary{UID: 1, Validity: 1, Subject: "工作邮件"}
+	sPersonal := mail.Summary{UID: 1, Validity: 1, Subject: "个人邮件"}
 	seedCachedBody(t, disk, work, "INBOX", sWork, rawPlainMessage(sWork.Subject, "工作正文"))
 	seedCachedBody(t, disk, personal, "INBOX", sPersonal, rawPlainMessage(sPersonal.Subject, "个人正文"))
 	usedWork, err := disk.Usage(t.Context(), work)
@@ -255,13 +258,13 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := mc.Account{
+	ac := account.Account{
 		ID: "local", Name: "Local", Email: "user@example.org",
-		Incoming: mc.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
-		Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user@example.org", Security: "TLS"},
+		Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
+		Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user@example.org", Security: "TLS"},
 	}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: fakeSecrets{}}
-	cfg := mc.Config{Accounts: []mc.Account{ac}}
+	cfg := mc.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +355,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	personal := work
 	personal.ID, personal.Name, personal.Email = "personal", "个人邮箱", "personal@example.org"
 	personal.Incoming.Username, personal.Outgoing.Username = personal.Email, personal.Email
-	cfg := mc.Config{Accounts: []mc.Account{work, personal}}
+	cfg := mc.Config{Accounts: []account.Account{work, personal}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -362,12 +365,12 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	}
 	defer disk.Close()
 	ctx := t.Context()
-	var items []mc.Summary
-	rawByUID := map[imap.UID][]byte{}
+	var items []mail.Summary
+	rawByUID := map[mail.LocalID][]byte{}
 	for j := 0; j < 4; j++ {
-		uid := imap.UID(j + 1)
+		uid := mail.LocalID(j + 1)
 		subject := fmt.Sprintf("大邮件 %d", j+1)
-		items = append([]mc.Summary{{UID: uid, Validity: 9, Subject: subject}}, items...)
+		items = append([]mail.Summary{{UID: uid, Validity: 9, Subject: subject}}, items...)
 		rawByUID[uid] = largeCacheBody(t, int64(j+1), subject, "CommonNeedle")
 	}
 	if err := disk.StorePage(ctx, work, "INBOX", mailcache.Page{Items: items}, true); err != nil {
@@ -379,7 +382,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sPersonal := mc.Summary{UID: 1, Validity: 1, Subject: "个人邮件"}
+	sPersonal := mail.Summary{UID: 1, Validity: 1, Subject: "个人邮件"}
 	rawPersonal := rawPlainMessage(sPersonal.Subject, "个人正文 UniquePersonalNeedle")
 	seedCachedBody(t, disk, personal, "INBOX", sPersonal, rawPersonal)
 	before, err := disk.Usage(ctx, work)
@@ -509,7 +512,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		}
 		st := mc.Store{Path: badPath, Secrets: testKeyring{}}
 		ac := cacheTestAccount()
-		cfg := mc.Config{Accounts: []mc.Account{ac}}
+		cfg := mc.Config{Accounts: []account.Account{ac}}
 		a := newApp(st, cfg)
 		a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
 		h := installTestWindows(t, a)
@@ -546,7 +549,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		dir := t.TempDir()
 		st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
 		ac := cacheTestAccount()
-		cfg := mc.Config{Accounts: []mc.Account{ac}}
+		cfg := mc.Config{Accounts: []account.Account{ac}}
 		if err := st.Save(cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -587,7 +590,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		dir := t.TempDir()
 		st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
 		ac := cacheTestAccount()
-		cfg := mc.Config{Accounts: []mc.Account{ac}}
+		cfg := mc.Config{Accounts: []account.Account{ac}}
 		if err := st.Save(cfg); err != nil {
 			t.Fatal(err)
 		}

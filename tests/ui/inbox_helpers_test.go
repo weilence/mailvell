@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/app"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -19,11 +20,11 @@ type inboxSession struct {
 	close func()
 }
 
-func loopbackClient(ac mc.Account, roots *x509.CertPool) mc.Client {
-	return mc.Client{Secrets: testutil.Secrets{mc.AccountSecret(ac.ID): "test"}, Roots: roots}
+func loopbackClient(ac account.Account, roots *x509.CertPool) mc.Client {
+	return mc.Client{Secrets: testutil.Secrets{account.AccountSecret(ac.ID): "test"}, Roots: roots}
 }
 
-func openInbox(t *testing.T, dir string, ac mc.Account, client mc.Client, offline bool) (*inboxSession, *ui.Tester) {
+func openInbox(t *testing.T, dir string, ac account.Account, client mc.Client, offline bool) (*inboxSession, *ui.Tester) {
 	t.Helper()
 	disk, err := mailcache.Open(dir)
 	if err != nil {
@@ -31,7 +32,7 @@ func openInbox(t *testing.T, dir string, ac mc.Account, client mc.Client, offlin
 	}
 	a := app.NewHeadless(app.HeadlessOptions{
 		Store:  mc.Store{Secrets: client.Secrets},
-		Config: mc.Config{Accounts: []mc.Account{ac}},
+		Config: mc.Config{Accounts: []account.Account{ac}},
 		Cache:  disk, Roots: client.Roots, DisableSync: offline,
 	})
 	tt := ui.NewTester(a.Start, 1200, 750)

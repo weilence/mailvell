@@ -7,23 +7,25 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mailcache"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 // loadThread reads the other bodies for a thread without marking
 // them read or superseding the currently selected message's normal read.
-func (a *app) loadThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error)) {
+func (a *app) loadThread(parent context.Context, keys []key, deliver func(key, *mail.Message, error)) {
 	a.readThread(parent, keys, deliver, false)
 }
 
-func (a *app) loadCachedThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error)) {
+func (a *app) loadCachedThread(parent context.Context, keys []key, deliver func(key, *mail.Message, error)) {
 	a.readThread(parent, keys, deliver, true)
 }
 
-func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error), localOnly bool) {
+func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *mail.Message, error), localOnly bool) {
 	b := a.Box.Peek()
-	items := make([]mc.Summary, 0, len(keys))
+	items := make([]mail.Summary, 0, len(keys))
 	for _, k := range keys {
 		if i := b.Find(k); i >= 0 {
 			items = append(items, b.Items[i])
@@ -34,9 +36,9 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
 		defer cancel()
-		post := func(item mc.Summary, m *mc.Message, err error) {
+		post := func(item mail.Summary, m *mail.Message, err error) {
 			if m != nil {
-				m.Summary.Preview = mc.PreviewText(m.Body)
+				m.Summary.Preview = codec.PreviewText(m.Body)
 				m.Summary.HasAttachments = len(m.Attachments) > 0
 			}
 			k := key{Box: account.ID, Folder: folder, Validity: item.Validity, UID: uint32(item.UID)}
@@ -64,7 +66,7 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 				deliver(k, m, err)
 			})
 		}
-		var missing []mc.Summary
+		var missing []mail.Summary
 		for _, item := range items {
 			if ctx.Err() != nil {
 				return
@@ -88,7 +90,7 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 		if err == nil {
 			defer session.Close()
 			delivered := 0
-			err = session.ReadMessages(ctx, folder, missing, func(item mc.Summary, m mc.Message, err error) {
+			err = session.ReadMessages(ctx, folder, missing, func(item mail.Summary, m mail.Message, err error) {
 				delivered++
 				if err != nil {
 					post(item, nil, err)
@@ -136,9 +138,9 @@ func (a *app) threadSeen(k key) {
 				a.setStatus(statusPlain, "已读状态保存失败 · "+err.Error())
 				return
 			}
-			if next.Folder != folder || item.IMAP != nil || ac.Protocol() == mc.Gmail {
+			if next.Folder != folder || item.IMAP != nil || ac.Protocol() == account.Gmail {
 				for id := range a.cache {
-					if id[0] == ac.ID && (id[1] == folder || item.IMAP != nil || ac.Protocol() == mc.Gmail) {
+					if id[0] == ac.ID && (id[1] == folder || item.IMAP != nil || ac.Protocol() == account.Gmail) {
 						delete(a.cache, id)
 					}
 				}

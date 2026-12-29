@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -14,7 +16,7 @@ import (
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
-func (a *app) noteGrantFailure(current, source mc.Account, err error) {
+func (a *app) noteGrantFailure(current, source acct.Account, err error) {
 	if current.Grant.ID == "" || current.Grant != source.Grant || (!errors.Is(err, mailauth.ErrReauthorize) && !errors.Is(err, mc.ErrAuthFailed)) {
 		return
 	}
@@ -31,7 +33,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			}
 			mode := "IMAP 轮询"
 			switch {
-			case current.Protocol() == mc.Gmail:
+			case current.Protocol() == acct.Gmail:
 				mode = "Gmail API 轮询"
 			case e.Idle:
 				mode = "IMAP IDLE"
@@ -97,7 +99,7 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 			}
 			// A completed history pass can change the visible label even
 			// if the user switched labels while the request was in flight.
-			if box := a.Box.Peek(); (current.Protocol() == mc.Gmail || mc.SharedViews(a.directories[ac.ID])) && box.Account.ID == ac.ID && box.Folder != "" && box.Folder != folder {
+			if box := a.Box.Peek(); (current.Protocol() == acct.Gmail || mail.SharedViews(a.directories[ac.ID])) && box.Account.ID == ac.ID && box.Folder != "" && box.Folder != folder {
 				a.folderRevision[[2]string{ac.ID, box.Folder}]++
 				a.loadLocalFolder(current, box.Folder)
 			}
@@ -168,7 +170,7 @@ func (a *app) applyPrefetch(e mailsync.PrefetchEvent) {
 	for _, ref := range e.Done {
 		done[key{Box: ref.AccountID, Folder: ref.Folder, Validity: ref.Validity, UID: ref.UID}] = true
 	}
-	meta := make(map[key]mc.Summary, len(e.Meta))
+	meta := make(map[key]mail.Summary, len(e.Meta))
 	for _, s := range e.Meta {
 		meta[key{Box: e.Account.ID, Folder: e.Folder, Validity: s.Validity, UID: uint32(s.UID)}] = s
 	}
@@ -176,7 +178,7 @@ func (a *app) applyPrefetch(e mailsync.PrefetchEvent) {
 		if len(done) == 0 {
 			return false
 		}
-		next.Items = append([]mc.Summary(nil), next.Items...)
+		next.Items = append([]mail.Summary(nil), next.Items...)
 		for j, s := range next.Items {
 			k := next.Key(s)
 			if !done[k] {
@@ -209,7 +211,7 @@ func (a *app) applyPrefetch(e mailsync.PrefetchEvent) {
 
 // showFolder publishes a fresh folder snapshot when that folder is visible in
 // the window, and otherwise keeps it in the folder cache for a later open.
-func (a *app) showFolder(account mc.Account, folder string, folders []mc.Folder, items []mc.Summary, more bool) bool {
+func (a *app) showFolder(account acct.Account, folder string, folders []mail.Folder, items []mail.Summary, more bool) bool {
 	box := a.Box.Peek()
 	if box.Account.ID == account.ID && box.Folder == folder {
 		next := *box
@@ -251,7 +253,7 @@ func (a *app) postSyncUI(update func()) {
 
 // LIST may precede separate STATUS or label-count requests. Only a
 // known count (including zero) replaces a badge for an existing folder.
-func retainUnread(previous, incoming []mc.Folder) []mc.Folder {
+func retainUnread(previous, incoming []mail.Folder) []mail.Folder {
 	if len(previous) == 0 {
 		return incoming
 	}
@@ -271,7 +273,7 @@ func retainUnread(previous, incoming []mc.Folder) []mc.Folder {
 	return next
 }
 
-func (a *app) applyUnread(ac mc.Account, counts map[string]uint32) {
+func (a *app) applyUnread(ac acct.Account, counts map[string]uint32) {
 	fs := slices.Clone(a.directories[ac.ID])
 	changed := false
 	for i, f := range fs {
@@ -286,7 +288,7 @@ func (a *app) applyUnread(ac mc.Account, counts map[string]uint32) {
 	}
 }
 
-func (a *app) applyFolders(ac mc.Account, folders []mc.Folder) {
+func (a *app) applyFolders(ac acct.Account, folders []mail.Folder) {
 	a.directories[ac.ID] = folders
 	for k, cached := range a.cache {
 		if k[0] != ac.ID {
@@ -325,7 +327,7 @@ func (a *app) storeCachedSnapshot(b *mailbox) {
 	a.folderRevision[k]++
 }
 
-func (a *app) requestFolderSync(ac mc.Account, folder string, force bool) {
+func (a *app) requestFolderSync(ac acct.Account, folder string, force bool) {
 	if a.syncs == nil || ac.ID == "" || folder == "" {
 		return
 	}
@@ -342,7 +344,7 @@ func (a *app) requestFolderSync(ac mc.Account, folder string, force bool) {
 	})
 }
 
-func (a *app) loadLocalFolder(ac mc.Account, folder string) {
+func (a *app) loadLocalFolder(ac acct.Account, folder string) {
 	if a.disk == nil {
 		return
 	}

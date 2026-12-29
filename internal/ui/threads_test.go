@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 	box := &Mailbox{
-		Account: mc.Account{ID: "test"}, Folder: "INBOX",
-		Items: []mc.Summary{
+		Account: account.Account{ID: "test"}, Folder: "INBOX",
+		Items: []mail.Summary{
 			{UID: 3, Parent: "first", From: "Ada", Subject: "Re: Planning", Preview: "The latest reply"},
 			{UID: 2, MessageID: "first", From: "Ada", Subject: "Planning", Preview: "The original message"},
 			{UID: 1, From: "Grace", Subject: "Unrelated", Preview: "A separate email"},
@@ -123,7 +125,7 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 }
 
 func TestThreadsGroupRepliesWithoutUsingSubject(t *testing.T) {
-	box := Mailbox{Items: []mc.Summary{
+	box := Mailbox{Items: []mail.Summary{
 		{UID: 12, Validity: 1, MessageID: "latest", Parent: "middle", Subject: "Updated subject"},
 		{UID: 11, Validity: 1, MessageID: "unrelated", Subject: "Same subject"},
 		{UID: 10, Validity: 1, MessageID: "middle", Parent: "first"},
@@ -155,7 +157,7 @@ func TestThreadsGroupRepliesWithoutUsingSubject(t *testing.T) {
 		t.Fatal(header)
 	}
 	originalKey := box.Key(box.Items[0])
-	box.Items = append([]mc.Summary{{UID: 13, Validity: 1, Parent: "latest"}}, box.Items...)
+	box.Items = append([]mail.Summary{{UID: 13, Validity: 1, Parent: "latest"}}, box.Items...)
 	group := threadFor(box.threads(), originalKey)
 	if len(group) != 4 || group[0].Key.UID != 13 || group[1].Key != originalKey {
 		t.Fatal("a new reply should remain grouped with previous messages", group)
@@ -164,8 +166,8 @@ func TestThreadsGroupRepliesWithoutUsingSubject(t *testing.T) {
 
 func TestCollapsedThreadCanLoadOlderMail(t *testing.T) {
 	box := &Mailbox{
-		Account: mc.Account{ID: "test"}, Folder: "INBOX", More: true,
-		Items: []mc.Summary{
+		Account: account.Account{ID: "test"}, Folder: "INBOX", More: true,
+		Items: []mail.Summary{
 			{UID: 2, Parent: "first", Subject: "Newest reply"},
 			{UID: 1, MessageID: "first", Subject: "Original"},
 		},
@@ -192,8 +194,8 @@ func TestCollapsedThreadCanLoadOlderMail(t *testing.T) {
 }
 
 func TestThreadReferencesTakePrecedenceOverParent(t *testing.T) {
-	box := Mailbox{Items: []mc.Summary{
-		{UID: 3, Validity: 1, MessageID: "reply@example.org", Parent: "unrelated@example.org", Thread: mc.ThreadHeaders{References: "root@example.org"}},
+	box := Mailbox{Items: []mail.Summary{
+		{UID: 3, Validity: 1, MessageID: "reply@example.org", Parent: "unrelated@example.org", Thread: mail.ThreadHeaders{References: "root@example.org"}},
 		{UID: 2, Validity: 1, MessageID: "unrelated@example.org"},
 		{UID: 1, Validity: 1, MessageID: "root@example.org"},
 	}}
@@ -204,7 +206,7 @@ func TestThreadReferencesTakePrecedenceOverParent(t *testing.T) {
 }
 
 func TestThreadDisplayOrdersByDateThenUID(t *testing.T) {
-	box := Mailbox{Items: []mc.Summary{
+	box := Mailbox{Items: []mail.Summary{
 		{UID: 4, Parent: "root", Date: time.Unix(30, 0)},
 		{UID: 3, Parent: "root", Date: time.Unix(10, 0)},
 		{UID: 2, Parent: "root", Date: time.Unix(10, 0)},

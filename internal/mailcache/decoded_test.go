@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestDecodedWorkingSet(t *testing.T) {
 	var l decodedLRU
 	key := func(i int) decodedKey { return decodedKey{uid: uint32(i)} }
 	for i := range decodedEntries {
-		l.add(key(i), mc.Message{Body: "hello"})
+		l.add(key(i), mail.Message{Body: "hello"})
 	}
 	l.get(key(0))
-	l.add(key(decodedEntries), mc.Message{Body: "another"})
+	l.add(key(decodedEntries), mail.Message{Body: "another"})
 	if _, ok := l.get(key(1)); ok {
 		t.Fatal("oldest entry was not evicted")
 	}
@@ -25,11 +25,11 @@ func TestDecodedWorkingSet(t *testing.T) {
 		t.Fatal("recently used entry was evicted")
 	}
 	large := strings.Repeat("x", maxDecodedEntry)
-	if l.add(key(100), mc.Message{Body: large, HTML: "x"}) {
+	if l.add(key(100), mail.Message{Body: large, HTML: "x"}) {
 		t.Fatal("oversize MIME admitted")
 	}
 	for i := range decodedBytes/maxDecodedEntry + 1 {
-		l.add(key(100+i), mc.Message{Body: large})
+		l.add(key(100+i), mail.Message{Body: large})
 	}
 	if l.size != decodedBytes || len(l.items) != decodedBytes/maxDecodedEntry {
 		t.Fatal(l.size, len(l.items))
@@ -41,8 +41,8 @@ func TestWarmReadRevalidatesMessage(t *testing.T) {
 	c := openTest(t, t.TempDir())
 	a := quotaAccount("one")
 	const f = "INBOX"
-	s := mc.Summary{UID: 1, Validity: 7, Cached: true}
-	must(t, c.StorePage(ctx, a, f, Page{Items: []mc.Summary{s}}, true))
+	s := mail.Summary{UID: 1, Validity: 7, Cached: true}
+	must(t, c.StorePage(ctx, a, f, Page{Items: []mail.Summary{s}}, true))
 	raw := []byte("Content-Type: text/plain\r\n\r\nfirst")
 	must(t, c.PutBody(ctx, a, f, s, raw))
 	k, _, err := c.bodyRef(ctx, a, f, s)
@@ -82,7 +82,7 @@ func TestWarmReadRevalidatesMessage(t *testing.T) {
 }
 
 func TestDecodedCallerIsolation(t *testing.T) {
-	src := mc.Message{Attachments: []mc.Attachment{{Name: "a", Data: []byte("file")}}, InlineImages: map[string][]byte{"cid": []byte("logo")}}
+	src := mail.Message{Attachments: []mail.Attachment{{Name: "a", Data: []byte("file")}}, InlineImages: map[string][]byte{"cid": []byte("logo")}}
 	copy := copyDecoded(src)
 	copy.Attachments[0].Data[0] = 'X'
 	copy.Attachments[0].Name = "X"
@@ -100,9 +100,9 @@ func BenchmarkReaderDecoded(b *testing.B) {
 	}
 	defer c.Close()
 	a := quotaAccount("one")
-	s := mc.Summary{UID: 1, Validity: 7, Cached: true}
+	s := mail.Summary{UID: 1, Validity: 7, Cached: true}
 	ctx := b.Context()
-	if err := c.StorePage(ctx, a, "INBOX", Page{Items: []mc.Summary{s}}, true); err != nil {
+	if err := c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{s}}, true); err != nil {
 		b.Fatal(err)
 	}
 	raw := []byte("Content-Type: text/html\r\n\r\n" + strings.Repeat("<p>Synthetic message</p>", 1000))

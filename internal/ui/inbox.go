@@ -7,7 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 var (
@@ -75,7 +76,7 @@ func (v *View) sidebar() {
 		})
 		ui.ScrollView().Label("邮箱目录").Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(2), s.PaddingRight(mailScrollbarGutter)).Children(func() {
-				ui.DynamicOnFunc(func() []mc.Account { return v.state.Config.Get().Accounts }, func(accounts []mc.Account) {
+				ui.DynamicOnFunc(func() []acct.Account { return v.state.Config.Get().Accounts }, func(accounts []acct.Account) {
 					for i, ac := range accounts {
 						current := ui.NewMemo(func() bool { return ac.ID == v.state.Box.Get().Account.ID })
 						open := v.state.Expanded[ac.ID]
@@ -130,7 +131,7 @@ func (v *View) sidebar() {
 							v.sidebarFolders(ac, current.Get)
 						})
 					}
-				}, slices.Equal[[]mc.Account])
+				}, slices.Equal[[]acct.Account])
 			})
 		})
 		v.syncNotices()
@@ -241,7 +242,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			if name := FolderLabels(b.Folders)[b.Folder]; name != "" {
 				return name
 			}
-			return FolderName(mc.Folder{Name: b.Folder})
+			return FolderName(mail.Folder{Name: b.Folder})
 		}).Style(v.heading(), line).TooltipTruncated()
 		ui.SearchField(v.state.Query).Placeholder("搜索已缓存邮件的主题、地址和正文").Label("搜索已缓存邮件").
 			Tooltip("匹配当前文件夹全部已缓存邮件的主题、发件人、收件人、抄送和已缓存正文。不访问网络，最多显示最新 200 封。").
@@ -260,7 +261,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
 		ui.Show(searching.Get, func() {
 			if v.actions.SearchRemote != nil {
-				ui.Show(func() bool { return v.state.Box.Get().Account.Protocol() == mc.Gmail }, func() {
+				ui.Show(func() bool { return v.state.Box.Get().Account.Protocol() == acct.Gmail }, func() {
 					ui.Button("在 Gmail 中搜索当前标签").Tooltip("将搜索词发送给 Google，支持 Gmail 搜索语法").
 						Disabled(func() bool {
 							sv := v.state.Search.Get()
@@ -464,6 +465,6 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 	})
 }
 
-func (v *View) locate(k Key) (mc.Summary, bool) {
+func (v *View) locate(k Key) (mail.Summary, bool) {
 	return ResolveSelection(v.state.Box.Peek(), v.state.Search.Peek(), v.state.Picked.Peek(), v.state.Message.Peek(), k)
 }

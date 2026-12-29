@@ -7,6 +7,8 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/weilence/mailvell/internal/account"
+	mailmodel "github.com/weilence/mailvell/internal/mail"
 )
 
 // FolderStatus is the mailbox metadata returned by STATUS or LIST-STATUS.
@@ -14,7 +16,7 @@ import (
 // require a reliable UIDVALIDITY and nonzero HIGHESTMODSEQ as appropriate.
 type FolderStatus struct {
 	Validity      uint32
-	UIDNext       imap.UID
+	UIDNext       mailmodel.LocalID
 	NumMessages   uint32
 	NumUnseen     uint32
 	HighestModSeq uint64
@@ -26,7 +28,7 @@ func folderStatusFromData(data *imap.StatusData) FolderStatus {
 		return status
 	}
 	status.Validity = data.UIDValidity
-	status.UIDNext = data.UIDNext
+	status.UIDNext = mailmodel.LocalID(data.UIDNext)
 	status.HighestModSeq = data.HighestModSeq
 	if data.NumMessages != nil {
 		status.NumMessages = *data.NumMessages
@@ -67,7 +69,7 @@ func (s *Session) SelectReadOnly(ctx context.Context, folder string) error {
 }
 
 func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (FolderPage, error) {
-	page := FolderPage{Validity: sel.UIDValidity, UIDNext: sel.UIDNext, HighestModSeq: sel.HighestModSeq}
+	page := FolderPage{Validity: sel.UIDValidity, UIDNext: mailmodel.LocalID(sel.UIDNext), HighestModSeq: sel.HighestModSeq}
 	if offset >= sel.NumMessages {
 		return page, nil
 	}
@@ -82,7 +84,7 @@ func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (Fo
 	if err != nil {
 		return page, err
 	}
-	page.Items = make([]Summary, 0, len(data))
+	page.Items = make([]mailmodel.Summary, 0, len(data))
 	for _, m := range data {
 		page.Items = append(page.Items, summaryFromFetch(m, sel.UIDValidity))
 	}
@@ -93,8 +95,8 @@ func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (Fo
 
 // Folders lists mailboxes and hierarchy containers and optional unseen counts. It never
 // selects a mailbox.
-func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
-	var out []Folder
+func (s *Session) Folders(ctx context.Context) ([]mailmodel.Folder, error) {
+	var out []mailmodel.Folder
 	err := s.run(ctx, func() error {
 		var opts imap.ListOptions
 		if s.client.Caps().Has(imap.CapListStatus) {
@@ -116,8 +118,8 @@ func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
 // FoldersWithStatus lists mailboxes and hierarchy containers and, when the server supports
 // LIST-STATUS, returns status metadata for every listed mailbox from that one
 // command. A rejected RETURN (STATUS ...) falls back once to plain LIST.
-func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]FolderStatus, bool, error) {
-	var out []Folder
+func (s *Session) FoldersWithStatus(ctx context.Context) ([]mailmodel.Folder, map[string]FolderStatus, bool, error) {
+	var out []mailmodel.Folder
 	var statuses map[string]FolderStatus
 	combined := false
 	err := s.run(ctx, func() error {
@@ -151,7 +153,7 @@ func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]F
 	return out, statuses, combined, err
 }
 
-func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {
+func (c Client) Folders(ctx context.Context, a account.Account) ([]mailmodel.Folder, error) {
 	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return nil, err
@@ -171,7 +173,7 @@ func firstAddress(as []imap.Address) string {
 	return (&mail.Address{Name: a.Name, Address: a.Mailbox + "@" + a.Host}).String()
 }
 
-func (c Client) List(ctx context.Context, a Account, folder string, offset, limit uint32) ([]Summary, error) {
+func (c Client) List(ctx context.Context, a account.Account, folder string, offset, limit uint32) ([]mailmodel.Summary, error) {
 	page, err := c.ListPage(ctx, a, folder, offset, limit)
 	return page.Items, err
 }
@@ -181,9 +183,9 @@ func (c Client) List(ctx context.Context, a Account, folder string, offset, limi
 type FolderPage struct {
 	Cursor, NextPage string
 	Validity         uint32
-	UIDNext          imap.UID
+	UIDNext          mailmodel.LocalID
 	HighestModSeq    uint64
-	Items            []Summary
+	Items            []mailmodel.Summary
 	More             bool
 }
 
@@ -203,7 +205,7 @@ func (s *Session) ListPage(ctx context.Context, folder string, offset, limit uin
 	return page, err
 }
 
-func (c Client) ListPage(ctx context.Context, a Account, folder string, offset, limit uint32) (FolderPage, error) {
+func (c Client) ListPage(ctx context.Context, a account.Account, folder string, offset, limit uint32) (FolderPage, error) {
 	session, err := c.Backend(a).Open(ctx)
 	if err != nil {
 		return FolderPage{}, err
@@ -212,8 +214,8 @@ func (c Client) ListPage(ctx context.Context, a Account, folder string, offset, 
 	return session.Page(ctx, folder, PageRequest{Offset: offset, Limit: limit})
 }
 
-func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) Summary {
-	v := Summary{UID: m.UID, Validity: validity, Date: m.InternalDate, Size: m.RFC822Size}
+func summaryFromFetch(m *imapclient.FetchMessageBuffer, validity uint32) mailmodel.Summary {
+	v := mailmodel.Summary{UID: mailmodel.LocalID(m.UID), Validity: validity, Date: m.InternalDate, Size: m.RFC822Size}
 	if m.Envelope != nil {
 		v.To = addresses(m.Envelope.To)
 		v.Cc = addresses(m.Envelope.Cc)

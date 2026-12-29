@@ -1,16 +1,19 @@
 package app
 
 import (
+	"testing"
+
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"testing"
 )
 
 func TestLoadImagesSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	ac := cacheTestAccount()
-	item := mc.Summary{UID: 1, Validity: 3, Subject: "Pictures", From: "sender@example.org", Seen: true, Cached: true}
+	item := mail.Summary{UID: 1, Validity: 3, Subject: "Pictures", From: "sender@example.org", Seen: true, Cached: true}
 	for _, restart := range []bool{false, true} {
 		disk, err := mailcache.OpenCurrent(dir)
 		if err != nil {
@@ -23,9 +26,9 @@ func TestLoadImagesSurvivesRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []mc.Account{ac}})
+		a := newApp(mc.Store{Secrets: fakeSecrets{}}, mc.Config{Accounts: []account.Account{ac}})
 		a.disk = disk
-		box := &mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{item}}
+		box := &mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{item}}
 		a.Box.Set(box)
 		a.Message.Set(&m)
 		a.Chosen.Set(box.Key(item))

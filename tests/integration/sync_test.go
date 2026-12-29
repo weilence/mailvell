@@ -3,12 +3,14 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"github.com/weilence/mailvell/internal/mail"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
@@ -24,8 +26,8 @@ func TestIncrementalSync(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a := mc.Account{ID: "a", Email: "user@example.org", Incoming: endpoint(t, srv.Addr, "user", false)}
-	c := mc.Client{Secrets: testutil.Secrets{mc.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
+	a := account.Account{ID: "a", Email: "user@example.org", Incoming: endpoint(t, srv.Addr, "user", false)}
+	c := mc.Client{Secrets: testutil.Secrets{account.AccountSecret(a.ID): "test"}, Roots: srv.Roots}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
@@ -42,7 +44,7 @@ func TestIncrementalSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, ok, err := disk.State(ctx, a, "INBOX")
-	if err != nil || !ok || !slices.Equal(state.UIDs, []imap.UID{items[2].UID, items[1].UID, items[0].UID}) {
+	if err != nil || !ok || !slices.Equal(state.UIDs, []mail.LocalID{items[2].UID, items[1].UID, items[0].UID}) {
 		t.Fatal("invalid cache baseline", state, err)
 	}
 	changes, err := c.Sync(ctx, a, "INBOX", state, 100)
@@ -95,7 +97,7 @@ func TestIncrementalSync(t *testing.T) {
 	}
 
 	// A cache holding only the newest message still knows older mail exists.
-	partial, err := c.Sync(ctx, a, "INBOX", mc.SyncState{Validity: state.Validity, UIDs: []imap.UID{added.UID}}, 100)
+	partial, err := c.Sync(ctx, a, "INBOX", mc.SyncState{Validity: state.Validity, UIDs: []mail.LocalID{added.UID}}, 100)
 	if err != nil || partial.Full || len(partial.Added) != 0 || !partial.More {
 		t.Fatalf("partial cache: %+v %v", partial, err)
 	}
@@ -112,7 +114,7 @@ func TestIncrementalSync(t *testing.T) {
 		}
 	}
 	next := state
-	next.UIDs = []imap.UID{items[1].UID, items[0].UID, added.UID}
+	next.UIDs = []mail.LocalID{items[1].UID, items[0].UID, added.UID}
 	if full, err := c.Sync(ctx, a, "INBOX", next, 1); err != nil || !full.Full {
 		t.Fatalf("burst over limit: %+v %v", full, err)
 	}

@@ -3,11 +3,13 @@ package mailcore
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/weilence/mailvell/internal/account"
 )
 
 func TestRemoteImageSenderPolicy(t *testing.T) {
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
-	cfg := Config{Accounts: []Account{{ID: "one"}, {ID: "two"}}}
+	cfg := Config{Accounts: []account.Account{{ID: "one"}, {ID: "two"}}}
 	if cfg.AllowsRemoteImages("one", "Alice <alice@example.org>") {
 		t.Fatal("remote images should be blocked by default")
 	}
@@ -34,7 +36,7 @@ func TestRemoteImageSenderPolicy(t *testing.T) {
 
 func TestImageProxyPersistence(t *testing.T) {
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
-	cfg := Config{Accounts: []Account{{ID: "one"}}}
+	cfg := Config{Accounts: []account.Account{{ID: "one"}}}
 	if cfg.EffectiveImageProxy().Mode != ImageProxySystem {
 		t.Fatal("default should be system")
 	}

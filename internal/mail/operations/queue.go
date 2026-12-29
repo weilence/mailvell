@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -201,7 +203,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			break
 		}
 		ac, found := cfg.AccountByID(op.AccountID)
-		target := operationTarget(op, found && ac.Protocol() == mc.Gmail)
+		target := operationTarget(op, found && ac.Protocol() == account.Gmail)
 		if op.Failed {
 			// Preserve the first failure, including across restarts. Later
 			// blocked rows already include its reason.
@@ -277,8 +279,8 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 	return result
 }
 
-func (s *Service) applyOperation(ctx context.Context, ac mc.Account, op mailcache.Operation) error {
-	x := mc.Summary{UID: op.UID, Validity: op.Validity, RemoteID: op.IMAPRemote}
+func (s *Service) applyOperation(ctx context.Context, ac account.Account, op mailcache.Operation) error {
+	x := mail.Summary{UID: op.UID, Validity: op.Validity, RemoteID: op.IMAPRemote}
 	switch op.Action {
 	case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
 		editor, ok := s.clientNow().Backend(ac).(mc.LabelEditor)
@@ -341,7 +343,7 @@ func operationTarget(op mailcache.Operation, gmailAPI bool) queueTarget {
 
 // Enqueue persists an offline operation in the same transaction that updates
 // the cached summary. Callers may then update their local view optimistically.
-func (s *Service) Enqueue(ctx context.Context, ac mc.Account, folder string, summary mc.Summary, action, target string) error {
+func (s *Service) Enqueue(ctx context.Context, ac account.Account, folder string, summary mail.Summary, action, target string) error {
 	cache := s.cacheNow()
 	if cache == nil {
 		return errors.New("本地缓存不可用")

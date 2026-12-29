@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
@@ -18,13 +19,13 @@ import (
 
 func TestGoogleProtocolSwitchDenied(t *testing.T) {
 	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "synthetic")
-	old := mc.Account{ID: "one", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "old"}}
+	old := account.Account{ID: "one", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: account.Gmail, ID: "old"}}
 	keys := testutil.Secrets{old.Grant.Key(): "original"}
 	client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
-	cfg := mc.Config{Accounts: []mc.Account{old}}
+	cfg := mc.Config{Accounts: []account.Account{old}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	next, err := client.AuthorizeMailbox(ctx, mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, mailauth.Google, mc.IMAP, func(raw string) error {
+	next, err := client.AuthorizeMailbox(ctx, mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, mailauth.Google, account.IMAP, func(raw string) error {
 		u, err := url.Parse(raw)
 		if err != nil {
 			return err
@@ -54,7 +55,7 @@ func TestDeniedConsent(t *testing.T) {
 			client := mc.Client{Secrets: keys, OAuth: mailauth.New(keys)}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, mc.Account{Email: "test@example.org"}, provider, provider.DefaultProtocol(), func(raw string) error {
+			cfg, err := client.AuthorizeMailbox(ctx, store, mc.Config{}, account.Account{Email: "test@example.org"}, provider, provider.DefaultProtocol(), func(raw string) error {
 				u, err := url.Parse(raw)
 				if err != nil {
 					return err

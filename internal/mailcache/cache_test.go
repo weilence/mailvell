@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -34,10 +36,10 @@ func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	must(t, err)
 	must(t, original.Close())
 
-	a := mc.Account{ID: "test"}
+	a := account.Account{ID: "test"}
 	c, err := OpenCurrent(dir)
 	must(t, err)
-	must(t, c.StorePage(t.Context(), a, "INBOX", Page{Folders: []mc.Folder{{Name: "Archive"}}}, true))
+	must(t, c.StorePage(t.Context(), a, "INBOX", Page{Folders: []mail.Folder{{Name: "Archive"}}}, true))
 	must(t, c.Close())
 	if _, err := Open(dir); !errors.Is(err, errSchema) {
 		t.Fatalf("original schema replaced: %v", err)
@@ -78,9 +80,9 @@ func TestOpenCurrentPreservesOldV5Cache(t *testing.T) {
 func TestPendingSentReopen(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
-	a := mc.Account{ID: "a", Email: "user@example.org"}
-	i := mc.Identity{ID: "smtp", Email: "alias@example.org", AccountID: a.ID}
-	cfg := mc.Config{Accounts: []mc.Account{a}, Identities: []mc.Identity{i}}
+	a := account.Account{ID: "a", Email: "user@example.org"}
+	i := account.Identity{ID: "smtp", Email: "alias@example.org", AccountID: a.ID}
+	cfg := mc.Config{Accounts: []account.Account{a}, Identities: []account.Identity{i}}
 	c := openTest(t, dir)
 	raw := []byte("Message-ID: <test@example.org>\r\n\r\nbody")
 	id, err := c.QueueSent(ctx, a, i, raw)
@@ -120,8 +122,8 @@ func TestPendingSentReopen(t *testing.T) {
 func TestStaleWriteCleanup(t *testing.T) {
 	c := openTest(t, t.TempDir())
 	ctx := t.Context()
-	a := mc.Account{ID: "a"}
-	s := mc.Summary{Validity: 2, UID: 1}
+	a := account.Account{ID: "a"}
+	s := mail.Summary{Validity: 2, UID: 1}
 	raw := []byte("orphan")
 	if err := c.PutBody(ctx, a, "INBOX", s, raw); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)

@@ -6,13 +6,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mailauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestNativeThreadsAndExplicitSearch(t *testing.T) {
-	ac := mc.Account{ID: "one", Grant: mailauth.Grant{ID: "test", Provider: mailauth.Google}}
-	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{
+	ac := acct.Account{ID: "one", Grant: mailauth.Grant{ID: "test", Provider: mailauth.Google}}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{
 		{UID: 1, Validity: 1, RemoteThread: "a", Subject: "First"},
 		{UID: 2, Validity: 1, RemoteThread: "a", Subject: "Second", MessageID: "parent"},
 		{UID: 3, Validity: 1, RemoteThread: "b", Subject: "Third", Parent: "parent"},
@@ -20,7 +22,7 @@ func TestNativeThreadsAndExplicitSearch(t *testing.T) {
 	if groups := box.threads(); len(groups) != 2 || len(groups[0]) != 2 {
 		t.Fatal(groups)
 	}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	state := NewState(&mc.Config{Accounts: []acct.Account{ac}}, box)
 	var query string
 	v := NewView(state, Actions{SearchRemote: func(q string) { query = q }})
 	tt := ui.NewTester(func() { v.messageList(v.threadGroups(), nil) }, 380, 620)
@@ -45,16 +47,16 @@ func TestNativeThreadsAndExplicitSearch(t *testing.T) {
 }
 
 func TestGmailIMAPSidebar(t *testing.T) {
-	ac := mc.Account{ID: "one", Incoming: mc.Endpoint{Host: "imap.gmail.com"}}
+	ac := acct.Account{ID: "one", Incoming: acct.Endpoint{Host: "imap.gmail.com"}}
 	box := &Mailbox{Account: ac, Folder: "INBOX"}
 	var list []*imap.ListData
 	for _, path := range []string{"INBOX", "[Gmail]", "[Gmail]/已发邮件", "[Gmail]/草稿", "[Gmail]/已删除邮件", "[Gmail]/重要", "[Google Mail]/All Mail", "[Gmail]/Spam", "Projects/Work"} {
 		list = append(list, &imap.ListData{Mailbox: path, Delim: '/'})
 	}
 	box.Folders = mc.IMAPFolders(ac.Incoming.Host, list)
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	state := NewState(&mc.Config{Accounts: []acct.Account{ac}}, box)
 	var opened string
-	v := NewView(state, Actions{OpenFolder: func(_ mc.Account, path string) { opened = path }})
+	v := NewView(state, Actions{OpenFolder: func(_ acct.Account, path string) { opened = path }})
 	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 240, 600)
 	for _, label := range []string{"收件箱", "已发送", "草稿箱", "已删除", "重要邮件", "所有邮件", "垃圾邮件", "Projects"} {
 		if !tt.HasText(label) {
@@ -79,7 +81,7 @@ func TestGmailIMAPSidebar(t *testing.T) {
 }
 
 func TestInboxLabels(t *testing.T) {
-	labels := FolderLabels([]mc.Folder{{Name: "Archive"}, {Name: "归档"}, {Name: "INBOX"}, {Name: "Drafts-Server", Role: mc.RoleDrafts}, {Name: "Team/Updates"}})
+	labels := FolderLabels([]mail.Folder{{Name: "Archive"}, {Name: "归档"}, {Name: "INBOX"}, {Name: "Drafts-Server", Role: mail.RoleDrafts}, {Name: "Team/Updates"}})
 	for path, want := range map[string]string{"Archive": "Archive", "归档": "归档", "INBOX": "收件箱", "Drafts-Server": "草稿箱", "Team/Updates": "Team/Updates"} {
 		if labels[path] != want {
 			t.Errorf("%s displayed as %s", path, labels[path])
@@ -94,10 +96,10 @@ func TestInboxLabels(t *testing.T) {
 }
 
 func TestMessageListRefreshOnScroll(t *testing.T) {
-	account := mc.Account{ID: "test"}
-	box := &Mailbox{Account: account, Folder: "INBOX", Items: make([]mc.Summary, 24)}
+	account := acct.Account{ID: "test"}
+	box := &Mailbox{Account: account, Folder: "INBOX", Items: make([]mail.Summary, 24)}
 	for i := range box.Items {
-		box.Items[i].UID = imap.UID(i + 1)
+		box.Items[i].UID = mail.LocalID(i + 1)
 	}
 	state := NewState(&mc.Config{}, box)
 	refreshes := 0
@@ -198,8 +200,8 @@ func TestMessageListRefreshOnScroll(t *testing.T) {
 
 func TestRefreshPushesListAndSpringsBack(t *testing.T) {
 	box := &Mailbox{
-		Account: mc.Account{ID: "test"}, Folder: "INBOX",
-		Items: []mc.Summary{{UID: 1, Subject: "已加载邮件"}},
+		Account: acct.Account{ID: "test"}, Folder: "INBOX",
+		Items: []mail.Summary{{UID: 1, Subject: "已加载邮件"}},
 	}
 	for _, reducedMotion := range []bool{false, true} {
 		name := "animated"
@@ -257,12 +259,12 @@ func TestRefreshPushesListAndSpringsBack(t *testing.T) {
 }
 
 func TestCompactSidebarRowsKeepTheirBackgroundOnHover(t *testing.T) {
-	account := mc.Account{ID: "test", Name: "工作邮箱"}
-	second := mc.Account{ID: "other", Name: "个人邮箱"}
-	box := &Mailbox{Account: account, Folder: "INBOX", Folders: []mc.Folder{
+	account := acct.Account{ID: "test", Name: "工作邮箱"}
+	second := acct.Account{ID: "other", Name: "个人邮箱"}
+	box := &Mailbox{Account: account, Folder: "INBOX", Folders: []mail.Folder{
 		{Name: "INBOX", Selectable: true}, {Name: "Projects", Selectable: true},
 	}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{account, second}}, box)
+	state := NewState(&mc.Config{Accounts: []acct.Account{account, second}}, box)
 	v := NewView(state, Actions{})
 	tt := ui.NewTester(func() {
 		v.windowTheme()
@@ -317,9 +319,9 @@ func TestCompactSidebarRowsKeepTheirBackgroundOnHover(t *testing.T) {
 }
 
 func TestSidebarOnlyCallsAttentionToFailures(t *testing.T) {
-	active := mc.Account{ID: "one", Name: "工作"}
-	other := mc.Account{ID: "two", Name: "个人", Grant: mailauth.Grant{ID: "grant", Provider: mailauth.Google}}
-	state := NewState(&mc.Config{Accounts: []mc.Account{active, other}}, &Mailbox{Account: active, Folder: "INBOX"})
+	active := acct.Account{ID: "one", Name: "工作"}
+	other := acct.Account{ID: "two", Name: "个人", Grant: mailauth.Grant{ID: "grant", Provider: mailauth.Google}}
+	state := NewState(&mc.Config{Accounts: []acct.Account{active, other}}, &Mailbox{Account: active, Folder: "INBOX"})
 	var opened string
 	v := NewView(state, Actions{OpenAccounts: func(id string) { opened = id }})
 	tt := ui.NewTester(v.sidebar, 216, 700)

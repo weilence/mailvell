@@ -11,12 +11,14 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	acct "github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func TestSenderChoices(t *testing.T) {
-	a := mc.Account{ID: "primary", Email: "me@example.org", Outgoing: mc.Endpoint{Host: "default"}}
-	cfg := mc.Config{Accounts: []mc.Account{a}, Identities: []mc.Identity{
+	a := acct.Account{ID: "primary", Email: "me@example.org", Outgoing: acct.Endpoint{Host: "default"}}
+	cfg := mc.Config{Accounts: []acct.Account{a}, Identities: []acct.Identity{
 		{ID: "other", AccountID: "other", Email: "unrelated@example.org"},
 		{ID: "alias", AccountID: a.ID, Email: "alias@example.net"},
 		{ID: "same", AccountID: a.ID, Email: a.Email},
@@ -25,42 +27,42 @@ func TestSenderChoices(t *testing.T) {
 	if len(senders) != 3 || j != 0 || senders[0].Outgoing.Host != "default" {
 		t.Fatal(senders, j)
 	}
-	_, j = senderChoices(cfg, a, &mc.Summary{To: "alias@example.net", Cc: a.Email})
+	_, j = senderChoices(cfg, a, &mail.Summary{To: "alias@example.net", Cc: a.Email})
 	if j != 1 {
 		t.Fatal("reply should use matching alias")
 	}
-	_, j = senderChoices(cfg, a, &mc.Summary{To: a.Email})
+	_, j = senderChoices(cfg, a, &mail.Summary{To: a.Email})
 	if j != 0 {
 		t.Fatal("same address must prefer account SMTP")
 	}
 }
 
 type sendCall struct {
-	account  mc.Account
-	identity mc.Identity
-	draft    mc.Draft
+	account  acct.Account
+	identity acct.Identity
+	draft    mail.Draft
 }
 
 func TestSenderLabels(t *testing.T) {
-	senders := []mc.Identity{
-		{Name: "工作", Email: "work@example.org", Outgoing: mc.Endpoint{Host: "smtp-a.example"}},
-		{Name: "别名", Email: "work@example.org", Outgoing: mc.Endpoint{Host: "smtp-b.example"}},
-		{Name: "另一个", Email: "other@example.org", Outgoing: mc.Endpoint{Host: "smtp-c.example"}},
+	senders := []acct.Identity{
+		{Name: "工作", Email: "work@example.org", Outgoing: acct.Endpoint{Host: "smtp-a.example"}},
+		{Name: "别名", Email: "work@example.org", Outgoing: acct.Endpoint{Host: "smtp-b.example"}},
+		{Name: "另一个", Email: "other@example.org", Outgoing: acct.Endpoint{Host: "smtp-c.example"}},
 	}
 	want := []string{"工作 <work@example.org>  ·  smtp-a.example", "别名 <work@example.org>  ·  smtp-b.example", "另一个 <other@example.org>"}
 	if labels := senderLabels(senders); !slices.Equal(labels, want) {
 		t.Fatal(labels)
 	}
-	same := senderLabels([]mc.Identity{senders[0], senders[0]})
+	same := senderLabels([]acct.Identity{senders[0], senders[0]})
 	if same[0] == same[1] || !strings.Contains(same[1], "（2）") {
 		t.Fatal(same)
 	}
 }
 
 func TestComposeWindow(t *testing.T) {
-	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org", Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
-	alias := mc.Identity{ID: "alias", AccountID: "work", Name: "别名", Email: "alias@example.org", Outgoing: mc.Endpoint{Host: "smtp-alias.example", Port: "587", Security: "STARTTLS"}}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{alias}})
+	ac := acct.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org", Outgoing: acct.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
+	alias := acct.Identity{ID: "alias", AccountID: "work", Name: "别名", Email: "alias@example.org", Outgoing: acct.Endpoint{Host: "smtp-alias.example", Port: "587", Security: "STARTTLS"}}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []acct.Account{ac}, Identities: []acct.Identity{alias}})
 	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX"})
 	ttMain := ui.NewTester(a.view, 1200, 750)
 	var opened *composer
@@ -78,7 +80,7 @@ func TestComposeWindow(t *testing.T) {
 	var mu sync.Mutex
 	var calls []sendCall
 	release := make(chan struct{})
-	a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		mu.Lock()
 		calls = append(calls, sendCall{acc, i, d})
 		mu.Unlock()
@@ -145,8 +147,8 @@ func TestComposeWindow(t *testing.T) {
 		t.Fatal(a.Status.Peek())
 	}
 
-	fresh := func(files []mc.Attachment) (*composer, *ui.Tester) {
-		c := a.buildComposer(ac, []mc.Identity{ac.DefaultSender(), alias}, 0, "写邮件", mc.Draft{}, files, false, key{})
+	fresh := func(files []mail.Attachment) (*composer, *ui.Tester) {
+		c := a.buildComposer(ac, []acct.Identity{ac.DefaultSender(), alias}, 0, "写邮件", mail.Draft{}, files, false, key{})
 		return c, ui.NewTester(c.windowView, 880, 720)
 	}
 	// A clean draft closes without prompting.
@@ -194,10 +196,10 @@ func TestComposeWindow(t *testing.T) {
 		t.Fatal("discarding must close the window")
 	}
 	// A failed submission keeps the fields, attachments and a real cause.
-	a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		return "", nil, nil, errors.New("smtp refused")
 	}
-	failed, tf := fresh([]mc.Attachment{{Name: "report.pdf", Data: []byte("data")}})
+	failed, tf := fresh([]mail.Attachment{{Name: "report.pdf", Data: []byte("data")}})
 	clickF := func(label string) {
 		t.Helper()
 		if err := tf.Click(label); err != nil {
@@ -220,7 +222,7 @@ func TestComposeWindow(t *testing.T) {
 	}
 	// SMTP acceptance with a failed archive closes the window and leaves
 	// a retryable copy and notice in the main window.
-	a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		return "", []byte("raw-message"), errors.New("已发送文件夹不可用"), nil
 	}
 	archive, ta := fresh(nil)
@@ -246,7 +248,7 @@ func TestComposeWindow(t *testing.T) {
 func TestForwardOpensWindow(t *testing.T) {
 	a, tt, _, _, _, _ := inlineReplyFixture(t)
 	b := *a.Box.Peek()
-	a.Message.Set(&mc.Message{Summary: b.Items[0], Body: "原始正文内容", Attachments: []mc.Attachment{{Name: "plan.pdf", Data: []byte("pdf")}}})
+	a.Message.Set(&mail.Message{Summary: b.Items[0], Body: "原始正文内容", Attachments: []mail.Attachment{{Name: "plan.pdf", Data: []byte("pdf")}}})
 	tt.Frame()
 	var opened *composer
 	a.openComposer = func(c *composer) { opened = c }
@@ -266,11 +268,11 @@ func TestForwardOpensWindow(t *testing.T) {
 }
 
 func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
-	acA := mc.Account{ID: "a", Name: "甲邮箱", Email: "a@example.org", Outgoing: mc.Endpoint{Host: "smtp-a.example", Port: "465", Security: "TLS"}}
-	acB := mc.Account{ID: "b", Name: "乙邮箱", Email: "b@example.org", Outgoing: mc.Endpoint{Host: "smtp-b.example", Port: "465", Security: "TLS"}}
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{acA, acB}, Identities: []mc.Identity{
-		{ID: "alias-a", AccountID: "a", Name: "甲别名", Email: "alias-a@example.org", Outgoing: mc.Endpoint{Host: "smtp-alias-a.example", Port: "465", Security: "TLS"}},
-		{ID: "alias-b", AccountID: "b", Name: "乙别名", Email: "alias-b@example.org", Outgoing: mc.Endpoint{Host: "smtp-alias-b.example", Port: "465", Security: "TLS"}},
+	acA := acct.Account{ID: "a", Name: "甲邮箱", Email: "a@example.org", Outgoing: acct.Endpoint{Host: "smtp-a.example", Port: "465", Security: "TLS"}}
+	acB := acct.Account{ID: "b", Name: "乙邮箱", Email: "b@example.org", Outgoing: acct.Endpoint{Host: "smtp-b.example", Port: "465", Security: "TLS"}}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []acct.Account{acA, acB}, Identities: []acct.Identity{
+		{ID: "alias-a", AccountID: "a", Name: "甲别名", Email: "alias-a@example.org", Outgoing: acct.Endpoint{Host: "smtp-alias-a.example", Port: "465", Security: "TLS"}},
+		{ID: "alias-b", AccountID: "b", Name: "乙别名", Email: "alias-b@example.org", Outgoing: acct.Endpoint{Host: "smtp-alias-b.example", Port: "465", Security: "TLS"}},
 	}})
 	a.Box.Set(&mailbox{Account: acA, Folder: "INBOX"})
 	tt := ui.NewTester(a.view, 1200, 750)
@@ -298,7 +300,7 @@ func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var got sendCall
-	a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+	a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 		mu.Lock()
 		got = sendCall{acc, i, d}
 		mu.Unlock()
@@ -327,20 +329,20 @@ func TestComposeKeepsAccountAcrossInboxSwitch(t *testing.T) {
 	checkClean(t, tt, ct)
 }
 
-func inlineReplyFixture(t *testing.T) (*app, *ui.Tester, *testWindowHost, mc.Account, key, key) {
+func inlineReplyFixture(t *testing.T) (*app, *ui.Tester, *testWindowHost, acct.Account, key, key) {
 	t.Helper()
-	ac := mc.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org", Outgoing: mc.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
-	cfg := mc.Config{Accounts: []mc.Account{ac}, Identities: []mc.Identity{
-		{ID: "alias", AccountID: "work", Name: "别名", Email: "alias@example.org", Outgoing: mc.Endpoint{Host: "smtp-alias.example", Port: "587", Security: "STARTTLS"}},
+	ac := acct.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org", Outgoing: acct.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS"}}
+	cfg := mc.Config{Accounts: []acct.Account{ac}, Identities: []acct.Identity{
+		{ID: "alias", AccountID: "work", Name: "别名", Email: "alias@example.org", Outgoing: acct.Endpoint{Host: "smtp-alias.example", Port: "587", Security: "STARTTLS"}},
 	}}
 	a := newApp(mc.Store{}, cfg)
 	h := installTestWindows(t, a)
-	first := mc.Summary{UID: 1, Validity: 1, MessageID: "m1", Subject: "季度计划", From: "June <june@example.org>", To: "work@example.org", Cc: "team@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local)}
-	second := mc.Summary{UID: 2, Validity: 1, MessageID: "m2", Subject: "另一封邮件", From: "July <july@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)}
-	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mc.Folder{{Name: "INBOX", Selectable: true}}, Items: []mc.Summary{first, second}}
+	first := mail.Summary{UID: 1, Validity: 1, MessageID: "m1", Subject: "季度计划", From: "June <june@example.org>", To: "work@example.org", Cc: "team@example.org", Date: time.Date(2026, 12, 14, 9, 30, 0, 0, time.Local)}
+	second := mail.Summary{UID: 2, Validity: 1, MessageID: "m2", Subject: "另一封邮件", From: "July <july@example.org>", To: "work@example.org", Date: time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)}
+	b := &mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}}, Items: []mail.Summary{first, second}}
 	a.Box.Set(b)
 	a.Chosen.Set(b.Key(first))
-	a.Message.Set(&mc.Message{Summary: first, Body: "原始正文内容"})
+	a.Message.Set(&mail.Message{Summary: first, Body: "原始正文内容"})
 	tt := ui.NewTester(a.view, 1200, 750)
 	return a, tt, h, ac, b.Key(first), b.Key(second)
 }
@@ -462,7 +464,7 @@ func TestReplyWindow(t *testing.T) {
 		var mu sync.Mutex
 		var got []sendCall
 		release := make(chan struct{})
-		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+		a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 			mu.Lock()
 			got = append(got, sendCall{acc, i, d})
 			mu.Unlock()
@@ -520,7 +522,7 @@ func TestReplyWindow(t *testing.T) {
 
 	t.Run("failure keeps content in the window and retries", func(t *testing.T) {
 		a, tt, h, _, first, _ := inlineReplyFixture(t)
-		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+		a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 			return "", nil, nil, errors.New("smtp refused")
 		}
 		c, w, ct := openReplyForTest(t, a, tt, h, "回复")
@@ -538,7 +540,7 @@ func TestReplyWindow(t *testing.T) {
 		if a.Chosen.Peek() != first || a.Message.Peek() == nil || a.Message.Peek().Body != "原始正文内容" {
 			t.Fatal("failure changed the main reading view")
 		}
-		a.deliverMail = func(ctx context.Context, acc mc.Account, i mc.Identity, d mc.Draft) (string, []byte, error, error) {
+		a.deliverMail = func(ctx context.Context, acc acct.Account, i acct.Identity, d mail.Draft) (string, []byte, error, error) {
 			return "", nil, nil, nil
 		}
 		if err := ct.Click("发送"); err != nil {
@@ -552,10 +554,10 @@ func TestReplyWindow(t *testing.T) {
 }
 
 func TestReplyToMailingListUsesStandardHeaders(t *testing.T) {
-	original := mc.Summary{From: "author@example.org", ReplyTo: "other@example.org", To: "me@example.org",
+	original := mail.Summary{From: "author@example.org", ReplyTo: "other@example.org", To: "me@example.org",
 		MessageID: "current@example.org", Parent: "parent@example.org", Subject: "Topic",
-		Thread:  mc.ThreadHeaders{References: "root@example.org parent@example.org"},
-		Headers: mc.MessageHeaders{ListPost: "<mailto:dev@example.org?bcc=hidden@example.org>"}}
+		Thread:  mail.ThreadHeaders{References: "root@example.org parent@example.org"},
+		Headers: mail.MessageHeaders{ListPost: "<mailto:dev@example.org?bcc=hidden@example.org>"}}
 	d := reply(original, "Body", "回复至邮件列表", mc.Config{})
 	if d.To != "dev@example.org" || d.Cc != "" || d.Bcc != "" || d.InReplyTo != "current@example.org" ||
 		d.References != "root@example.org parent@example.org" || d.Subject != "Re: Topic" {
@@ -574,13 +576,13 @@ func TestReplyToMailingListUsesStandardHeaders(t *testing.T) {
 func TestListReplyFromReaderOpensDraft(t *testing.T) {
 	a, tt, h, _, first, _ := inlineReplyFixture(t)
 	b := *a.Box.Peek()
-	b.Items = append([]mc.Summary(nil), b.Items...)
+	b.Items = append([]mail.Summary(nil), b.Items...)
 	at := b.Find(first)
-	b.Items[at].Headers = mc.MessageHeaders{Sender: "owner@example.org", ListID: "Dev <dev.example.org>", ListPost: "<mailto:dev@example.org>", ListUnsubscribe: "<mailto:dev-unsubscribe@example.org>"}
-	b.Items[at].Thread = mc.ThreadHeaders{References: "root@example.org"}
+	b.Items[at].Headers = mail.MessageHeaders{Sender: "owner@example.org", ListID: "Dev <dev.example.org>", ListPost: "<mailto:dev@example.org>", ListUnsubscribe: "<mailto:dev-unsubscribe@example.org>"}
+	b.Items[at].Thread = mail.ThreadHeaders{References: "root@example.org"}
 	b.Items[at].ReplyTo = "author@example.org"
 	a.publish(&b)
-	a.Message.Set(&mc.Message{Summary: b.Items[at], Body: "A list message"})
+	a.Message.Set(&mail.Message{Summary: b.Items[at], Body: "A list message"})
 	tt.Frame()
 	c, w, ct := openReplyForTest(t, a, tt, h, "回复至邮件列表")
 	if c.To.Peek() != "dev@example.org" || c.Cc.Peek() != "" || c.inReplyTo != "m1" || c.references != "root@example.org" || w.IsDestroyed() {

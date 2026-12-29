@@ -6,15 +6,17 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func TestLayoutRestart(t *testing.T) {
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
-	cfg := mc.Config{Accounts: []mc.Account{{ID: "work", Name: "工作", Email: "work@example.org"}, {ID: "home", Email: "home@example.org"}}}
+	cfg := mc.Config{Accounts: []account.Account{{ID: "work", Name: "工作", Email: "work@example.org"}, {ID: "home", Email: "home@example.org"}}}
 	a := newApp(st, cfg)
-	a.directories["home"] = []mc.Folder{{Name: "Personal", Selectable: true}}
+	a.directories["home"] = []mail.Folder{{Name: "Personal", Selectable: true}}
 	tt := ui.NewTester(a.view, 1280, 820)
 	work, hasWork := tt.AccessByRole(ui.RoleButton, "工作")
 	home, hasHome := tt.AccessByRole(ui.RoleButton, "home@example.org")
@@ -83,7 +85,7 @@ func TestLayoutRestart(t *testing.T) {
 }
 
 func TestSyncDoesNotShiftInbox(t *testing.T) {
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "work"}}})
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{{ID: "work"}}})
 	tt := ui.NewTester(a.view, 1080, 700)
 	defer tt.Close()
 	before, ok := tt.Find("写邮件")
@@ -115,7 +117,7 @@ func TestSyncDoesNotShiftInbox(t *testing.T) {
 }
 
 func TestPendingNoticeSurvivesRefresh(t *testing.T) {
-	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "work"}}})
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{{ID: "work"}}})
 	a.Pending.Set(true)
 	tt := ui.NewTester(a.view, 1080, 700)
 	a.setStatus(statusSyncDone, "同步完成")

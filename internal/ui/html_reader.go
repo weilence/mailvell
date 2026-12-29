@@ -13,6 +13,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailhtml"
 )
@@ -38,9 +40,9 @@ type readerSnapshot struct {
 }
 type readerItem struct {
 	ID                                 int
-	Row                                mc.Summary
+	Row                                mail.Summary
 	Open, Allow, Invalid, Retry, Plain bool
-	Message                            *mc.Message
+	Message                            *mail.Message
 }
 type wireCard struct {
 	ID                                        int
@@ -71,11 +73,11 @@ type wireRun struct {
 	Link int // one-based, zero means ordinary text
 }
 
-func embeddedFile(m *mc.Message, file mc.Attachment, embedded map[string]bool) bool {
+func embeddedFile(m *mail.Message, file mail.Attachment, embedded map[string]bool) bool {
 	return embedded[file.ContentID] && bytes.Equal(file.Data, m.InlineImages[file.ContentID])
 }
 
-func (body *wireBody) addFiles(m *mc.Message) {
+func (body *wireBody) addFiles(m *mail.Message) {
 	total := 0
 	for i, file := range m.Attachments {
 		if embeddedFile(m, file, body.embedded) {
@@ -170,7 +172,7 @@ func sameReaderBody(a, b readerItem) bool {
 	}
 	return x.HTML == y.HTML && x.Body == y.Body &&
 		maps.EqualFunc(x.InlineImages, y.InlineImages, bytes.Equal) &&
-		slices.EqualFunc(x.Attachments, y.Attachments, func(left, right mc.Attachment) bool {
+		slices.EqualFunc(x.Attachments, y.Attachments, func(left, right mail.Attachment) bool {
 			// The page receives only names and sizes. Saving uses the current Go object.
 			return left.Name == right.Name && left.ContentID == right.ContentID && len(left.Data) == len(right.Data)
 		})
@@ -199,7 +201,7 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 			continue
 		}
 		r := item.Row
-		name, address := mc.AddressParts(r.From)
+		name, address := codec.AddressParts(r.From)
 		if name == "" {
 			name = "未知发件人"
 		}
@@ -207,10 +209,10 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 			ID: item.ID, Open: item.Open, Retry: item.Retry, Unread: !r.Seen,
 			Name: name, Address: address, Initial: avatarInitial(name),
 			Date: r.Date.Local().Format("2006-01-02 15:04"), Preview: r.Preview,
-			To: "收件人  " + mc.AddressDisplay(r.To, true),
+			To: "收件人  " + codec.AddressDisplay(r.To, true),
 		}
 		if r.To == "" && r.Cc != "" {
-			w.To = "抄送  " + mc.AddressDisplay(r.Cc, true)
+			w.To = "抄送  " + codec.AddressDisplay(r.Cc, true)
 		}
 		if w.Preview == "" {
 			w.Preview = title(r.Subject)

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
@@ -34,12 +36,12 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // This package has its own test binary. Trap every request, including any
 // accidental token refresh, without exposing a configurable token destination.
-func mailbox(t *testing.T, handler http.HandlerFunc) (mc.Client, mc.Account) {
+func mailbox(t *testing.T, handler http.HandlerFunc) (mc.Client, account.Account) {
 	t.Helper()
 	prev := http.DefaultTransport
 	http.DefaultTransport = transport{handler}
 	t.Cleanup(func() { http.DefaultTransport = prev })
-	a := mc.Account{ID: "one", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, ID: "grant"}}
+	a := account.Account{ID: "one", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, ID: "grant"}}
 	manager := mailauth.New(testutil.Secrets{})
 	err := manager.Install(t.Context(), mailauth.Grant{}, a.Grant, &oauth2.Token{AccessToken: "synthetic", Expiry: time.Now().Add(time.Hour)}, func(string) error { return nil })
 	if err != nil {
@@ -132,7 +134,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 	client.IDs = db
 	old := a
 	old.Grant = mailauth.Grant{}
-	if old.Protocol() != mc.IMAP || mailcache.Scope(old) == mailcache.Scope(a) {
+	if old.Protocol() != account.IMAP || mailcache.Scope(old) == mailcache.Scope(a) {
 		t.Fatal("protocol collision")
 	}
 	folders, err := client.Folders(ctx, a)
@@ -222,7 +224,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 	db.Close()
 	db = openCache(t, dir)
 	client.IDs = db
-	service := operations.New(operations.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}})
+	service := operations.New(operations.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []account.Account{a}}})
 	service.Flush(ctx)
 	service.Flush(ctx)
 	ops, err := db.Operations(ctx)
@@ -264,7 +266,7 @@ func TestCoordinatorStartsWithoutIMAP(t *testing.T) {
 	off := 0
 	a.OfflineDays = &off
 	events := make(chan mailsync.Event, 16)
-	syncer := mailsync.New(mailsync.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}, Events: func(e mailsync.Event) { events <- e }})
+	syncer := mailsync.New(mailsync.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []account.Account{a}}, Events: func(e mailsync.Event) { events <- e }})
 	defer syncer.Stop()
 	syncer.StartAll()
 	deadline := time.After(5 * time.Second)
@@ -334,8 +336,8 @@ func TestSharedLabelFlagsAndBodies(t *testing.T) {
 	if _, err = db.RemoteID(ctx, other, id); err == nil {
 		t.Fatal("crossed accounts")
 	}
-	s := mc.Summary{UID: mc.LocalID(id), Validity: 1, RemoteID: "native", Labels: "INBOX Label_1", Subject: "Shared"}
-	page := mailcache.Page{Items: []mc.Summary{s}, Validity: 1, Cursor: "1"}
+	s := mail.Summary{UID: mail.LocalID(id), Validity: 1, RemoteID: "native", Labels: "INBOX Label_1", Subject: "Shared"}
+	page := mailcache.Page{Items: []mail.Summary{s}, Validity: 1, Cursor: "1"}
 	if err = db.StorePage(ctx, a, "INBOX", page, true); err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +380,7 @@ func TestSharedLabelFlagsAndBodies(t *testing.T) {
 	if err != nil || len(inbox.Items) != 0 {
 		t.Fatal(inbox, err)
 	}
-	service := operations.New(operations.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}})
+	service := operations.New(operations.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []account.Account{a}}})
 	service.Flush(ctx)
 	if writes.Load() != 3 {
 		t.Fatal("lost mutations", writes.Load())
@@ -408,7 +410,7 @@ func TestProviderErrorDoesNotExposeDataOrAdvanceCursor(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "private") || delta.Cursor != "" || delta.Full {
 		t.Fatal(delta, err)
 	}
-	if err = db.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 1, Cursor: "next", Added: []mc.Summary{{Validity: 2}}}); err == nil {
+	if err = db.ApplySync(ctx, a, "INBOX", mc.SyncChanges{Validity: 1, Cursor: "next", Added: []mail.Summary{{Validity: 2}}}); err == nil {
 		t.Fatal("accepted invalid delta")
 	}
 	state, ok, err = db.State(ctx, a, "INBOX")
@@ -455,12 +457,12 @@ func TestSendAndArchiveAreSeparate(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	draft := mc.Draft{RemoteThread: "same", InReplyTo: "source@example.org", To: "someone@example.org", Bcc: "hidden@example.org", Body: "Synthetic"}
+	draft := mail.Draft{RemoteThread: "same", InReplyTo: "source@example.org", To: "someone@example.org", Bcc: "hidden@example.org", Body: "Synthetic"}
 	sent, err := client.Send(ctx, a, a.DefaultSender(), draft)
 	if err != nil || !sent.Accepted || len(sent.Raw) > 0 {
 		t.Fatal(sent, err)
 	}
-	alias := mc.Identity{AccountID: a.ID, ID: "alias"}
+	alias := account.Identity{AccountID: a.ID, ID: "alias"}
 	raw := []byte("Message-ID: <copy@example.org>\r\nBcc: hidden@example.org\r\n\r\nSynthetic")
 	if err = client.ArchiveSent(ctx, a, alias, raw); err != nil {
 		t.Fatal(err)
@@ -531,7 +533,7 @@ func TestAccountHistoryProjectsLabelsAndReusesMetadata(t *testing.T) {
 	off := 0
 	a.OfflineDays = &off
 	events := make(chan mailsync.Event, 16)
-	worker := mailsync.New(mailsync.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}, Events: func(e mailsync.Event) { events <- e }})
+	worker := mailsync.New(mailsync.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []account.Account{a}}, Events: func(e mailsync.Event) { events <- e }})
 	defer worker.Stop()
 	wait := func(folder string) {
 		t.Helper()

@@ -3,8 +3,10 @@ package mailcache
 import (
 	"database/sql"
 	"errors"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 	"testing"
+
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestImageGrantIsolationAndEviction(t *testing.T) {
@@ -13,21 +15,21 @@ func TestImageGrantIsolationAndEviction(t *testing.T) {
 	a, b := quotaAccount("a"), quotaAccount("b")
 	otherServer := a
 	otherServer.Incoming.Host = "other.example.org"
-	s := mc.Summary{UID: 1, Validity: 3}
-	next := mc.Summary{UID: 2, Validity: 3}
+	s := mail.Summary{UID: 1, Validity: 3}
+	next := mail.Summary{UID: 2, Validity: 3}
 	raw := []byte("Content-Type: text/html\r\n\r\n<img src='https://example.org/p'>")
 	type target struct {
-		a      mc.Account
+		a      account.Account
 		folder string
 	}
 	boxes := []target{{a, "INBOX"}, {b, "INBOX"}, {a, "Archive"}, {otherServer, "INBOX"}}
 	for _, box := range boxes {
-		must(t, c.StorePage(ctx, box.a, box.folder, Page{Items: []mc.Summary{next, s}}, true))
-		for _, m := range []mc.Summary{next, s} {
+		must(t, c.StorePage(ctx, box.a, box.folder, Page{Items: []mail.Summary{next, s}}, true))
+		for _, m := range []mail.Summary{next, s} {
 			must(t, c.PutBody(ctx, box.a, box.folder, m, raw))
 		}
 	}
-	check := func(a mc.Account, folder string, m mc.Summary, want bool) {
+	check := func(a account.Account, folder string, m mail.Summary, want bool) {
 		t.Helper()
 		msg, err := c.Message(ctx, a, folder, m)
 		must(t, err)
@@ -56,7 +58,7 @@ func TestImageGrantIsolationAndEviction(t *testing.T) {
 	must(t, c.GrantImages(ctx, b, "INBOX", s))
 	changed := s
 	changed.Validity++
-	must(t, c.StorePage(ctx, b, "INBOX", Page{Validity: changed.Validity, Items: []mc.Summary{changed}}, true))
+	must(t, c.StorePage(ctx, b, "INBOX", Page{Validity: changed.Validity, Items: []mail.Summary{changed}}, true))
 	must(t, c.PutBody(ctx, b, "INBOX", changed, raw))
 	check(b, "INBOX", changed, false)
 }

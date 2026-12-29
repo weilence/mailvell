@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 )
 
 func digest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
@@ -50,23 +52,23 @@ func writeAtomic(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-func (c *Cache) PutBody(ctx context.Context, a mc.Account, folder string, s mc.Summary, raw []byte) error {
+func (c *Cache) PutBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte) error {
 	return c.putBody(ctx, a, folder, s, raw, false)
 }
 
 // PutSearchBody additionally indexes an explicit remote search hit. A
 // delayed prefetch must never recreate a row removed by a newer refresh.
-func (c *Cache) PutSearchBody(ctx context.Context, a mc.Account, folder string, s mc.Summary, raw []byte) error {
+func (c *Cache) PutSearchBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte) error {
 	return c.putBody(ctx, a, folder, s, raw, true)
 }
 
-func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.Summary, raw []byte, search bool) error {
-	if len(raw) == 0 || len(raw) > mc.MaxMessageSize {
+func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte, search bool) error {
+	if len(raw) == 0 || len(raw) > mail.MaxMessageSize {
 		return errors.New("invalid message size")
 	}
 	preview, hasAttachments, bodySearch := "", false, ""
-	if msg, err := mc.DecodeMessage(s, raw); err == nil {
-		preview = mc.PreviewText(msg.Body)
+	if msg, err := codec.DecodeMessage(s, raw); err == nil {
+		preview = codec.PreviewText(msg.Body)
 		hasAttachments = len(msg.Attachments) > 0
 		bodySearch = NormalizeSearch(msg.Body)
 	}
@@ -120,7 +122,7 @@ func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	source := folder
 	folder = messageFolder(a, folder, s)
 	// A remote search can open a message outside the synchronized pages.
-	if search && s.RemoteID != "" && a.Protocol() != mc.IMAP {
+	if search && s.RemoteID != "" && a.Protocol() != account.IMAP {
 		data, e := json.Marshal(s)
 		if e != nil {
 			return e
@@ -158,7 +160,7 @@ func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	return c.trim(ctx)
 }
 
-func (c *Cache) GrantImages(ctx context.Context, a mc.Account, folder string, s mc.Summary) error {
+func (c *Cache) GrantImages(ctx context.Context, a account.Account, folder string, s mail.Summary) error {
 	folder = messageFolder(a, folder, s)
 	res, err := c.db.ExecContext(ctx, `INSERT OR REPLACE INTO image_grants(scope,folder,validity,uid)
  SELECT scope,folder,validity,uid FROM messages
@@ -173,7 +175,7 @@ func (c *Cache) GrantImages(ctx context.Context, a mc.Account, folder string, s 
 	return err
 }
 
-func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summary) ([]byte, error) {
+func (c *Cache) Body(ctx context.Context, a account.Account, folder string, s mail.Summary) ([]byte, error) {
 	c.files.Lock()
 	defer c.files.Unlock()
 	k, _, err := c.bodyRef(ctx, a, folder, s)
@@ -183,7 +185,7 @@ func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summ
 	return c.loadObject(ctx, k.hash)
 }
 
-func (c *Cache) bodyRef(ctx context.Context, a mc.Account, folder string, s mc.Summary) (decodedKey, bool, error) {
+func (c *Cache) bodyRef(ctx context.Context, a account.Account, folder string, s mail.Summary) (decodedKey, bool, error) {
 	folder = messageFolder(a, folder, s)
 	k := decodedKey{scope: Scope(a), folder: folder, validity: s.Validity, uid: uint32(s.UID)}
 	var allowed bool
@@ -219,7 +221,7 @@ func (c *Cache) loadObject(ctx context.Context, hash string) ([]byte, error) {
 	return raw, nil
 }
 
-func readObject(path string) ([]byte, error) { return readObjectLimit(path, mc.MaxMessageSize) }
+func readObject(path string) ([]byte, error) { return readObjectLimit(path, mail.MaxMessageSize) }
 func readObjectLimit(path string, limit int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -240,7 +242,7 @@ func readObjectLimit(path string, limit int) ([]byte, error) {
 
 // Usage returns the compressed bytes of the distinct body objects referenced
 // by the account. A shared object counts once for every account using it.
-func (c *Cache) Usage(ctx context.Context, a mc.Account) (int64, error) {
+func (c *Cache) Usage(ctx context.Context, a account.Account) (int64, error) {
 	var used int64
 	err := c.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(o.size),0) FROM objects o
  WHERE o.hash IN (SELECT hash FROM messages WHERE scope=? AND hash IS NOT NULL)`, Scope(a)).Scan(&used)
@@ -327,7 +329,7 @@ func (c *Cache) trim(ctx context.Context) error {
 	for _, scope := range scopes {
 		limit := limits[scope]
 		if limit <= 0 {
-			limit = mc.DefaultCacheLimit
+			limit = account.DefaultCacheLimit
 		}
 		var used int64
 		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(o.size),0) FROM objects o

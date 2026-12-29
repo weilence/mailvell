@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/testutil"
 )
@@ -21,11 +22,11 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	keys := testutil.Secrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "mail@example.org"
-	p, err := OAuthPreset(mailauth.Google, email)
+	p, err := account.OAuthPreset(mailauth.Google, email)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ac := Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: mailauth.Grant{Provider: mailauth.Google, ID: NewID()}}
+	ac := account.Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing, Grant: mailauth.Grant{Provider: mailauth.Google, ID: NewID()}}
 	cfg, err := st.putAccount(Config{}, ac, "", "", "synthetic-refresh")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +58,7 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	if err != nil || len(keys) != 1 || keys[ac.Grant.Key()] != "replacement" {
 		t.Fatal("failed rotation", err)
 	}
-	cfg, err = st.PutIdentity(cfg, Identity{AccountID: ac.ID, Email: "alias@example.org", Outgoing: Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS", Username: "alias@example.org"}}, "alias-password")
+	cfg, err = st.PutIdentity(cfg, account.Identity{AccountID: ac.ID, Email: "alias@example.org", Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Security: "TLS", Username: "alias@example.org"}}, "alias-password")
 	if err != nil || cfg.Identities[0].Grant.ID != "" || len(keys) != 2 {
 		t.Fatal("independent SMTP identity lost", err)
 	}
@@ -73,10 +74,10 @@ func TestOAuthMailboxStorage(t *testing.T) {
 func TestSwitchGoogleProtocols(t *testing.T) {
 	keys := testutil.Secrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: keys}
-	a := Account{Email: "test@example.org"}
+	a := account.Account{Email: "test@example.org"}
 	cfg := Config{}
-	for _, protocol := range []Protocol{Gmail, IMAP, Gmail} {
-		p, err := OAuthPresetFor(mailauth.Google, protocol, a.Email)
+	for _, protocol := range []account.Protocol{account.Gmail, account.IMAP, account.Gmail} {
+		p, err := account.OAuthPresetFor(mailauth.Google, protocol, a.Email)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +102,7 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 		if a.Protocol() != protocol || (oldID != "" && oldID != a.ID) || len(keys) != 1 || keys[previous.Key()] != "" || a.DefaultSender().Grant != a.Grant {
 			t.Fatal("protocol or credential mismatch")
 		}
-		if protocol == IMAP {
+		if protocol == account.IMAP {
 			if a.Incoming.Address() != "imap.gmail.com:993" || a.Outgoing.Address() != "smtp.gmail.com:587" || a.Outgoing.Security != "STARTTLS" {
 				t.Fatal("wrong Google servers")
 			}
@@ -110,25 +111,8 @@ func TestSwitchGoogleProtocols(t *testing.T) {
 			}
 		}
 	}
-	if _, err := OAuthPresetFor(mailauth.Outlook, Gmail, a.Email); err == nil {
+	if _, err := account.OAuthPresetFor(mailauth.Outlook, account.Gmail, a.Email); err == nil {
 		t.Fatal("incompatible provider")
-	}
-}
-
-func TestOAuthPresets(t *testing.T) {
-	google, err := OAuthPreset(mailauth.Google, "user@example.org")
-	if err != nil || google.Incoming != (Endpoint{}) || google.Outgoing != (Endpoint{}) || !google.ServerSaves {
-		t.Fatal("Google should default to the API", err)
-	}
-	for provider, hosts := range map[mailauth.Provider][2]string{
-
-		mailauth.Outlook:      {"outlook.office365.com:993", "smtp-mail.outlook.com:587"},
-		mailauth.Microsoft365: {"outlook.office365.com:993", "smtp.office365.com:587"},
-	} {
-		p, err := OAuthPreset(provider, "user@example.org")
-		if err != nil || p.Incoming.Address() != hosts[0] || p.Outgoing.Address() != hosts[1] || p.Incoming.Security != "TLS" || p.Outgoing.Security != "STARTTLS" {
-			t.Fatal(provider, err)
-		}
 	}
 }
 
@@ -212,8 +196,8 @@ func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 	keys := testutil.Secrets{}
 	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "synthetic@gmail.com"
-	p, _ := LookupPreset(email)
-	cfg, err := st.PutAccount(Config{}, Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing}, "pw1", "pw2")
+	p, _ := account.LookupPreset(email)
+	cfg, err := st.PutAccount(Config{}, account.Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing}, "pw1", "pw2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +205,7 @@ func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 	if a.UpgradeProvider() != mailauth.Google {
 		t.Fatal("missing upgrade")
 	}
-	p, _ = OAuthPreset(mailauth.Google, email)
+	p, _ = account.OAuthPreset(mailauth.Google, email)
 	a.Incoming, a.Outgoing = p.Incoming, p.Outgoing
 	a.Grant = mailauth.Grant{Provider: mailauth.Google, ID: NewID()}
 	cfg, err = st.putAccount(cfg, a, "", "", "newgrant")
@@ -230,7 +214,7 @@ func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 	}
 }
 
-func listen(t *testing.T, user string) (net.Listener, Endpoint) {
+func listen(t *testing.T, user string) (net.Listener, account.Endpoint) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -238,5 +222,5 @@ func listen(t *testing.T, user string) (net.Listener, Endpoint) {
 	}
 	t.Cleanup(func() { l.Close() })
 	host, port, _ := net.SplitHostPort(l.Addr().String())
-	return l, Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
+	return l, account.Endpoint{Host: host, Port: port, Username: user, Security: "TLS"}
 }

@@ -5,7 +5,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 // ComposerContent returns the window content for a standalone compose editor.
@@ -74,7 +74,7 @@ func (v *View) watchComposer(c *Composer) {
 	ui.Watch(c.Bcc.Get, func(_, _ string) { edited() })
 	ui.Watch(c.Subject.Get, func(_, _ string) { edited() })
 	ui.Watch(c.Body.Get, func(_, _ string) { edited() })
-	ui.Watch(c.Attachments.Get, func(_, _ *[]mc.Attachment) { edited() })
+	ui.Watch(c.Attachments.Get, func(_, _ *[]mail.Attachment) { edited() })
 }
 
 func (v *View) composerNotices(c *Composer) {
@@ -151,7 +151,7 @@ func (v *View) composerActions(c *Composer) {
 		}).Style(v.muted(), grow, s.MaxLines(2))
 		ui.Show(func() bool { return len(*c.Attachments.Get()) > 0 }, func() {
 			ui.Button("清空附件").Disabled(c.Sending).OnClick(func() {
-				empty := []mc.Attachment{}
+				empty := []mail.Attachment{}
 				c.Attachments.Set(&empty)
 			})
 		})

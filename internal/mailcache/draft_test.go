@@ -6,17 +6,17 @@ import (
 	"strings"
 	"testing"
 
-	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/mail"
 )
 
 func TestDraftAttachmentLimitAndCorruptRow(t *testing.T) {
 	ctx := t.Context()
 	c := openTest(t, t.TempDir())
 	oversize := bytes.Repeat([]byte("x"), MaxDraftAttachmentBytes+1)
-	if _, err := c.SaveDraft(ctx, Draft{AccountID: "a", Attachments: []mc.Attachment{{Name: "big.bin", Data: oversize}}}); err == nil || !strings.Contains(err.Error(), "18 MiB") {
+	if _, err := c.SaveDraft(ctx, Draft{AccountID: "a", Attachments: []mail.Attachment{{Name: "big.bin", Data: oversize}}}); err == nil || !strings.Contains(err.Error(), "18 MiB") {
 		t.Fatalf("oversize draft attachment accepted: %v", err)
 	}
-	good, err := c.SaveDraft(ctx, Draft{AccountID: "a", Subject: "可读取的草稿", Body: "内容", Attachments: []mc.Attachment{{Name: "ok.txt", Data: []byte("ok")}}})
+	good, err := c.SaveDraft(ctx, Draft{AccountID: "a", Subject: "可读取的草稿", Body: "内容", Attachments: []mail.Attachment{{Name: "ok.txt", Data: []byte("ok")}}})
 	must(t, err)
 	broken, err := c.SaveDraft(ctx, Draft{AccountID: "a", Subject: "损坏的草稿"})
 	must(t, err)
