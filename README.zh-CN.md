@@ -8,37 +8,26 @@ Mailvell 是一款使用 Go 和 MyGo 构建的原生桌面邮件客户端。你�
 
 ## 当前功能
 
-- 默认从本地缓存继续上次阅读，也可以选择启动时打开收件箱，或只恢复上次文件夹。启动偏好和阅读位置分别保存在账户配置旁的 `layout.json` 和 `session.json`，无需重新配置邮箱。
-- 侧栏支持多级 IMAP 文件夹和 Gmail 标签。点击箭头展开或折叠，点击目录名打开邮箱，纯分组只展开或折叠。重启后保留展开状态。默认系统目录优先，其余同级目录按名称排列。可以在同级目录间拖拽排序，右键恢复默认顺序。排序只影响本机侧栏。
-- 通过 Google 登录的邮箱默认使用 Gmail API 收发邮件，支持原生标签、会话和增量同步。输入搜索词默认查本地缓存，点击「在 Gmail 中搜索当前标签」才会进行在线搜索。其他邮箱使用 IMAP 和 SMTP。每个邮箱可添加多个独立发件身份，各自使用独立的 SMTP 设置和凭证，共用同一个收件箱。
-- 根据标准邮件头将同一文件夹内的回复归入邮件线程，连续阅读整组邮件，回复邮件列表，并搜索已缓存的邮件。离线时可以标记已读或未读、移动或归档邮件，恢复联网后自动同步这些操作。
-- 写信、回复和转发时可以添加附件。未发送的草稿自动保存在本机，下次启动时会重新打开。
-- 阅读带样式的 HTML 邮件和内嵌 CID 图片。可为单封邮件或当前账户下的特定发件人允许远程图片。旧版直连、SOCKS 和 HTTPS 代理配置需要重新选择系统代理，或填写带 IP 和端口的 HTTP 代理。
+- 管理多个邮箱及独立 SMTP 发件身份。Google 登录默认使用 Gmail API，其他服务商使用 IMAP 和 SMTP。
+- 连续阅读会话、搜索缓存邮件，离线标记、移动或归档邮件，联网后自动同步。
+- 写信、回复与转发支持附件。本地草稿重启后自动恢复。远程图片需要授权。
 
 ## 从源码运行
 
-目前已在 Windows（x64）上测试，其他平台尚未验证。暂未提供发布版安装包。
-
-安装 Go 1.27.3 或更高版本。项目已在 `go.mod` 中固定 MyGo 版本。在仓库根目录打开 PowerShell，运行以下命令。
+已测试 Windows x64，其他平台尚未验证。暂未提供安装包。请安装 Go 1.27.3 或更高版本及 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。阅读纯文本和缓存邮件也需要此组件。在仓库根目录用 PowerShell 运行以下命令。
 
 ```powershell
 $env:CGO_ENABLED = '0'
 go run .
 ```
 
-如需构建 Windows 可执行文件 `build/windows-amd64/Mailvell.exe`，请运行以下命令。
+点击「添加邮箱」。浏览器登录需要[配置 OAuth](docs/guide/oauth.zh-CN.md)。构建和阅读器修复见[快速开始](docs/guide/getting-started.zh-CN.md)。
 
-```powershell
-go tool mygo build -skip-installer .
-```
+**隐私**　凭证保存在系统钥匙串中。邮件缓存和本地草稿未加密，清理前请[备份本地数据](docs/guide/offline.zh-CN.md)。
 
-首次启动时点击「添加邮箱」。使用密码时，请确认邮箱服务商允许通过 IMAP 和 SMTP 收发邮件，并按要求使用应用专用密码或客户端授权码。Gmail、Outlook.com 和 Microsoft 365 支持浏览器登录。完成 [OAuth 应用配置](docs/oauth.md) 后，填写邮件地址并选择服务商。「Google 连接方式」可选 Gmail API（需在 Google Cloud 启用）或 IMAP + SMTP（Google 登录需要完整邮件访问权限）。已有 Google 授权账户可在账号管理中选择另一种连接方式，点击「重新授权并保存」。原有应用密码账号仍通过 IMAP 收发，可在账号管理中选择「改用 Google 登录」。切换前请先完成待同步操作和待归档任务。验证成功后一起保存当前账号的所有修改，保留独立 SMTP 身份。单独点击「重新授权」只更新凭证，保留表单中未保存的修改。两种协议的缓存分开保存，切回时可复用仍在本地的缓存。
+## 文档
 
-**本地隐私**　Mailvell 使用系统钥匙串保存凭证，不加密本地缓存的邮件和草稿。草稿只保存在这台设备上，清理本地数据前请先备份。
-
-## 中文文档
-
-[开发与测试](docs/development.md) · [交互设计](docs/interaction.md) · [本地存储与离线阅读](docs/storage.md) · [路线图](docs/roadmap.md)
+[文档导航](docs/README.zh-CN.md) · [账户配置](docs/guide/accounts.zh-CN.md) · [参与开发](docs/development/contributing.md) · [路线图](docs/roadmap.md)
 
 ## 许可证
 

@@ -1,0 +1,26 @@
+# 快速开始
+
+[English](getting-started.md) · 简体中文 · [文档导航](../README.zh-CN.md)
+
+## 在 Windows x64 上运行
+
+安装 Go 1.27.3 或更高版本。MyGo 版本由 `go.mod` 固定。暂无安装包，其他平台尚未验证。在仓库根目录打开 PowerShell。
+
+```powershell
+$env:CGO_ENABLED = '0'
+go run .
+```
+
+构建 `build/windows-amd64/Mailvell.exe` 时运行以下命令。
+
+```powershell
+go tool mygo build -skip-installer .
+```
+
+## 首次启动
+
+点击「添加邮箱」，按[账户配置](accounts.zh-CN.md)完成验证。首次同步需要联网。准备[离线使用](offline.zh-CN.md)前打开需要缓存的邮件。重启后默认继续阅读，可在「设置 → 阅读与外观 → 启动时」修改。
+
+## 阅读器故障
+
+所有正文，包括纯文本和已缓存邮件，都需要系统 WebView。阅读器失败时自动重建一次，之后可点击「重试阅读器」。Windows 请安装或修复 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，macOS 请通过系统更新升级 WebKit。单封 HTML 邮件可以在阅读器内回退到纯文本。

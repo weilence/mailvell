@@ -1,0 +1,17 @@
+# Accounts and sender identities
+
+English · [简体中文](accounts.zh-CN.md) · [Documentation](../README.md)
+
+## Add a mailbox
+
+Select **添加邮箱**. Automatic setup recognizes 163, 126, yeah.net, QQ, Gmail, Outlook.com, Hotmail, Live, MSN, iCloud and Yahoo Mail. Choose **手动设置** for custom hosts, ports, encryption and credentials. Enable IMAP and SMTP for password accounts. Use an app password or authorization code if required. Verification sends no test message.
+
+## Browser sign-in
+
+[Configure OAuth](oauth.md) for Google, Outlook.com or Microsoft 365. Under **Google 连接方式** choose Gmail API (default) or IMAP + SMTP. Standard Gmail password accounts can use **改用 Google 登录**. Resolve pending or failed changes and sent copies first. **重新授权并保存** saves all edits after verification. **重新授权** alone only refreshes credentials. Each protocol has a separate cache. Switching back can reuse an existing cache.
+
+## Add a sender
+
+Open **账号管理** beside **邮箱**, select the mailbox and choose **添加发件身份**. Enter the address, optional name, independent SMTP credentials and sent-copy preference. The sender shares the mailbox inbox. Replies prefer matching recipient addresses, with the default sender breaking ties.
+
+Attachments may total 18 MiB and the encoded message may reach 25 MiB. Gmail presets and new OAuth accounts default to provider-managed sent copies. If submission is uncertain, check before resending. For a missing copy after acceptance use **仅重试归档** (retry archiving only).
