@@ -24,6 +24,8 @@ func Scope(a account.Account) string {
 }
 
 type Page struct {
+	// HasBaseline is set on read when this folder has its own saved page.
+	HasBaseline      bool
 	Reset            bool
 	Cursor, NextPage string
 	Folders          []mail.Folder
@@ -79,16 +81,21 @@ func (c *Cache) Load(ctx context.Context, a account.Account, folder string, offs
 	if err != nil {
 		return p, err
 	}
-	if shared && a.Protocol() == account.IMAP {
-		err = c.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT more FROM gmail_imap_pages WHERE scope=? AND folder=?),0)", key, folder).Scan(&p.More)
-	} else if a.Protocol() == account.Graph {
-		err = c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM graph_sync WHERE scope=? AND folder=? AND next_page<>'')", key, folder).Scan(&p.More)
-	} else if a.Protocol() == account.Gmail {
-		err = c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gmail_pages WHERE scope=? AND folder=? AND next_page<>'')", key, folder).Scan(&p.More)
-	} else {
-		err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
+	query := "SELECT more FROM mailboxes WHERE scope=? AND folder=?"
+	switch a.Protocol() {
+	case account.Graph:
+		query = "SELECT next_page<>'' FROM graph_sync WHERE scope=? AND folder=?"
+	case account.Gmail:
+		query = "SELECT next_page<>'' FROM gmail_pages WHERE scope=? AND folder=?"
+	case account.IMAP:
+		if shared {
+			query = "SELECT more FROM gmail_imap_pages WHERE scope=? AND folder=?"
+		}
 	}
-	if err != nil {
+	err = c.db.QueryRowContext(ctx, query, key, folder).Scan(&p.More)
+	p.HasBaseline = err == nil
+	// Shared views can contain messages from another folder before their first page.
+	if err != nil && !(shared && errors.Is(err, sql.ErrNoRows)) {
 		return p, err
 	}
 	rowLimit := -1 // SQLite LIMIT -1 has no upper bound.

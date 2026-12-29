@@ -96,6 +96,60 @@ func TestInboxLabels(t *testing.T) {
 	}
 }
 
+func TestLocalFolderReadDefersEmptyMessage(t *testing.T) {
+	box := &Mailbox{Account: acct.Account{ID: "test"}, Folder: "INBOX"}
+	state := NewState(&mc.Config{}, box)
+	v := NewView(state, Actions{})
+	state.LocalFolderLoading.Set(true)
+	tt := ui.NewTester(func() { v.messageList(v.threadGroups(), nil) }, 480, 720)
+	defer tt.Close()
+	tt.Advance(time.Second)
+	if tt.HasText("当前文件夹为空") || tt.HasText("正在刷新邮件…") {
+		t.Fatal(tt.Texts())
+	}
+	state.LocalFolderLoading.Set(false)
+	tt.Frame()
+	if !tt.HasText("当前文件夹为空") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestInitialSyncUsesRefreshHeader(t *testing.T) {
+	box := &Mailbox{Account: acct.Account{ID: "test"}, Folder: "STARRED"}
+	state := NewState(&mc.Config{}, box)
+	v := NewView(state, Actions{Sync: func(bool) { t.Fatal("duplicate refresh") }})
+	tt := ui.NewTester(func() {
+		v.messageList(v.threadGroups(), nil)
+		v.emptyReader()
+	}, 480, 720)
+	defer tt.Close()
+	state.StatusKind.Set(StatusSyncing)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.HasExactText("正在刷新邮件…") || tt.HasText("正在同步") || tt.HasText("当前文件夹为空") {
+		t.Fatal(tt.Texts())
+	}
+	list, ok := tt.Find("邮件列表")
+	if !ok {
+		t.Fatal(tt.Texts())
+	}
+	tt.Scroll(list.Center(), 0, -40)
+	cached := *box
+	cached.Items = []mail.Summary{{UID: 1, Subject: "缓存邮件"}}
+	state.Box.Set(&cached)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if tt.HasText("正在刷新邮件…") || !tt.HasText("缓存邮件") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
 func TestMessageListRefreshOnScroll(t *testing.T) {
 	account := acct.Account{ID: "test"}
 	box := &Mailbox{Account: account, Folder: "INBOX", Items: make([]mail.Summary, 24)}

@@ -26,19 +26,30 @@ func (v *View) newPullRefresh() *pullRefresh {
 	spring := ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond}}
 	p := &pullRefresh{
 		view: v, clock: ui.Current(),
-		hint:    ui.NewSignal(""),
-		height:  ui.NewAnimated(0, spring),
-		loading: ui.NewMemo(func() bool { return v.state.RefreshRequest.Get() != 0 && v.state.Search.Get() == nil }),
+		hint:   ui.NewSignal(""),
+		height: ui.NewAnimated(0, spring),
+		loading: ui.NewMemo(func() bool {
+			if v.state.Search.Get() != nil {
+				return false
+			}
+			// Only manual refresh stays visible once cached rows arrive.
+			return v.state.RefreshRequest.Get() != 0 ||
+				v.state.StatusKind.Get() == StatusSyncing && !v.state.MoreLoading.Get() &&
+					!v.state.LocalFolderLoading.Get() && len(v.state.Box.Get().Items) == 0
+		}),
 	}
 	// Cancel a partial gesture when its original folder goes away.
 	type target struct {
-		account, folder         string
-		search, loading, locked bool
+		account, folder                 string
+		search, loading, locked, manual bool
 	}
 	var opened time.Time
 	ui.Watch(func() target {
 		b := v.state.Box.Get()
-		return target{b.Account.ID, b.Folder, v.state.Search.Get() != nil, p.loading.Get(), v.state.Locked.Get()}
+		return target{
+			account: b.Account.ID, folder: b.Folder, search: v.state.Search.Get() != nil,
+			loading: p.loading.Get(), locked: v.state.Locked.Get(), manual: v.state.RefreshRequest.Get() != 0,
+		}
 	}, func(now, prev target) {
 		p.distance = 0
 		if now.loading {
@@ -47,7 +58,7 @@ func (v *View) newPullRefresh() *pullRefresh {
 			}
 			p.hint.Set("")
 			p.height.Set(refreshHeight)
-		} else if now.account != prev.account || now.folder != prev.folder || now.search {
+		} else if now.account != prev.account || now.folder != prev.folder || now.search || prev.loading && !prev.manual {
 			p.height.Jump(0)
 			p.lastWheel = time.Time{}
 		} else if prev.loading {
@@ -90,10 +101,10 @@ func (p *pullRefresh) scroll(ev ui.ScrollEvent) bool {
 		distance := p.distance
 		p.distance = 0
 		if distance > 0 {
-			if ev.Phase == ui.ScrollEnded && ev.Mods == 0 && distance >= pullThreshold && v.state.RefreshRequest.Peek() == 0 {
+			if ev.Phase == ui.ScrollEnded && ev.Mods == 0 && distance >= pullThreshold && !p.loading.Peek() {
 				v.actions.Sync(false)
 			}
-			if v.state.RefreshRequest.Peek() == 0 {
+			if !p.loading.Peek() {
 				p.height.Set(0)
 			}
 		}
@@ -111,12 +122,12 @@ func (p *pullRefresh) scroll(ev ui.ScrollEvent) bool {
 		now := p.clock.Now()
 		continuing := now.Sub(p.lastWheel) < 300*time.Millisecond
 		p.lastWheel = now
-		if !continuing && v.state.RefreshRequest.Peek() == 0 {
+		if !continuing && !p.loading.Peek() {
 			v.actions.Sync(false)
 		}
 		return true
 	}
-	if v.state.RefreshRequest.Peek() != 0 {
+	if p.loading.Peek() {
 		return false
 	}
 	p.distance = max(0, p.distance-ev.DY)

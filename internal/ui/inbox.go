@@ -282,7 +282,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		pull := v.newPullRefresh()
 		ui.Column().Style(wide, grow).OnScroll(pull.scroll).Children(func() {
 			pull.header()
-			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+			ui.Show(func() bool { return len(rows.Get()) == 0 && !pull.loading.Get() }, func() {
 				ui.Text(func() string { return v.listEmptyText() }).Style(v.muted(), s.Padding(10))
 				ui.Show(func() bool { return v.listEmptyHint() != "" }, func() {
 					ui.Text(func() string { return v.listEmptyHint() }).Style(v.muted(), s.PaddingLeft(10), s.PaddingRight(10), s.PaddingBottom(10))

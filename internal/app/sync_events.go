@@ -78,6 +78,13 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 				a.setStatus(statusPlain, "文件夹列表刷新失败 · "+err.Error())
 			}
 		})
+	case mailsync.FolderUnchangedEvent:
+		a.postSyncUI(func() {
+			box := a.Box.Peek()
+			if box.Folder == e.Folder && storage.Scope(box.Account) == storage.Scope(e.Account) {
+				a.finishInitialSync(statusSyncDone, "同步完成")
+			}
+		})
 	case mailsync.FolderUpdateEvent:
 		ac := e.Account
 		folder, items, more, loadMore, folderListErr := e.Folder, e.Items, e.More, e.LoadMore, e.FolderListErr
@@ -154,6 +161,13 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 		})
 	case mailsync.PrefetchEvent:
 		a.postSyncUI(func() { a.applyPrefetch(e) })
+	}
+}
+
+// Local reads and quiet checks must never dismiss a manual refresh or paging.
+func (a *app) finishInitialSync(kind statusKind, text string) {
+	if a.StatusKind.Peek() == statusSyncing && a.RefreshRequest.Peek() == 0 && !a.MoreLoading.Peek() {
+		a.setStatus(kind, text)
 	}
 }
 
@@ -361,9 +375,6 @@ func (a *app) loadLocalFolder(ac acct.Account, folder string) {
 		// network refresh's replay lock: an in-memory-miss navigation still
 		// shows the cached page promptly while another folder is syncing.
 		page, err := application.disk.LoadFolder(ctx, ac, folder)
-		if err != nil {
-			return
-		}
 		update := func() {
 			if application.syncs != nil && application.syncs.Stopped() {
 				return
@@ -375,11 +386,19 @@ func (a *app) loadLocalFolder(ac acct.Account, folder string) {
 			if !ok || storage.Scope(current) != storage.Scope(ac) {
 				return
 			}
+			if err != nil {
+				if box := application.Box.Peek(); box.Account.ID == ac.ID && box.Folder == folder {
+					application.LocalFolderLoading.Set(false)
+				}
+				return
+			}
 			folders := application.directories[ac.ID]
 			if folders == nil && page.Folders != nil {
 				folders = page.Folders
 			}
-			application.showFolder(current, folder, folders, page.Items, page.More)
+			if application.showFolder(current, folder, folders, page.Items, page.More) && page.HasBaseline && !page.More {
+				application.finishInitialSync(statusPlain, "就绪")
+			}
 		}
 		if window == nil {
 			update()

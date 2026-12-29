@@ -75,10 +75,10 @@ func (v *View) listEmptyText() string {
 			return "没有匹配的邮件"
 		}
 	}
-	switch v.state.StatusKind.Get() {
-	case StatusSyncing:
-		return "正在同步…"
-	case StatusSyncFailed:
+	if v.state.LocalFolderLoading.Get() {
+		return ""
+	}
+	if v.state.StatusKind.Get() == StatusSyncFailed {
 		return "未能加载邮件"
 	}
 	return "当前文件夹为空"

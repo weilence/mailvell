@@ -34,6 +34,14 @@ type FolderListErrorEvent struct {
 	Err     error
 }
 
+// FolderUnchangedEvent finishes a check without replacing the visible page.
+type FolderUnchangedEvent struct {
+	Account account.Account
+	Folder  string
+}
+
+func (FolderUnchangedEvent) isSyncEvent() {}
+
 // FolderUpdateEvent carries a committed page update for one folder.
 type FolderUpdateEvent struct {
 	Account       account.Account

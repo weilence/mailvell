@@ -1215,10 +1215,12 @@ func TestGmailEmptyViewsDoNotStaySyncing(t *testing.T) {
 				return env.app.Snapshot().Box.Folder == folder && env.tt.HasText("当前文件夹为空") && env.app.Snapshot().Status == "同步完成" && countCommands(env.srv, "FETCH") >= i+2
 			})
 		} else {
-			env.tt.Frame()
-			if env.app.Snapshot().Box.Folder != folder || !env.tt.HasText("当前文件夹为空") || env.tt.HasText("正在同步…") || env.tt.HasText("正在同步邮件…") {
-				t.Fatal(folder, env.tt.Texts())
-			}
+			uitest.Wait(t, env.tt, "local empty page "+folder, func() bool {
+				if env.tt.HasText("正在同步…") || env.tt.HasText("正在同步邮件…") || env.tt.HasText("正在刷新邮件…") {
+					t.Fatal(folder, env.tt.Texts())
+				}
+				return env.app.Snapshot().Box.Folder == folder && env.tt.HasText("当前文件夹为空")
+			})
 		}
 	}
 	assertNoCommands(t, env.srv, "EXAMINE", "FETCH", "UID FETCH", "UID SEARCH")

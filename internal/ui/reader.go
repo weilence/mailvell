@@ -35,9 +35,6 @@ func (v *View) emptyReader() {
 			if v.state.Restoring.Get() {
 				return "正在恢复上次阅读…"
 			}
-			if v.state.StatusKind.Get() == StatusSyncing && len(v.state.Box.Get().Items) == 0 {
-				return "正在同步邮件…"
-			}
 			return "选择一封邮件阅读"
 		}).Style(v.heading())
 		ui.Text(ui.ShortcutText(ui.Cmd, ui.KeyN) + "  写邮件     " + ui.ShortcutText(ui.Cmd, ui.KeyR) + "  刷新").Style(v.muted())

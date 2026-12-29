@@ -6,6 +6,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/sync"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 func (a *app) open(ac account.Account, folder string) {
@@ -29,6 +30,9 @@ func (a *app) openNow(ac account.Account, folder string) {
 	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil && (a.disk == nil || ac.Protocol() == account.IMAP && !mail.SharedViews(a.directories[ac.ID])) {
 		*b = *cached
 		hadCached = true
+	} else if oldBox.Folder == folder && len(oldBox.Items) > 0 && storage.Scope(oldBox.Account) == storage.Scope(ac) {
+		// Keep the visible rows while rechecking the shared index.
+		b.Items, b.More = oldBox.Items, oldBox.More
 	}
 	// Keep the mailbox snapshot on the account's current configuration so
 	// per-account cache settings and prefetch windows take effect immediately.
@@ -43,6 +47,7 @@ func (a *app) openNow(ac account.Account, folder string) {
 	a.clearSearch()
 	a.Query.Set("")
 	a.RefreshRequest.Set(0)
+	a.LocalFolderLoading.Set(ac.ID != "" && !hadCached && a.disk != nil && len(b.Items) == 0)
 	a.MoreLoading.Set(false)
 	a.MoreError.Set("")
 	a.Box.Set(b)
@@ -56,8 +61,7 @@ func (a *app) openNow(ac account.Account, folder string) {
 		return
 	}
 	if !hadCached {
-		// A folder not visited in this window reads SQLite off the UI thread.
-		// A frame already in memory is shown without any I/O at all.
+		// Shared views can change through operations in other folders.
 		a.loadLocalFolder(ac, folder)
 	}
 	if a.QueuePending.Peek() > 0 {
@@ -78,6 +82,7 @@ func (a *app) openNow(ac account.Account, folder string) {
 }
 
 func (a *app) publish(b *mailbox) {
+	a.LocalFolderLoading.Set(false)
 	a.storeCachedSnapshot(b)
 	a.Box.Set(b)
 	a.reconcileSearch(b)

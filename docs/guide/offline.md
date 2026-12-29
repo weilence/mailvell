@@ -4,6 +4,8 @@ English · [简体中文](offline.zh-CN.md) · [Documentation](../README.md)
 
 ## Before disconnecting
 
+After a restart, folders that were empty at the last sync still appear empty. Mailvell checks for new mail in the background when online. A manual refresh still shows progress.
+
 Check the offline count at the bottom of the list. A cached subject or search result does not guarantee that the body is available. Search covers the current folder and returns up to 200 local matches. Only an explicit Gmail search sends your query to Google (up to 100 results).
 
 ## Remote images and proxies
@@ -33,6 +35,8 @@ In **设置 → 同步与自动保存**, leave fields blank for defaults. Use **
 | Initial / maximum backoff | 5 / 300 | 1–3600 / 1–86400 |
 | Sync timeout | 180 | 5–1800 |
 | Draft delay (ms) | 800 | 100–60000 |
+
+The sync timeout starts when a job begins and includes connection setup. Jobs for the same account run one at a time. Time spent waiting in the queue is separate.
 
 ## Drafts and sent copies
 

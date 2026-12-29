@@ -77,7 +77,18 @@ func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
 	}})
 	tt := ui.NewTester(a.view, 1200, 750)
 	const loading = "正在刷新邮件…"
+	a.setStatus(statusSyncing, "正在同步…")
+	a.handleSyncEvent(mailsync.FolderUnchangedEvent{Account: ac, Folder: "INBOX"})
+	waitUI(t, tt, "unchanged folder finishes initial refresh", func() bool {
+		return a.StatusKind.Peek() == statusSyncDone && tt.HasText("当前文件夹为空")
+	})
+	a.setStatus(statusSyncing, "同步…")
 	a.RefreshRequest.Set(2)
+	a.handleSyncEvent(mailsync.FolderUnchangedEvent{Account: ac, Folder: "INBOX"})
+	tt.Frame()
+	if a.StatusKind.Peek() != statusSyncing || a.RefreshRequest.Peek() != 2 {
+		t.Fatal("background check dismissed manual refresh")
+	}
 	a.handleSyncEvent(mailsync.FolderUpdateEvent{Account: ac, Folder: "INBOX", RefreshID: 1})
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
@@ -90,9 +101,11 @@ func TestRefreshIndicatorTracksCurrentRequest(t *testing.T) {
 	if a.RefreshRequest.Peek() != 0 || tt.HasExactText(loading) || !tt.HasText("同步失败 · IMAP 断开") {
 		t.Fatal("failed refresh should clear progress and report the error", tt.Texts())
 	}
+	// A cold destination can legitimately show its own initial refresh.
+	a.cache[[2]string{ac.ID, "Archive"}] = &mailbox{Account: ac, Folder: "Archive"}
 	a.RefreshRequest.Set(3)
 	tt.Frame()
-	if err := tt.Click("归档"); err != nil || tt.HasExactText(loading) || a.Box.Peek().Folder != "Archive" {
+	if err := tt.Click("归档"); err != nil || a.RefreshRequest.Peek() != 0 || tt.HasExactText(loading) || a.Box.Peek().Folder != "Archive" {
 		t.Fatal("folder switch should clear progress", err, tt.Texts())
 	}
 	checkClean(t, tt)

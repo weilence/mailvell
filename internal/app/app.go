@@ -319,6 +319,7 @@ func (a *app) postAcrossWindows(primary *ui.Context, fn func()) {
 }
 
 func (a *app) start() {
+	a.LocalFolderLoading.Set(a.disk != nil && a.Box.Peek().Account.ID != "" && !a.Restoring.Peek())
 	a.view()
 	c := ui.Current()
 	a.watchSession()

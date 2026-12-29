@@ -13,7 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/storage"
 )
 
-func (w *accountSyncWorker) newSession(ac acct.Account) error {
+func (w *accountSyncWorker) newSession(jobCtx context.Context, ac acct.Account) error {
 	if w.coord == nil || w.coord.client == nil {
 		return errors.New("邮件客户端不可用")
 	}
@@ -21,12 +21,22 @@ func (w *accountSyncWorker) newSession(ac acct.Account) error {
 	w.mu.Lock()
 	w.sessionCancel = cancel
 	w.mu.Unlock()
+	// Opening belongs to this job, but a successful session outlives it.
+	stop := context.AfterFunc(jobCtx, cancel)
 	session, err := w.coord.client().Backend(ac).Open(ctx)
+	stop()
 	if err != nil {
 		w.dropSession()
+		if jobCtx.Err() != nil {
+			return jobCtx.Err()
+		}
 		return err
 	}
 	w.session = session
+	if jobCtx.Err() != nil {
+		w.dropSession()
+		return jobCtx.Err()
+	}
 	if ext, ok := session.(protocol.GmailIMAPSession); ok && (ext.HasGmailExtension() || len(w.sharedFolders) > 0) {
 		w.foldersAt = time.Time{}
 		w.foldersNext = time.Time{}
@@ -108,7 +118,7 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 	jobCtx, cancel := context.WithTimeout(w.ctx, p.JobTimeout)
 	defer cancel()
 	if w.session == nil {
-		if err := w.newSession(ac); err != nil {
+		if err := w.newSession(jobCtx, ac); err != nil {
 			at := time.Now()
 			w.recordFailure(folder, err, at)
 			foldersDue, _ := w.folderListDue(at)
@@ -133,6 +143,7 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 			// STATUS proved UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ are
 			// unchanged for this non-selected folder. No EXAMINE is needed.
 			w.recordSuccess(folder, time.Now())
+			w.coord.emit(FolderUnchangedEvent{Account: ac, Folder: folder})
 			return
 		}
 		// A status error or any difference falls through to the normal
@@ -162,6 +173,9 @@ func (w *accountSyncWorker) execute(folder string, req folderSyncRequest) {
 		w.states[folder].continuing = continuing
 		w.mu.Unlock()
 		if update.quiet {
+			if !continuing {
+				w.coord.emit(FolderUnchangedEvent{Account: ac, Folder: folder})
+			}
 			return
 		}
 	}
@@ -319,7 +333,7 @@ func (w *accountSyncWorker) refreshFoldersOnly() {
 	jobCtx, cancel := context.WithTimeout(w.ctx, w.policyNow().JobTimeout)
 	defer cancel()
 	if w.session == nil {
-		if err := w.newSession(ac); err != nil {
+		if err := w.newSession(jobCtx, ac); err != nil {
 			at := time.Now()
 			w.recordFoldersFailure(err, at)
 			w.coord.emit(FolderListErrorEvent{Account: ac, Err: err})

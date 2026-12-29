@@ -391,6 +391,7 @@ type State struct {
 	Authorizing          *ui.Signal[bool]
 	Locked               *ui.Signal[bool]
 	RefreshRequest       *ui.Signal[uint64]
+	LocalFolderLoading   *ui.Signal[bool]
 	MoreLoading          *ui.Signal[bool]
 	MoreError            *ui.Signal[string]
 	Pending              *ui.Signal[bool]
@@ -446,6 +447,7 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		Authorizing:          ui.NewSignal(false),
 		Locked:               ui.NewSignal(false),
 		RefreshRequest:       ui.NewSignal(uint64(0)),
+		LocalFolderLoading:   ui.NewSignal(false),
 		MoreLoading:          ui.NewSignal(false),
 		MoreError:            ui.NewSignal(""),
 		Pending:              ui.NewSignal(false),
