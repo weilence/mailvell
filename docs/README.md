@@ -53,5 +53,6 @@ Start with domain rules and interaction scenarios. Architecture covers implement
 
 - [Build and isolation](development/building.md)
 - [Package map](development/code-map.md)
+- [Go package boundaries and refactoring plan](development/package-plan.md)
 - [Contributing](development/contributing.md)
 - [Testing](development/testing.md)

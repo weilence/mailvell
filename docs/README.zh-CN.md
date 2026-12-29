@@ -53,5 +53,6 @@
 
 - [构建与隔离启动](development/building.md)
 - [代码地图](development/code-map.md)
+- [Go 包边界与重构顺序](development/package-plan.md)
 - [开发与维护](development/contributing.md)
 - [测试与验证](development/testing.md)
