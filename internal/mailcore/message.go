@@ -38,6 +38,7 @@ func (c Client) Read(ctx context.Context, a Account, folder string, s Summary) (
 
 // PeekRaw retrieves the original MIME without decoding or marking it read.
 func (c Client) imapRaw(ctx context.Context, a Account, folder string, s Summary) ([]byte, error) {
+	folder, s = s.source(folder)
 	if s.Size > MaxMessageSize {
 		return nil, errors.New("message exceeds the 25 MiB preview limit")
 	}
@@ -182,7 +183,11 @@ func fetchRaw(cl *imapclient.Client, s Summary, limit int64) ([]byte, error) {
 // is per message so one missing or oversized body cannot hide the others.
 func (s *Session) ReadMessages(ctx context.Context, folder string, items []Summary, deliver func(Summary, Message, error)) error {
 	return s.run(ctx, func() error {
-		sel, err := s.examineLocked(folder)
+		if len(items) == 0 {
+			return nil
+		}
+		source, _ := items[0].source(folder)
+		sel, err := s.examineLocked(source)
 		if err != nil {
 			return err
 		}
@@ -190,14 +195,15 @@ func (s *Session) ReadMessages(ctx context.Context, folder string, items []Summa
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if item.UID == 0 || item.Validity == 0 || item.Validity != sel.UIDValidity {
+			name, ref := item.source(folder)
+			if name != source || ref.UID == 0 || ref.Validity == 0 || ref.Validity != sel.UIDValidity {
 				return ErrMailboxChanged
 			}
 			if item.Size > MaxMessageSize {
 				deliver(item, Message{}, errors.New("message exceeds the 25 MiB preview limit"))
 				continue
 			}
-			raw, err := fetchRaw(s.client, item, MaxMessageSize)
+			raw, err := fetchRaw(s.client, ref, MaxMessageSize)
 			if err != nil {
 				deliver(item, Message{}, err)
 				continue

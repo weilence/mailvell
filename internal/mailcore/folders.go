@@ -107,7 +107,7 @@ func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
 		if err != nil {
 			return err
 		}
-		out = IMAPFolders(s.host, data)
+		out = s.listedFolders(data)
 		return nil
 	})
 	return out, err
@@ -136,7 +136,7 @@ func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]F
 		if err != nil {
 			return err
 		}
-		out = IMAPFolders(s.host, data)
+		out = s.listedFolders(data)
 		if opts.ReturnStatus != nil {
 			combined = true
 			statuses = make(map[string]FolderStatus, len(data))

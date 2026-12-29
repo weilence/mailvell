@@ -259,11 +259,27 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 			next := *a.Box.Peek()
 			at := next.Find(k)
 			boxChanged := false
-			if b.Account.Protocol() != mc.IMAP {
+			if b.Account.Protocol() != mc.IMAP || s.IMAP != nil {
 				for cached := range a.cache {
 					if cached[0] == b.Account.ID && cached[1] != b.Folder {
 						delete(a.cache, cached)
 					}
+				}
+			}
+			publishLabels := func() {
+				if at >= 0 {
+					next.Items = append([]mc.Summary(nil), next.Items...)
+					next.Items[at].Labels = s.Labels
+					next.Items[at].IMAP = s.IMAP
+					boxChanged = true
+				}
+				a.searchReplace(k, s)
+				a.updatePicked(k, func(p *mc.Summary) { p.Labels = s.Labels; p.IMAP = s.IMAP })
+				if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
+					cp := *m
+					cp.Summary.Labels = s.Labels
+					cp.Summary.IMAP = s.IMAP
+					a.Message.Set(&cp)
 				}
 			}
 			switch action {
@@ -282,20 +298,8 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 					}
 					break
 				}
-				enabled := action == mailcache.ActionAddLabel
-				s.SetLabel(target, enabled)
-				if at >= 0 {
-					next.Items = append([]mc.Summary(nil), next.Items...)
-					next.Items[at].SetLabel(target, enabled)
-					boxChanged = true
-				}
-				a.searchReplace(k, s)
-				a.updatePicked(k, func(p *mc.Summary) { p.SetLabel(target, enabled) })
-				if m := a.Message.Peek(); m != nil && next.Key(m.Summary) == k {
-					cp := *m
-					cp.Summary.SetLabel(target, enabled)
-					a.Message.Set(&cp)
-				}
+				s.SetLabel(target, action == mailcache.ActionAddLabel)
+				publishLabels()
 			case mailcache.ActionSeen:
 				if at >= 0 {
 					next.Items = append([]mc.Summary(nil), next.Items...)
@@ -317,6 +321,10 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 					a.Message.Set(&cp)
 				}
 			case mailcache.ActionMove:
+				if s.IMAP != nil && s.ApplyIMAPMove(b.Folders, b.Folder, target) || b.Account.Protocol() == mc.Gmail && s.ApplyGmailMove(b.Folder, target) {
+					publishLabels()
+					break
+				}
 				// The destination cache no longer reflects what the next open
 				// should assume, even when the moved hit came from an old page.
 				delete(a.cache, [2]string{next.Account.ID, target})

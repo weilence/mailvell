@@ -58,7 +58,11 @@ func (c *Cache) Search(ctx context.Context, a mc.Account, folder, query string, 
 	// One read transaction keeps the total, cached count and page consistent
 	// while sync and prefetch write other messages.
 	defer tx.Rollback()
-	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE scope=? AND folder=?", key, folder).Scan(&res.Cached); err != nil {
+	shared, err := usesLabels(ctx, tx, a)
+	if err != nil {
+		return res, err
+	}
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE "+folderFilter(shared), key, folder).Scan(&res.Cached); err != nil {
 		return res, err
 	}
 	q := NormalizeSearch(query)
@@ -66,14 +70,14 @@ func (c *Cache) Search(ctx context.Context, a mc.Account, folder, query string, 
 		return res, nil
 	}
 	pattern := likePattern(q)
-	where := `scope=? AND folder=? AND (summary_search LIKE ? ESCAPE '\' OR body_search LIKE ? ESCAPE '\')`
+	where := folderFilter(shared) + ` AND (summary_search LIKE ? ESCAPE '\' OR body_search LIKE ? ESCAPE '\')`
 	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE "+where, key, folder, pattern, pattern).Scan(&res.Total); err != nil {
 		return res, err
 	}
 	if res.Total == 0 {
 		return res, nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE "+where+" ORDER BY "+mailboxOrder(a)+" LIMIT ?", key, folder, pattern, pattern, limit)
+	rows, err := tx.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE "+where+" ORDER BY "+mailboxOrder(shared)+" LIMIT ?", key, folder, pattern, pattern, limit)
 	if err != nil {
 		return res, err
 	}

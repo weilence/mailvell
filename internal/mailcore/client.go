@@ -16,19 +16,21 @@ import (
 )
 
 type Folder struct {
-	Label      bool
-	NoMove     bool
-	Display    string
-	Unseen     uint32 `json:"-"`
-	CountKnown bool   `json:"-"`
-	Name       string // Stable remote ID or IMAP path, never a translated label.
-	Selectable bool
-	ParentID   string // Parent's Name, empty at the root.
-	Role       FolderRole
+	AccountView bool `json:"AccountView,omitempty"`
+	Label       bool
+	NoMove      bool
+	Display     string
+	Unseen      uint32 `json:"-"`
+	CountKnown  bool   `json:"-"`
+	Name        string // Stable remote ID or IMAP path, never a translated label.
+	Selectable  bool
+	ParentID    string // Parent's Name, empty at the root.
+	Role        FolderRole
 }
 
 type Summary struct {
-	Labels                                            string // space-separated opaque label IDs, never display names
+	IMAP                                              *IMAPLocation `json:",omitempty"`
+	Labels                                            string        // space-separated opaque label IDs, never display names
 	RemoteID, RemoteThread                            string
 	ReceivedAt                                        int64
 	Cached                                            bool   `json:"-"`
@@ -179,6 +181,7 @@ func (c Client) loginIMAP(ctx context.Context, ep Endpoint, auth login, handler 
 // Session is one authenticated, persistent IMAP connection. All methods that
 // inspect mailbox state use EXAMINE and therefore never alter read state.
 type Session struct {
+	gm       *gmailReader
 	host     string
 	client   *imapclient.Client
 	events   chan struct{}
@@ -220,7 +223,11 @@ func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Session{host: a.Incoming.Host, client: cl, events: events, lifetime: ctx}, nil
+	s := &Session{host: a.Incoming.Host, client: cl, events: events, lifetime: ctx}
+	if cl.Caps().Has(gmailExt) {
+		s.gm = &gmailReader{client: c, account: a}
+	}
+	return s, nil
 }
 
 // Close terminates the session transport. It is safe to call more than once.
@@ -230,6 +237,9 @@ func (s *Session) Close() error {
 	}
 	var err error
 	s.close.Do(func() {
+		if s.gm != nil {
+			s.gm.close()
+		}
 		err = s.client.Close()
 	})
 	return err

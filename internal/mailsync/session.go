@@ -19,6 +19,10 @@ func (w *accountSyncWorker) newSession(ac mc.Account) error {
 		return err
 	}
 	w.session = session
+	if ext, ok := session.(*mc.Session); ok && (ext.HasGmailExtension() || len(w.sharedFolders) > 0) {
+		w.foldersAt = time.Time{}
+		w.foldersNext = time.Time{}
+	}
 	idle, ok := session.(mc.IdleSession)
 	w.idleUsable.Store(ok && idle.SupportsIdle() && !w.idleRejected.Load())
 	return nil
@@ -189,6 +193,16 @@ func (w *accountSyncWorker) refreshFolders(ctx context.Context, ac mc.Account) e
 		w.coord.emit(FolderListErrorEvent{Account: ac, Err: err})
 		return err
 	}
+	w.mu.Lock()
+	if mc.SharedViews(folders) {
+		w.sharedFolders = folders
+		w.trackLocked(w.selected)
+	} else if len(w.sharedFolders) > 0 {
+		w.sharedFolders = nil
+		w.trackLocked("INBOX")
+		w.trackLocked(w.selected)
+	}
+	w.mu.Unlock()
 	w.foldersAt = now
 	w.foldersFailedAt = time.Time{}
 	w.foldersNext = time.Time{}
@@ -301,61 +315,47 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 		if blocked != nil && (accountID == "" || accountID == ac.ID) {
 			return cacheError(fmt.Errorf("待同步操作未完成 · %w", blocked))
 		}
-		if req.more {
+		if session, ok := w.session.(*mc.Session); ok && session.HasGmailExtension() && !session.GmailListReady() {
+			return errors.New("尚未取得 Gmail 目录，保留现有缓存")
+		}
+		if session, ok := w.session.(*mc.Session); ok && session.GmailSource(folder) != "" {
+			source := session.GmailSource(folder)
+			depth, known, err := cache.GmailIMAPState(ctx, ac, source, folder, req.more)
+			if err != nil {
+				return cacheError(err)
+			}
+			page, err := session.GmailPage(ctx, folder, depth, known)
+			if err != nil {
+				return err
+			}
+			if err = cache.StoreGmailIMAP(ctx, ac, folder, page, known); err != nil {
+				return cacheError(err)
+			}
+		} else if ac.Protocol() == mc.Gmail {
+			if err := w.syncGmail(ctx, cache, ac, folder, req.more); err != nil {
+				return err
+			}
+		} else if req.more {
 			offset := req.offset
 			if offset < 0 {
 				offset = 0
 			}
-			token, err := cache.PageToken(ctx, ac, folder)
-			if err != nil {
-				return cacheError(err)
-			}
-			page, err := w.session.Page(ctx, folder, mc.PageRequest{Offset: uint32(offset), Limit: 100, Token: token})
+			page, err := w.session.Page(ctx, folder, mc.PageRequest{Offset: uint32(offset), Limit: 100})
 			if err != nil {
 				return err
 			}
 			if err = cache.StorePage(ctx, ac, folder, mailcache.Page{Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage}, false); err != nil {
 				return cacheError(err)
 			}
-			if err = cache.ReapplyQueue(ctx, ac); err != nil {
-				return cacheError(err)
-			}
-			loaded, err := cache.LoadFolder(ctx, ac, folder)
-			if err != nil {
-				return cacheError(err)
-			}
-			update.items, update.more = loaded.Items, loaded.More
-			return nil
-		}
-		state, ok, err := cache.State(ctx, ac, folder)
-		if err != nil {
-			return cacheError(err)
-		}
-		if !ok {
-			page, err := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
-			if err != nil {
-				return err
-			}
-			p := mailcache.Page{
-				Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage,
-				Validity: page.Validity, UIDNext: page.UIDNext, HighestModSeq: page.HighestModSeq,
-			}
-			if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
-				return cacheError(err)
-			}
 		} else {
-			changes, err := w.session.Sync(ctx, folder, state, 100)
+			state, ok, err := cache.State(ctx, ac, folder)
 			if err != nil {
-				return err
+				return cacheError(err)
 			}
-			if changes.Full {
-				page := changes.FullPage
-				if page == nil {
-					loaded, listErr := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
-					if listErr != nil {
-						return listErr
-					}
-					page = &loaded
+			if !ok {
+				page, err := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
+				if err != nil {
+					return err
 				}
 				p := mailcache.Page{
 					Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage,
@@ -364,13 +364,35 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 				if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
 					return cacheError(err)
 				}
-			} else if err = cache.ApplySync(ctx, ac, folder, changes); err != nil {
-				return cacheError(err)
+			} else {
+				changes, err := w.session.Sync(ctx, folder, state, 100)
+				if err != nil {
+					return err
+				}
+				if changes.Full {
+					page := changes.FullPage
+					if page == nil {
+						loaded, listErr := w.session.Page(ctx, folder, mc.PageRequest{Limit: 100})
+						if listErr != nil {
+							return listErr
+						}
+						page = &loaded
+					}
+					p := mailcache.Page{
+						Items: page.Items, More: page.More, Cursor: page.Cursor, NextPage: page.NextPage,
+						Validity: page.Validity, UIDNext: page.UIDNext, HighestModSeq: page.HighestModSeq,
+					}
+					if err = cache.StorePage(ctx, ac, folder, p, true); err != nil {
+						return cacheError(err)
+					}
+				} else if err = cache.ApplySync(ctx, ac, folder, changes); err != nil {
+					return cacheError(err)
+				}
+				// A successful incremental result has now atomically advanced the
+				// folder baseline together with every flag/UID change above.
 			}
-			// A successful incremental result has now atomically advanced the
-			// folder baseline together with every flag/UID change above.
 		}
-		if err = cache.ReapplyQueue(ctx, ac); err != nil {
+		if err := cache.ReapplyQueue(ctx, ac); err != nil {
 			return cacheError(err)
 		}
 		loaded, err := cache.LoadFolder(ctx, ac, folder)
@@ -390,6 +412,52 @@ func (w *accountSyncWorker) syncFolder(ctx context.Context, ac mc.Account, folde
 		return update, err
 	}
 	return update, nil
+}
+
+// A Gmail history pass reconciles every label. Only the first visit to
+// a label or an explicit load-more needs a messages.list call.
+func (w *accountSyncWorker) syncGmail(ctx context.Context, cache *mailcache.Cache, ac mc.Account, folder string, more bool) error {
+	state, ok, err := cache.State(ctx, ac, folder)
+	if err != nil {
+		return cacheError(err)
+	}
+	request := mc.PageRequest{Limit: 100}
+	reset := !ok
+	if ok {
+		delta, err := w.session.Sync(ctx, folder, state, 100)
+		if err != nil {
+			return err
+		}
+		if delta.Full {
+			reset = true
+		} else {
+			if err = cache.ApplySync(ctx, ac, folder, delta); err != nil {
+				return cacheError(err)
+			}
+			if !state.NeedsPage {
+				if !more || state.NextPage == "" {
+					return nil
+				}
+				request.Token = state.NextPage
+			}
+			request.Cursor = delta.Cursor
+		}
+	}
+	page, err := w.session.Page(ctx, folder, request)
+	if err != nil {
+		return err
+	}
+	if err = cache.StorePage(ctx, ac, folder, mailcache.Page{Items: page.Items, Validity: page.Validity, Cursor: page.Cursor, NextPage: page.NextPage, Reset: reset}, request.Token == ""); err != nil {
+		return cacheError(err)
+	}
+	if reset {
+		// All other labels lost their page tokens. Ignore their old freshness
+		// timestamps on the next visit.
+		w.mu.Lock()
+		clear(w.states)
+		w.mu.Unlock()
+	}
+	return nil
 }
 
 func (w *accountSyncWorker) waitIdle(wait time.Duration) {
@@ -428,7 +496,7 @@ func (w *accountSyncWorker) canIdle() bool {
 		return false
 	}
 	w.mu.Lock()
-	watching := w.watched["INBOX"]
+	watching := w.watched["INBOX"] || len(w.sharedFolders) > 0
 	w.mu.Unlock()
 	return watching
 }

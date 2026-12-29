@@ -23,6 +23,7 @@ func Scope(a mc.Account) string {
 }
 
 type Page struct {
+	Reset            bool
 	Cursor, NextPage string
 	Folders          []mc.Folder
 	Items            []mc.Summary
@@ -73,7 +74,17 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		return p, err
 	}
 	key := Scope(a)
-	err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
+	shared, err := usesLabels(ctx, c.db, a)
+	if err != nil {
+		return p, err
+	}
+	if shared && a.Protocol() == mc.IMAP {
+		err = c.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT more FROM gmail_imap_pages WHERE scope=? AND folder=?),0)", key, folder).Scan(&p.More)
+	} else if a.Protocol() == mc.Gmail {
+		err = c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gmail_pages WHERE scope=? AND folder=? AND next_page<>'')", key, folder).Scan(&p.More)
+	} else {
+		err = c.db.QueryRowContext(ctx, "SELECT more FROM mailboxes WHERE scope=? AND folder=?", key, folder).Scan(&p.More)
+	}
 	if err != nil {
 		return p, err
 	}
@@ -82,7 +93,7 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 		rowLimit = limit + 1
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT summary,hash IS NOT NULL,preview,has_attachments
- FROM messages WHERE scope=? AND folder=? ORDER BY `+mailboxOrder(a)+` LIMIT ? OFFSET ?`, key, folder, rowLimit, offset)
+ FROM messages WHERE `+folderFilter(shared)+` ORDER BY `+mailboxOrder(shared)+` LIMIT ? OFFSET ?`, key, folder, rowLimit, offset)
 	if err != nil {
 		return p, err
 	}
@@ -109,6 +120,21 @@ func (c *Cache) Load(ctx context.Context, a mc.Account, folder string, offset, l
 }
 
 func (c *Cache) Update(ctx context.Context, a mc.Account, folder string, s mc.Summary, removed bool) error {
+	if a.Protocol() == mc.Gmail {
+		tx, err := c.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if removed {
+			if err = applyOperationTx(ctx, tx, Operation{Scope: Scope(a), Folder: folder, Validity: s.Validity, UID: s.UID, Action: ActionRemoveLabel, Target: folder}); err != nil {
+				return err
+			}
+		} else if err = putGmailSummary(ctx, tx, Scope(a), s); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if removed {
 		_, err := c.db.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", Scope(a), folder, s.Validity, s.UID)
 		return err

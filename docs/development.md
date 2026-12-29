@@ -24,8 +24,9 @@
 - `Backend` 处理原信、标记、移动、默认提交和归档。独立发件身份单独提交 SMTP，随后由所属邮箱归档。所有发送路径均禁止因归档失败重发。
 - `internal/mailcore/hierarchy.go` 把协议目录转换为统一的 `Folder` 列表。`Name` 是稳定的目录键（IMAP 原始路径或 Gmail 标签 ID），`ParentID` 指向父目录键，`Display` 表示当前层名称，`Role` 表示特殊用途。IMAP 按每条 LIST 的分隔符解析，NIL 表示完整字面名称。Gmail API 按标签全名关联父标签 ID。缺失父目录时补充不可选择的分组。未来有直接父 ID 的后端可直接填充 `ParentID`。
 - 侧栏依照父子关系展示目录，移动菜单和标签菜单显示完整层级路径。不可选择的容器只负责展开，不能作为移动目标。默认系统目录优先，其余同级目录按名称排序。侧栏拖拽仅修改本地同级顺序，不改变远端目录或父子关系。目录切换、离线队列和同步均使用原始目录键。
-- `MailboxSession` 处理目录、分页、同步、批量读取和预取。调度器通过 `IdleSession` 和 `StatusSession` 使用 IMAP 的可选能力。Gmail 按调度周期检查历史，按原生标签 ID 分页，用 `threadId` 对当前列表中的邮件分组。回复草稿保留原生会话 ID。
-- `LabelEditor` 和 `RemoteSearcher` 分别提供标签修改和主动在线搜索。Gmail 右键菜单支持添加或移除标签。归档移除 INBOX，移至废纸篓调用 trash。默认发信使用 messages.send，密送写入提交给 Gmail 的 MIME。独立身份通过 messages.insert 保存副本，留空时在「所有邮件」中查找，或指定自定义标签。[Google 系统标签规则](https://developers.google.com/workspace/gmail/api/guides/labels)由服务商决定是否自动加上 SENT。
+- `MailboxSession` 处理目录、分页、同步、批量读取和预取。调度器通过 `IdleSession` 和 `StatusSession` 使用 IMAP 的可选能力。Gmail API 每个账户只定时检查一条[邮件历史](https://developers.google.com/workspace/gmail/api/guides/sync)，以当前选中标签或收件箱触发。首次打开标签和翻页时按标签 ID 查询列表，复用已同步的摘要，按邮件 ID 更新所有关联视图，用 `threadId` 对当前列表中的邮件分组。回复草稿保留原生会话 ID。
+- [Gmail IMAP 扩展](https://developers.google.com/workspace/gmail/imap/imap-extensions)按能力和 SPECIAL-USE 识别。go-imap/v2 当前没有自定义 FETCH 字段接口，扩展读取使用单独的 go-imap v1 连接，普通目录、头部、正文、IDLE 和写操作仍用 v2。普通标签共用「所有邮件」的轮询，垃圾邮件和废纸篓按来源单独检查。没有 Gmail API 的历史游标，每轮检查已缓存 UID 的轻量标志和标签，只为新邮件拉取头部，稀疏标签通过 UID SEARCH X-GM-LABELS 补齐。
+- `LabelEditor` 和 `RemoteSearcher` 分别提供标签修改和主动在线搜索。Gmail API 账户的右键菜单支持添加或移除标签。归档移除 INBOX，移至废纸篓调用 trash。默认发信使用 messages.send，密送写入提交给 Gmail 的 MIME。独立身份通过 messages.insert 保存副本，留空时在「所有邮件」中查找，或指定自定义标签。[Google 系统标签规则](https://developers.google.com/workspace/gmail/api/guides/labels)由服务商决定是否自动加上 SENT。
 - 新增 Microsoft Graph 时实现相同后端和会话接口，并为 Graph 注册独立的令牌范围与缓存作用域。分页和增量游标是不透明字符串。Graph 尚未实现，不能把现有 Exchange 凭证发给 Graph。
 - `go test -count=1 ./tests/integration/gmail` 在内存中截获 HTTP 请求，以合成响应和临时 SQLite 验证同步、重启、发信和离线重放。无需真实账号。
 
@@ -120,7 +121,7 @@ main.go
 
 ### IMAP 增量同步与后台调度
 
-`mailcore.Session` 持有一个账户的只读持久连接；`Folders`/`FoldersWithStatus`、`Status`、`ListPage`、`Sync` 和 `Prefetch` 都复用它，分别使用 LIST/LIST-STATUS、STATUS、`EXAMINE` 和 `BODY.PEEK`，避免按文件夹、UID 标记或预取重复 TLS/LOGIN。`mailsync.Coordinator` 为每个账户启动一个工作协程，按优先级和请求序号合并同一文件夹的刷新；运行期间到达的非强制刷新被当前 pass 覆盖，手动刷新会保留一次后续强制 pass。同步事件通过 `SetSelected(accountID, folder)` 告知每个 worker 当前可见文件夹；切换文件夹不会取消工作协程中的同步，也不影响其他账户的 worker。
+普通 IMAP 的 `mailcore.Session` 持有一个账户的只读持久连接；`Folders`/`FoldersWithStatus`、`Status`、`ListPage`、`Sync` 和 `Prefetch` 都复用它，分别使用 LIST/LIST-STATUS、STATUS、`EXAMINE` 和 `BODY.PEEK`，避免按文件夹、UID 标记或预取重复 TLS/LOGIN。`mailsync.Coordinator` 为每个账户启动一个工作协程，按优先级和请求序号合并同一文件夹的刷新；运行期间到达的非强制刷新被当前 pass 覆盖，手动刷新会保留一次后续强制 pass。同步事件通过 `SetSelected(accountID, folder)` 告知每个 worker 当前可见文件夹；切换文件夹不会取消工作协程中的同步，也不影响其他账户的 worker。
 
 调度角色按生效配置动态计算，优先级从高到低如下：
 
@@ -154,7 +155,7 @@ main.go
 
 草稿的账户和发件身份指纹由 `internal/drafts/signature.go` 计算并保存在 `drafts` 表。恢复时若账户、发件身份被删除或被修改，窗口保留正文与附件，不自动选中任何发件人，显示明确中文提示；原账户删除但仍有其他账户时列出其余账户的发件身份供重新选择。草稿模型保留旧的 `Inline` 来源标记，早先保存的内嵌回复仍恢复为独立写信窗口；当前界面不再创建内嵌回复。草稿只保存到本地 SQLite，不执行 IMAP Drafts 的 APPEND、删除或读取。
 
-离线操作的入队事务同时写入 `operations` 并乐观更新本地摘要（已读目标）或删除源文件夹中的邮件（移动）；界面随后应用同一结果，再异步交给后台队列。`internal/outbox/queue.go` 按 `seq` 顺序重放，并通过 `FlushExclusive` 与同步共享重放锁。同步在刷新远程列表前先重放队列；远程写入缓存后再调用 `ReapplyQueue` 恢复尚未完成或失败的乐观状态，并从缓存重读页面，避免旧服务器标记或已移动邮件覆盖本地结果。同一邮件的前序操作永久失败时，后续操作也会标记为未完成并暂停。账户被删除、服务器/端口/登录名改变（scope 不一致）、UIDVALIDITY 变化、源或目标文件夹不存在，以及服务器明确拒绝的永久错误，都会写入中文原因并将该项标记为失败，自动重放会跳过它；网络、超时等临时错误保留原顺序等待下次启动、打开账户、同步、刷新或「重试」。源 UID 已不在文件夹（例如服务器在超时前已完成移动）按已完成处理，已读操作写入明确的已读目标而不是取反。
+离线操作的入队事务同时写入 `operations` 并立即更新本地摘要。普通 IMAP 移动会移除源目录记录，Gmail 共享索引会更新邮件的标签归属；界面随后应用同一结果，再异步交给后台队列。`internal/outbox/queue.go` 按 `seq` 顺序重放，并通过 `FlushExclusive` 与同步共享重放锁。同步在刷新远程列表前先重放队列；远程写入缓存后再调用 `ReapplyQueue` 恢复尚未完成或失败的乐观状态，并从缓存重读页面，避免旧服务器标记或已移动邮件覆盖本地结果。同一邮件的前序操作永久失败时，后续操作也会标记为未完成并暂停。账户被删除、服务器/端口/登录名改变（scope 不一致）、UIDVALIDITY 变化、源或目标文件夹不存在，以及服务器明确拒绝的永久错误，都会写入中文原因并将该项标记为失败，自动重放会跳过它；网络、超时等临时错误保留原顺序等待下次启动、打开账户、同步、刷新或「重试」。源 UID 已不在文件夹（例如服务器在超时前已完成移动）按已完成处理，已读操作写入明确的已读目标而不是取反。
 
 默认本地搜索由 `searchChanged` 在 UI 线程生成递增序号并取账户、文件夹和已加载页快照，随后在后台通过 `Cache.Search` 只读 SQLite；查询会随下一次输入、切换文件夹或关闭窗口取消，结果经窗口上下文 `Post` 返回，只有序号和账户 scope、文件夹都匹配才会写入 `search` 信号。搜索结果保存在独立的 `search` 视图，不修改 `box.Items`，因此清空查询无需重新加载即可恢复已加载页、列表滚动（搜索使用独立滚动状态）、选中邮件和阅读正文。打开设置或账号管理窗口、编辑账户和打开写作窗口都不会清除搜索、选中邮件或列表滚动。跨页命中通过 `locate` 解析：标记、移动、归档、删除和回复都从已加载页或当前结果中取目标，仍走原有离线队列和乐观更新；回复作为独立写作窗口打开，移动或归档原信不会影响已打开的草稿。结果上的移动或删除会同步从结果列表移除并调整计数。打开未读命中时，正文已缓存则本地读取并只把标已读写入离线队列，否则沿用按需下载及失败提示。`publish` 会把仍在新加载页中的结果更新为最新摘要，并以「已加载页或当前结果」判断选中邮件是否仍存在。缓存不可用或查询失败时退化为过滤已加载摘要，并在界面注明范围与错误原因。
 

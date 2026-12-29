@@ -22,11 +22,17 @@ type gmailMessage struct {
 	}
 }
 
-func (m gmailMessage) belongs(folder string) bool {
-	if folder != "TRASH" && folder != "SPAM" && (slices.Contains(m.LabelIDs, "SPAM") || slices.Contains(m.LabelIDs, "TRASH")) {
-		return false
+// GmailFolders projects the same views as messages.list without includeSpamTrash.
+func (s Summary) GmailFolders() []string {
+	labels := strings.Fields(s.Labels)
+	if slices.Contains(labels, "TRASH") || slices.Contains(labels, "SPAM") {
+		return slices.DeleteFunc(labels, func(id string) bool { return id != "TRASH" && id != "SPAM" })
 	}
-	return folder == gmailAll || slices.Contains(m.LabelIDs, folder)
+	return append(labels, gmailAll)
+}
+
+type summaryReader interface {
+	CachedSummary(context.Context, Account, string) (Summary, bool, error)
 }
 
 func (g *gmailBackend) metadata(ctx context.Context, id string) (gmailMessage, error) {
@@ -64,15 +70,30 @@ func (m gmailMessage) summary(uid LocalID) Summary {
 
 // Gmail lists only IDs. Bound concurrent metadata reads, retain list order
 // and commit nothing if even one request fails transiently.
-func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string) (items []Summary, removed []LocalID, err error) {
+func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string, reuse bool) (items []Summary, removed []LocalID, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	messages := make([]gmailMessage, len(ids))
+	cached := make([]Summary, len(ids))
+	if reader, ok := g.client.IDs.(summaryReader); ok && reuse {
+		for i, id := range ids {
+			s, found, e := reader.CachedSummary(ctx, g.account, id)
+			if e != nil {
+				return nil, nil, e
+			}
+			if found && slices.Contains(s.GmailFolders(), folder) {
+				cached[i] = s
+			}
+		}
+	}
 	var wg sync.WaitGroup
 	var first sync.Once
 	for worker := 0; worker < min(4, len(ids)); worker++ {
 		wg.Go(func() {
 			for i := worker; i < len(ids) && ctx.Err() == nil; i += 4 {
+				if cached[i].UID != 0 {
+					continue
+				}
 				msg, e := g.metadata(ctx, ids[i])
 				if errors.Is(e, errGmailMissing) {
 					continue
@@ -93,15 +114,22 @@ func (g *gmailBackend) resolve(ctx context.Context, folder string, ids []string)
 		return nil, nil, ctx.Err()
 	}
 	for i, m := range messages {
+		if cached[i].UID != 0 {
+			items = append(items, cached[i])
+			continue
+		}
 		key, e := g.client.IDs.LocalID(ctx, g.account, ids[i])
 		if e != nil {
 			return nil, nil, e
 		}
-		if m.ID == "" || !m.belongs(folder) {
+		if m.ID == "" {
 			removed = append(removed, LocalID(key))
 			continue
 		}
-		items = append(items, m.summary(LocalID(key)))
+		s := m.summary(LocalID(key))
+		if folder == "" || slices.Contains(s.GmailFolders(), folder) {
+			items = append(items, s)
+		}
 	}
 	return items, removed, nil
 }
@@ -123,7 +151,8 @@ func (g *gmailBackend) list(ctx context.Context, folder string, p PageRequest, q
 	if p.Limit == 0 || p.Limit > 200 {
 		p.Limit = 100
 	}
-	if p.Token == "" && query == "" {
+	page.Cursor = p.Cursor
+	if p.Token == "" && query == "" && p.Cursor == "" {
 		// Read the baseline before listing: concurrent arrivals will replay in history.
 		var profile gmailProfile
 		if err := g.request(ctx, "profile", nil, nil, &profile); err != nil {
@@ -158,7 +187,7 @@ func (g *gmailBackend) list(ctx context.Context, folder string, p PageRequest, q
 	for i, m := range data.Messages {
 		ids[i] = m.ID
 	}
-	items, _, err := g.resolve(ctx, folder, ids)
+	items, _, err := g.resolve(ctx, folder, ids, p.Cursor != "")
 	if err != nil {
 		return FolderPage{}, err
 	}
@@ -229,7 +258,7 @@ func (g *gmailBackend) Sync(ctx context.Context, folder string, state SyncState,
 		if data.HistoryID == "" {
 			return SyncChanges{}, errGmailResponse
 		}
-		items, removed, err := g.resolve(ctx, folder, ids)
+		items, removed, err := g.resolve(ctx, "", ids, false)
 		if err != nil {
 			return SyncChanges{}, err
 		}

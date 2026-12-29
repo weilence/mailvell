@@ -25,7 +25,7 @@ func (a *app) openNow(ac mc.Account, folder string) {
 	oldBox := a.Box.Peek()
 	a.SyncFailed.Set(false)
 	hadCached := false
-	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil {
+	if cached := a.cache[[2]string{ac.ID, folder}]; cached != nil && (a.disk == nil || ac.Protocol() != mc.Gmail && !mc.SharedViews(a.directories[ac.ID])) {
 		*b = *cached
 		hadCached = true
 	}

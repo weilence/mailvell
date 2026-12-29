@@ -10,6 +10,7 @@ import (
 
 // SyncState identifies the cached messages of one folder at a UIDVALIDITY.
 type SyncState struct {
+	NeedsPage        bool // Account history exists but this label has no pagination baseline.
 	Validity         uint32
 	UIDNext          imap.UID
 	HighestModSeq    uint64

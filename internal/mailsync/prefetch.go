@@ -3,6 +3,7 @@ package mailsync
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -64,6 +65,12 @@ func (w *accountSyncWorker) runPrefetchTask(folder string, items []mc.Summary) {
 	}
 	if ac.OfflineWindow() <= 0 {
 		return
+	}
+	if ac.Protocol() == mc.Gmail || items[0].IMAP != nil {
+		items = slices.DeleteFunc(items, func(s mc.Summary) bool { return cache.HasBody(w.ctx, ac, folder, s) })
+		if len(items) == 0 {
+			return
+		}
 	}
 	epoch := w.coord.prefetchEpoch()
 	ctx, cancel := context.WithCancel(w.ctx)

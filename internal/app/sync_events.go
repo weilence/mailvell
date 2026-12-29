@@ -56,6 +56,12 @@ func (a *app) handleSyncEvent(ev mailsync.Event) {
 				return
 			}
 			a.noteGrantFailure(current, ac, folderListErr)
+			// A completed history pass can change the visible label even
+			// if the user switched labels while the request was in flight.
+			if box := a.Box.Peek(); (current.Protocol() == mc.Gmail || mc.SharedViews(a.directories[ac.ID])) && box.Account.ID == ac.ID && box.Folder != "" && box.Folder != folder {
+				a.folderRevision[[2]string{ac.ID, box.Folder}]++
+				a.loadLocalFolder(current, box.Folder)
+			}
 			if a.showFolder(current, folder, a.directories[current.ID], items, more) {
 				a.finishRefresh(e.RefreshID)
 				if loadMore {

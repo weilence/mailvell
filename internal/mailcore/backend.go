@@ -76,6 +76,7 @@ type RemoteSearcher interface {
 }
 
 type PageRequest struct {
+	Cursor        string // Account baseline already reconciled before listing another label.
 	Offset, Limit uint32
 	Token         string
 }

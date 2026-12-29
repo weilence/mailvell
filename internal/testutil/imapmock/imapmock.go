@@ -17,6 +17,7 @@ import (
 )
 
 type Options struct {
+	ListAttributes map[string]string
 	// ListDelimiters overrides the default slash for individual mailboxes. Empty means NIL.
 	ListDelimiters        map[string]string
 	TLSConfig             *tls.Config
@@ -27,6 +28,7 @@ type Options struct {
 }
 
 type Message struct {
+	GmailID, GmailThread, GmailLabels         string
 	UID                                       uint32
 	Flags                                     []string
 	Subject                                   string
@@ -626,7 +628,7 @@ func (s *Server) handleList(c *clientConn, tag, rest string) error {
 				delimiter = quote(sep)
 			}
 		}
-		lines = append(lines, "* LIST () "+delimiter+" "+quote(name)+"\r\n")
+		lines = append(lines, "* LIST ("+s.opts.ListAttributes[name]+") "+delimiter+" "+quote(name)+"\r\n")
 		if returnStatus {
 			lines = append(lines, s.statusLineLocked(name, s.mailboxes[name], includeModSeq))
 		}
@@ -841,6 +843,9 @@ func (s *Server) handleFetch(c *clientConn, tag, args string, uid bool) error {
 	}
 	for _, item := range selected {
 		fields := []string{}
+		if strings.Contains(upper, "X-GM-MSGID") && item.msg.GmailID != "" {
+			fields = append(fields, "X-GM-MSGID "+item.msg.GmailID, "X-GM-THRID "+item.msg.GmailThread, "X-GM-LABELS ("+item.msg.GmailLabels+")")
+		}
 		if uid || wantUID {
 			fields = append(fields, fmt.Sprintf("UID %d", item.msg.UID))
 		}
@@ -947,6 +952,18 @@ func (s *Server) handleSearch(c *clientConn, tag, args string) error {
 			ranges = parseSet(token, maxUID)
 		}
 		for _, msg := range m.messages {
+			if strings.HasPrefix(upper, "X-GM-MSGID ") && msg.GmailID != strings.TrimPrefix(upper, "X-GM-MSGID ") {
+				continue
+			}
+			if strings.HasPrefix(upper, "X-GM-LABELS ") {
+				arg := strings.TrimSpace(args[len("X-GM-LABELS "):])
+				if label, err := strconv.Unquote(arg); err == nil {
+					arg = label
+				}
+				if !strings.Contains(" "+msg.GmailLabels+" ", " "+arg+" ") {
+					continue
+				}
+			}
 			if inSet(ranges, msg.UID, maxUID) {
 				uids = append(uids, msg.UID)
 			}

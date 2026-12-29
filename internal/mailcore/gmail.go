@@ -282,6 +282,40 @@ func (g *gmailBackend) Seen(ctx context.Context, _ string, s Summary, seen bool)
 	}
 	return g.modify(ctx, s, []string{"UNREAD"}, nil)
 }
+
+// gmailMoveLabels is shared by offline projection and remote mutation.
+// Trash and untrash use dedicated endpoints on the server.
+func gmailMoveLabels(from, to string) (add, remove []string) {
+	if to == "TRASH" {
+		return []string{"TRASH"}, nil
+	}
+	if to == gmailAll {
+		remove = []string{"INBOX"}
+	} else {
+		add = []string{to}
+	}
+	if from == "SPAM" || to != gmailAll && !slices.Contains([]string{gmailAll, "SENT", "DRAFT", "TRASH"}, from) {
+		remove = append(remove, from)
+	}
+	return
+}
+
+// ApplyGmailMove updates the local view and reports whether the message
+// still belongs in the source list (for example, All Mail).
+func (s *Summary) ApplyGmailMove(from, to string) bool {
+	add, remove := gmailMoveLabels(from, to)
+	if from == "TRASH" {
+		s.SetLabel("TRASH", false)
+	}
+	for _, id := range remove {
+		s.SetLabel(id, false)
+	}
+	for _, id := range add {
+		s.SetLabel(id, true)
+	}
+	return slices.Contains(s.GmailFolders(), from)
+}
+
 func (g *gmailBackend) Move(ctx context.Context, from string, s Summary, to string) error {
 	if from == "" || to == "" || from == to || to == "SENT" || to == "DRAFT" {
 		return permanent(ErrInvalidTarget)
@@ -297,12 +331,7 @@ func (g *gmailBackend) Move(ctx context.Context, from string, s Summary, to stri
 		}
 		return err
 	}
-	var add, remove []string
-	if to == gmailAll {
-		remove = []string{"INBOX"}
-	} else {
-		add = []string{to}
-	}
+	add, remove := gmailMoveLabels(from, to)
 	if from == "TRASH" {
 		id, err := g.id(ctx, s)
 		if err != nil {
@@ -311,8 +340,6 @@ func (g *gmailBackend) Move(ctx context.Context, from string, s Summary, to stri
 		if err = g.request(ctx, "messages/"+url.PathEscape(id)+"/untrash", nil, struct{}{}, nil); err != nil {
 			return err
 		}
-	} else if from == "SPAM" || to != gmailAll && !slices.Contains([]string{gmailAll, "SENT", "DRAFT"}, from) {
-		remove = append(remove, from)
 	}
 	return g.modify(ctx, s, add, remove)
 }

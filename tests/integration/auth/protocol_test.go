@@ -28,6 +28,7 @@ func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 		if ac.Protocol() == mc.Gmail {
 			p.Cursor = "1"
 			p.Items[0].RemoteID = "a1"
+			p.Items[0].Labels = "INBOX"
 		}
 		if err := cache.StorePage(ctx, ac, "INBOX", p, true); err != nil {
 			t.Fatal(err)

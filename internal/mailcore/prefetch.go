@@ -29,7 +29,8 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 		runCtx = context.Background()
 	}
 	return s.run(runCtx, func() error {
-		sel, err := s.examineLocked(folder)
+		source, _ := items[0].source(folder)
+		sel, err := s.examineLocked(source)
 		if err != nil {
 			return err
 		}
@@ -40,10 +41,11 @@ func (s *Session) PrefetchWithYield(ctx context.Context, folder string, items []
 			if err = ctx.Err(); err != nil {
 				return err
 			}
-			if item.UID == 0 || item.Validity == 0 || item.Validity != sel.UIDValidity {
+			name, ref := item.source(folder)
+			if name != source || ref.UID == 0 || ref.Validity == 0 || ref.Validity != sel.UIDValidity {
 				return errors.New("mailbox changed during prefetch")
 			}
-			raw, err := fetchRaw(s.client, item, 5<<20)
+			raw, err := fetchRaw(s.client, ref, 5<<20)
 			if err != nil {
 				return err
 			}

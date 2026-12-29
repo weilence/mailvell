@@ -466,3 +466,122 @@ func TestSendAndArchiveAreSeparate(t *testing.T) {
 		t.Fatal(sends, copies)
 	}
 }
+
+func TestAccountHistoryProjectsLabelsAndReusesMetadata(t *testing.T) {
+	ctx := t.Context()
+	var reads, history, lists atomic.Int32
+	client, a := mailbox(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me/") {
+		case "labels":
+			fmt.Fprint(w, `{"labels":[{"id":"INBOX","type":"system"}]}`)
+		case "profile":
+			fmt.Fprint(w, `{"emailAddress":"test@example.org","historyId":"1"}`)
+		case "messages":
+			lists.Add(1)
+			if q.Get("labelIds") == "SENT" {
+				fmt.Fprint(w, `{"messages":[{"id":"sent-elsewhere"}]}`)
+				return
+			}
+			if q.Get("labelIds") == "INBOX" {
+				fmt.Fprint(w, `{"messages":[{"id":"one"}],"nextPageToken":"inbox-next"}`)
+			} else {
+				fmt.Fprint(w, `{"messages":[{"id":"one"}],"nextPageToken":"all-next"}`)
+			}
+		case "messages/sent-elsewhere":
+			fmt.Fprint(w, `{"id":"sent-elsewhere","labelIds":["SENT"],"payload":{"headers":[{"name":"Subject","value":"From another client"}]}}`)
+		case "messages/one":
+			if reads.Add(1) == 1 {
+				fmt.Fprint(w, `{"id":"one","labelIds":["INBOX","Label_1"]}`)
+			} else {
+				fmt.Fprint(w, `{"id":"one","labelIds":["Label_2"]}`)
+			}
+		case "history":
+			n := history.Add(1)
+			if q.Get("startHistoryId") != fmt.Sprint(n) {
+				t.Error("wrong account history", q)
+			}
+			if n == 3 {
+				fmt.Fprint(w, `{"historyId":"4"}`)
+			} else if n == 1 {
+				fmt.Fprint(w, `{"historyId":"2"}`)
+			} else {
+				fmt.Fprint(w, `{"historyId":"3","history":[{"messages":[{"id":"one"}]}]}`)
+			}
+		default:
+			t.Error("unexpected request", r.URL.Path)
+			w.WriteHeader(500)
+		}
+	})
+	db := openCache(t, t.TempDir())
+	defer db.Close()
+	client.IDs = db
+	off := 0
+	a.OfflineDays = &off
+	events := make(chan mailsync.Event, 16)
+	worker := mailsync.New(mailsync.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}, Events: func(e mailsync.Event) { events <- e }})
+	defer worker.Stop()
+	wait := func(folder string) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case ev := <-events:
+				switch e := ev.(type) {
+				case mailsync.FolderErrorEvent:
+					t.Fatal(e.Err)
+				case mailsync.FolderUpdateEvent:
+					if e.Folder == folder {
+						return
+					}
+				}
+			case <-timeout:
+				t.Fatal("sync timeout", folder)
+			}
+		}
+	}
+	worker.StartAll()
+	wait("INBOX")
+	p, err := db.LoadFolder(ctx, a, "ALL")
+	if err != nil || len(p.Items) != 1 {
+		t.Fatal("missing local All Mail", p, err)
+	}
+	if err = db.PutBody(ctx, a, "INBOX", p.Items[0], []byte("Subject: Example\r\n\r\nUniqueBody")); err != nil {
+		t.Fatal(err)
+	}
+	worker.Request(a.ID, "ALL", mailsync.Request{Force: true})
+	wait("ALL")
+	if reads.Load() != 1 {
+		t.Fatal("duplicate metadata request", reads.Load())
+	}
+	worker.Request(a.ID, "INBOX", mailsync.Request{Force: true})
+	wait("INBOX")
+	if reads.Load() != 2 || lists.Load() != 2 {
+		t.Fatal(reads.Load(), lists.Load())
+	}
+	for label, want := range map[string]int{"ALL": 1, "INBOX": 0, "Label_1": 0, "Label_2": 1} {
+		hits, err := db.Search(ctx, a, label, "UniqueBody", 10)
+		if err != nil || hits.Total != want || hits.Cached != want {
+			t.Fatal(label, hits, err)
+		}
+		state, ok, err := db.State(ctx, a, label)
+		if err != nil || !ok || state.Cursor != "3" || state.NextPage != map[string]string{"ALL": "all-next", "INBOX": "inbox-next"}[label] {
+			t.Fatal(label, state, err)
+		}
+	}
+
+	worker.Request(a.ID, "SENT", mailsync.Request{Force: true})
+	wait("SENT")
+	sent, err := db.LoadFolder(ctx, a, "SENT")
+	if err != nil || len(sent.Items) != 1 || sent.Items[0].Subject != "From another client" {
+		t.Fatal(sent, err)
+	}
+	all, err := db.LoadFolder(ctx, a, "ALL")
+	if err != nil || len(all.Items) != 2 {
+		t.Fatal(all, err)
+	}
+	inbox, err := db.LoadFolder(ctx, a, "INBOX")
+	if err != nil || len(inbox.Items) != 0 {
+		t.Fatal(inbox, err)
+	}
+}

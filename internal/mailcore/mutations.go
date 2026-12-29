@@ -15,6 +15,13 @@ func (c Client) imapSeen(ctx context.Context, a Account, folder string, s Summar
 	if folder == "" || s.Validity == 0 || s.UID == 0 {
 		return permanent(fmt.Errorf("%w: folder, UIDVALIDITY and UID are required", ErrInvalidTarget))
 	}
+	if s.RemoteID != "" {
+		resolved, err := c.gmailTarget(ctx, a, folder, s)
+		if err != nil || resolved.UID == 0 {
+			return err
+		}
+		s = resolved
+	}
 	cl, err := c.connect(ctx, a)
 	if err != nil {
 		return err
@@ -65,6 +72,13 @@ func (c Client) imapMove(ctx context.Context, a Account, folder string, s Summar
 	}
 	if dest == folder {
 		return permanent(fmt.Errorf("%w: source and destination are the same", ErrInvalidTarget))
+	}
+	if s.RemoteID != "" {
+		resolved, err := c.gmailTarget(ctx, a, folder, s)
+		if err != nil || resolved.UID == 0 {
+			return err
+		}
+		s = resolved
 	}
 	cl, err := c.connect(ctx, a)
 	if err != nil {
@@ -121,7 +135,7 @@ func Special(fs []Folder, role string) string {
 		if !f.Selectable {
 			continue
 		}
-		if role == "archive" && f.Name == gmailAll && f.Role == RoleAll {
+		if role == "archive" && (f.Name == gmailAll || f.AccountView) && f.Role == RoleAll {
 			return f.Name
 		}
 		if role != "" && f.Role == FolderRole(role) {

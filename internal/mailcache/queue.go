@@ -23,16 +23,17 @@ const (
 // Operation pins a local message key to the original mailbox scope. API
 // adapters resolve the provider ID even after a move removed the source row.
 type Operation struct {
-	Seq       int64
-	Scope     string
-	AccountID string
-	Folder    string
-	Validity  uint32
-	UID       mc.LocalID
-	Action    string
-	Target    string
-	Failed    bool
-	Reason    string
+	IMAPRemote string
+	Seq        int64
+	Scope      string
+	AccountID  string
+	Folder     string
+	Validity   uint32
+	UID        mc.LocalID
+	Action     string
+	Target     string
+	Failed     bool
+	Reason     string
 }
 
 // EnqueueOperation stores the intent and applies it to the cache in one
@@ -73,6 +74,15 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a mc.Account, folder strin
 	if op.Seq, err = res.LastInsertId(); err != nil {
 		return Operation{}, err
 	}
+	if s.IMAP != nil {
+		if s.RemoteID == "" {
+			return Operation{}, mc.ErrInvalidTarget
+		}
+		op.IMAPRemote = s.RemoteID
+		if _, err = tx.ExecContext(ctx, "INSERT INTO gmail_imap_operations VALUES(?,?)", op.Seq, s.RemoteID); err != nil {
+			return Operation{}, err
+		}
+	}
 	if err = applyOperationTx(ctx, tx, op); err != nil {
 		return Operation{}, err
 	}
@@ -83,86 +93,78 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a mc.Account, folder strin
 }
 
 func applyOperationTx(ctx context.Context, tx *sql.Tx, op Operation) error {
-	switch op.Action {
-	case ActionSeen, ActionAddLabel, ActionRemoveLabel:
-		return applyFlags(ctx, tx, op)
-	case ActionMove:
-		_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, uint32(op.UID))
-		return err
-	default:
-		return fmt.Errorf("未知的待同步操作 %q", op.Action)
+	// The empty storage folder identifies an account-wide Gmail row. An
+	// IMAP scope can only match the exact source folder.
+	var folder string
+	var data []byte
+	err := tx.QueryRowContext(ctx, "SELECT folder,summary FROM messages WHERE scope=? AND folder IN ('',?) AND validity=? AND uid=?", op.Scope, op.Folder, op.Validity, op.UID).Scan(&folder, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-}
-
-// API messages may be listed under several labels. Their flags are shared.
-// IMAP UIDs, even with equal UIDVALIDITY, are only unique within a folder.
-func applyFlags(ctx context.Context, tx *sql.Tx, op Operation) error {
-	var seen bool
-	var err error
-	if op.Action == ActionSeen {
-		seen, err = strconv.ParseBool(op.Target)
-		if err != nil {
-			return err
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT folder,summary FROM messages WHERE scope=? AND validity=? AND uid=?
- AND (folder=? OR EXISTS (SELECT 1 FROM remote_ids WHERE scope=? AND local=?))`, op.Scope, op.Validity, op.UID, op.Folder, op.Scope, op.UID)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	updates := map[string]mc.Summary{}
-	for rows.Next() {
-		var folder string
-		var data []byte
-		if err = rows.Scan(&folder, &data); err != nil {
-			return err
-		}
-		var s mc.Summary
-		if err = json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		if op.Action == ActionSeen {
-			s.Seen = seen
-		} else {
-			s.SetLabel(op.Target, op.Action == ActionAddLabel)
-		}
-		updates[folder] = s
+	gmail := folder == ""
+	if op.IMAPRemote != "" && !gmail {
+		return nil
 	}
-	if err = rows.Err(); err != nil {
+	if !gmail && op.Action == ActionMove {
+		_, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, folder, op.Validity, op.UID)
 		return err
 	}
-	for folder, s := range updates {
-		if op.Action == ActionRemoveLabel && folder == op.Target {
-			if _, err = tx.ExecContext(ctx, "DELETE FROM messages WHERE scope=? AND folder=? AND validity=? AND uid=?", op.Scope, folder, op.Validity, op.UID); err != nil {
-				return err
-			}
-			continue
-		}
-		data, err := json.Marshal(s)
+	var s mc.Summary
+	if err = json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	if s.IMAP != nil && s.RemoteID != op.IMAPRemote {
+		return nil
+	}
+	switch op.Action {
+	case ActionSeen:
+		s.Seen, err = strconv.ParseBool(op.Target)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, op.Scope, folder, op.Validity, op.UID); err != nil {
-			return err
+		if gmail && s.IMAP == nil {
+			s.SetLabel("UNREAD", !s.Seen)
 		}
+	case ActionAddLabel, ActionRemoveLabel:
+		s.SetLabel(op.Target, op.Action == ActionAddLabel)
+	case ActionMove:
+		if s.IMAP != nil {
+			if err = projectIMAPMove(ctx, tx, op, &s); err != nil {
+				return err
+			}
+		} else {
+			s.ApplyGmailMove(op.Folder, op.Target)
+		}
+	default:
+		return fmt.Errorf("未知的待同步操作 %q", op.Action)
 	}
-	return nil
+	if gmail {
+		return putGmailSummary(ctx, tx, op.Scope, s)
+	}
+	data, err = json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE messages SET summary=? WHERE scope=? AND folder=? AND validity=? AND uid=?", data, op.Scope, folder, op.Validity, op.UID)
+	return err
 }
 
 func scanOperation(scan func(...any) error) (Operation, error) {
 	var op Operation
 	var uid uint32
 	var failed bool
-	err := scan(&op.Seq, &op.Scope, &op.AccountID, &op.Folder, &op.Validity, &uid, &op.Action, &op.Target, &failed, &op.Reason)
+	err := scan(&op.Seq, &op.Scope, &op.AccountID, &op.Folder, &op.Validity, &uid, &op.Action, &op.Target, &failed, &op.Reason, &op.IMAPRemote)
 	op.UID = mc.LocalID(uid)
 	op.Failed = failed
 	return op, err
 }
 
 func (c *Cache) Operations(ctx context.Context) ([]Operation, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason
- FROM operations ORDER BY seq`)
+	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason,COALESCE(remote,'')
+ FROM operations LEFT JOIN gmail_imap_operations USING(seq) ORDER BY seq`)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +254,8 @@ func (c *Cache) AbandonFailed(ctx context.Context) error {
 // A refresh may briefly bring back stale flags or a moved message; applying
 // this before reading the page keeps the optimistic state authoritative.
 func (c *Cache) ReapplyQueue(ctx context.Context, a mc.Account) error {
-	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason
- FROM operations WHERE scope=? ORDER BY seq`, Scope(a))
+	rows, err := c.db.QueryContext(ctx, `SELECT seq,scope,account_id,folder,validity,uid,action,target,failed,reason,COALESCE(remote,'')
+ FROM operations LEFT JOIN gmail_imap_operations USING(seq) WHERE scope=? ORDER BY seq`, Scope(a))
 	if err != nil {
 		return err
 	}

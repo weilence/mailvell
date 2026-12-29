@@ -25,17 +25,18 @@ type accountSyncWorker struct {
 	cancel    context.CancelFunc
 	wake      chan struct{}
 
-	mu       sync.Mutex
-	nextSeq  uint64
-	access   map[string]uint64
-	accessID uint64
-	requests map[string]Request
-	watched  map[string]bool
-	loaded   map[string]int
-	states   map[string]*folderSyncState
-	inflight string
-	selected string
-	wakeAt   time.Time
+	mu            sync.Mutex
+	nextSeq       uint64
+	access        map[string]uint64
+	accessID      uint64
+	requests      map[string]Request
+	watched       map[string]bool
+	sharedFolders []mc.Folder
+	loaded        map[string]int
+	states        map[string]*folderSyncState
+	inflight      string
+	selected      string
+	wakeAt        time.Time
 
 	session           mc.MailboxSession
 	foldersAt         time.Time
@@ -89,6 +90,35 @@ func (w *accountSyncWorker) intervalForLocked(folder string, p Policy) time.Dura
 }
 
 func (w *accountSyncWorker) trackLocked(folder string) {
+	// A single history poll covers all Gmail labels. Explicit requests
+	// still load the requested label, even if it isn't currently selected.
+	if ac, ok := w.currentAccount(); ok && ac.Protocol() == mc.Gmail {
+		clear(w.watched)
+		folder = w.selected
+		if folder == "" {
+			folder = "INBOX"
+		}
+	}
+	if len(w.sharedFolders) > 0 {
+		// All ordinary labels share one scan. Spam and trash have their
+		// own UID namespaces and remain independently refreshable.
+		clear(w.watched)
+		folder = w.selected
+		for _, f := range w.sharedFolders {
+			if f.Role != mc.RoleJunk && f.Role != mc.RoleTrash {
+				continue
+			}
+			if f.Name == folder || w.states[f.Name] != nil {
+				w.watched[f.Name] = true
+			}
+			if f.Name == folder {
+				folder = ""
+			}
+		}
+		if folder == "" {
+			folder = "INBOX"
+		}
+	}
 	if folder == "" {
 		return
 	}
@@ -127,9 +157,7 @@ func (w *accountSyncWorker) setSelected(folder string) {
 	}
 	oldSelected := w.selected
 	w.selected = folder
-	if folder != "" {
-		w.trackLocked(folder)
-	}
+	w.trackLocked(folder)
 	wakeAt := w.wakeAt
 	w.mu.Unlock()
 	// A newly selected folder becomes high-frequency immediately. If it is

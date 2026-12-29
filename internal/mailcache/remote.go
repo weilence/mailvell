@@ -71,24 +71,12 @@ func (c *Cache) PageToken(ctx context.Context, a mailcore.Account, folder string
 		return "", nil
 	}
 	var token string
-	err := c.db.QueryRowContext(ctx, "SELECT next_page FROM remote_sync WHERE scope=? AND folder=?", Scope(a), folder).Scan(&token)
+	err := c.db.QueryRowContext(ctx, "SELECT next_page FROM gmail_pages WHERE scope=? AND folder=?", Scope(a), folder).Scan(&token)
 	return token, err
 }
 
-func saveCursor(ctx context.Context, tx *sql.Tx, key, folder, cursor, next string, first bool) error {
-	if !first {
-		_, err := tx.ExecContext(ctx, "UPDATE remote_sync SET next_page=? WHERE scope=? AND folder=?", next, key, folder)
-		return err
-	}
-	if cursor == "" {
-		return errors.New("missing remote sync cursor")
-	}
-	_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO remote_sync(scope,folder,cursor,next_page) VALUES(?,?,?,?)", key, folder, cursor, next)
-	return err
-}
-
-func mailboxOrder(a mailcore.Account) string {
-	if a.Protocol() == mailcore.IMAP {
+func mailboxOrder(shared bool) string {
+	if !shared {
 		return "uid DESC"
 	}
 	return "json_extract(summary,'$.ReceivedAt') DESC,uid DESC"

@@ -117,18 +117,27 @@ func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	if err != nil {
 		return err
 	}
+	source := folder
+	folder = messageFolder(a, folder, s)
 	// A remote search can open a message outside the synchronized pages.
 	if search && s.RemoteID != "" && a.Protocol() != mc.IMAP {
 		data, e := json.Marshal(s)
 		if e != nil {
 			return e
 		}
-		_, e = tx.ExecContext(ctx, `INSERT OR IGNORE INTO messages(scope,folder,validity,uid,summary,summary_search)
+		inserted, e := tx.ExecContext(ctx, `INSERT OR IGNORE INTO messages(scope,folder,validity,uid,summary,summary_search)
  SELECT scope,?,?,local,?,? FROM remote_ids WHERE scope=? AND local=? AND remote=?
  AND NOT EXISTS (SELECT 1 FROM operations WHERE scope=? AND folder=? AND uid=? AND action='move')`,
-			folder, s.Validity, data, summarySearch(s), Scope(a), s.UID, s.RemoteID, Scope(a), folder, s.UID)
+			folder, s.Validity, data, summarySearch(s), Scope(a), s.UID, s.RemoteID, Scope(a), source, s.UID)
 		if e != nil {
 			return e
+		}
+		if n, e := inserted.RowsAffected(); e != nil {
+			return e
+		} else if n == 1 {
+			if e = indexGmailLabels(ctx, tx, Scope(a), s); e != nil {
+				return e
+			}
 		}
 	}
 	res, err := tx.ExecContext(ctx, "UPDATE messages SET hash=?, preview=?, has_attachments=?, body_search=? WHERE scope=? AND folder=? AND validity=? AND uid=?", hash, preview, hasAttachments, bodySearch, Scope(a), folder, s.Validity, s.UID)
@@ -142,14 +151,6 @@ func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.S
 	if n != 1 {
 		return sql.ErrNoRows
 	}
-	if s.RemoteID != "" && a.Protocol() != mc.IMAP {
-		_, err = tx.ExecContext(ctx, `UPDATE messages SET hash=?,preview=?,has_attachments=?,body_search=?
- WHERE scope=? AND validity=? AND uid=? AND folder<>? AND json_extract(summary,'$.RemoteID')=?`,
-			hash, preview, hasAttachments, bodySearch, Scope(a), s.Validity, s.UID, folder, s.RemoteID)
-		if err != nil {
-			return err
-		}
-	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
@@ -158,6 +159,7 @@ func (c *Cache) putBody(ctx context.Context, a mc.Account, folder string, s mc.S
 }
 
 func (c *Cache) GrantImages(ctx context.Context, a mc.Account, folder string, s mc.Summary) error {
+	folder = messageFolder(a, folder, s)
 	res, err := c.db.ExecContext(ctx, `INSERT OR REPLACE INTO image_grants(scope,folder,validity,uid)
  SELECT scope,folder,validity,uid FROM messages
  WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash IS NOT NULL`, Scope(a), folder, s.Validity, s.UID)
@@ -182,6 +184,7 @@ func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summ
 }
 
 func (c *Cache) bodyRef(ctx context.Context, a mc.Account, folder string, s mc.Summary) (decodedKey, bool, error) {
+	folder = messageFolder(a, folder, s)
 	k := decodedKey{scope: Scope(a), folder: folder, validity: s.Validity, uid: uint32(s.UID)}
 	var allowed bool
 	err := c.db.QueryRowContext(ctx, `SELECT m.hash, g.uid IS NOT NULL FROM messages m LEFT JOIN image_grants g USING(scope,folder,validity,uid)

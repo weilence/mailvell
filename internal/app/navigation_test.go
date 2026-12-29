@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/weilence/mailvell/internal/mailauth"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -42,4 +43,37 @@ func TestStartupFolderRefreshKeepsPendingInboxPage(t *testing.T) {
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
+}
+
+func TestGmailSwitchReadsSharedLabelsOffline(t *testing.T) {
+	ctx := t.Context()
+	ac := mc.Account{ID: "gmail", Name: "离线邮箱", Email: "user@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, ID: "grant"}}
+	disk, err := mailcache.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mc.Summary{UID: 1, Validity: 1, Subject: "跨标签邮件", RemoteID: "one", Labels: "INBOX"}
+	if err = disk.StorePage(ctx, ac, "INBOX", mailcache.Page{Validity: 1, Cursor: "1", Items: []mc.Summary{s}}, true); err != nil {
+		t.Fatal(err)
+	}
+	folders := []mc.Folder{{Name: "INBOX", Selectable: true, Role: mc.RoleInbox}, {Name: "ALL", Selectable: true, Role: mc.RoleAll}}
+	a := searchTestApp(t, ac, folders, disk)
+	defer closeOfflineApp(a)
+	a.stopSync()
+	a.syncs = nil
+	a.storeCachedSnapshot(a.Box.Peek())
+	tt := ui.NewTester(a.view, 1200, 750)
+	a.open(ac, "ALL")
+	waitUI(t, tt, "All Mail before its first network page", func() bool { return tt.HasText("跨标签邮件") })
+	if _, err = disk.EnqueueOperation(ctx, ac, "INBOX", s, mailcache.ActionMove, "ALL"); err != nil {
+		t.Fatal(err)
+	}
+	old := a.folderRevision[[2]string{ac.ID, "INBOX"}]
+	a.open(ac, "INBOX")
+	waitUI(t, tt, "archive invalidates the old inbox snapshot", func() bool {
+		return a.folderRevision[[2]string{ac.ID, "INBOX"}] > old && !tt.HasText("跨标签邮件")
+	})
+	a.open(ac, "ALL")
+	waitUI(t, tt, "archived mail remains in All Mail", func() bool { return tt.HasText("跨标签邮件") })
+	checkClean(t, tt)
 }

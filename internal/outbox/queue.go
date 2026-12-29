@@ -277,7 +277,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 }
 
 func (s *Service) applyOperation(ctx context.Context, ac mc.Account, op mailcache.Operation) error {
-	x := mc.Summary{UID: op.UID, Validity: op.Validity}
+	x := mc.Summary{UID: op.UID, Validity: op.Validity, RemoteID: op.IMAPRemote}
 	switch op.Action {
 	case mailcache.ActionAddLabel, mailcache.ActionRemoveLabel:
 		editor, ok := s.clientNow().Backend(ac).(mc.LabelEditor)
