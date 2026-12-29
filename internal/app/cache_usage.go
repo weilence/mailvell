@@ -34,7 +34,7 @@ func (a *app) refreshCacheUsage() {
 			}
 			latest := a.Config.Peek()
 			for _, ac := range cfg.Accounts {
-				if _, ok := accountByID(latest.Accounts, ac.ID); !ok {
+				if _, ok := latest.AccountByID(ac.ID); !ok {
 					continue
 				}
 				if p := a.CachePanels[ac.ID]; p != nil {
@@ -65,7 +65,7 @@ func (a *app) refreshCacheUsage() {
 			a.cacheUsageCancel = nil
 			latest := a.Config.Peek()
 			for id, reading := range readings {
-				if _, ok := accountByID(latest.Accounts, id); !ok {
+				if _, ok := latest.AccountByID(id); !ok {
 					continue
 				}
 				if p := a.CachePanels[id]; p != nil {

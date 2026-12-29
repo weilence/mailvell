@@ -398,6 +398,26 @@ func (c Config) Senders(a Account) []Identity {
 	return out
 }
 
+// AccountByID looks up a mailbox in this configuration snapshot.
+func (c Config) AccountByID(id string) (Account, bool) {
+	for _, ac := range c.Accounts {
+		if ac.ID == id {
+			return ac, true
+		}
+	}
+	return Account{}, false
+}
+
+// SenderByID resolves the default or an additional sender of this mailbox.
+func (c Config) SenderByID(ac Account, id string) (Identity, bool) {
+	for _, i := range c.Senders(ac) {
+		if i.ID == id {
+			return i, true
+		}
+	}
+	return Identity{}, false
+}
+
 // An old key without a replacement is retired only after the config is durable.
 type credentialWrite struct{ key, old, secret string }
 

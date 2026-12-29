@@ -39,7 +39,7 @@
 
 ### 离线操作与投递
 
-`outbox.Service` 同时管理离线操作和待归档副本。拆分后，切换协议前由应用层分别检查未完成操作、持久化副本和内存副本，并保留发送期间的互斥约束。同步协调器只需要离线重放能力。不要让归档重试获得重新提交邮件的路径。
+`mail/operations` 与 `mail/delivery` 已分开。切换协议前，应用层检查投递服务中的待归档副本，并通过一次数据库查询检查未完成操作和持久化副本。发送期间仍禁止切换。同步协调器只需要离线重放能力。不要让归档重试获得重新提交邮件的路径。
 
 当前 `FlushExclusive` 在同一把锁内执行队列重放和远程对账。结构迁移先保留原协调语义，单独测量慢账户对其他账户的影响。按账户隔离时，队列查询、重放锁、失败处理与释放逻辑必须一起调整。仅拆锁可能导致两个工作协程同时执行同一项操作。
 
@@ -51,7 +51,7 @@
 
 ## 迁移顺序与验收
 
-每一步单独验证。行为修复、包移动和并发策略调整分开提交。无需一次创建全部目录。
+前两步已完成。每一步单独验证。行为修复、包移动和并发策略调整分开提交。无需一次创建全部目录。
 
 | 顺序 | 工作 | 通过条件 |
 | --- | --- | --- |
@@ -62,4 +62,4 @@
 | 5 | 调整同步、存储、草稿和 HTML 包归属 | 逐包迁移，同版本重启、事务边界与阅读安全约束保持一致。用双账户回环测试单独评估同步并发 |
 | 6 | 试拆写信界面，回看 app 和 ui 的剩余职责 | 多窗口焦点、恢复草稿、发送期间关闭保护和切换账户场景通过。无新增可写全局状态 |
 
-每步用 [代码地图中的命令](code-map.md#依赖核对)检查生产依赖，按[测试分层](testing.md#测试分层)验证，并同步更新实际代码地图。重点覆盖现有的 `TestOfflineReplayBeforeFirstSync`、`TestArchiveRetryAfterRestart` 和 `TestSwitchRequiresEmptyMailboxQueue`。第一步的回归用例为 `TestArchiveRetryRequiresOriginalMailboxAndSender`、`TestFailedOperationBlocksLaterIntentAcrossRestart` 和 `TestOperationTargetAcrossFolders`。
+每步用 [代码地图中的命令](code-map.md#依赖核对)检查生产依赖，按[测试分层](testing.md#测试分层)验证，并同步更新实际代码地图。重点覆盖现有的 `TestOfflineReplayBeforeFirstSync`、`TestArchiveRetryAfterRestart` 和 `TestSwitchRequiresEmptyMailboxQueue`。第二步的协议切换用例为 `TestGoogleProtocolSwitchWithPendingWork`。第一步的回归用例为 `TestArchiveRetryRequiresOriginalMailboxAndSender`、`TestFailedOperationBlocksLaterIntentAcrossRestart` 和 `TestOperationTargetAcrossFolders`。

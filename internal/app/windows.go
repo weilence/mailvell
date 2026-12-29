@@ -165,7 +165,7 @@ func (a *app) openAccounts(id string) {
 	cfg := *a.Config.Peek()
 	if a.accountsOpen() {
 		if id != "" {
-			if ac, ok := accountByID(cfg.Accounts, id); ok && a.SettingsID.Peek() != ac.ID {
+			if ac, ok := cfg.AccountByID(id); ok && a.SettingsID.Peek() != ac.ID {
 				a.LeaveIdentityEdit()
 				a.SettingsID.Set(ac.ID)
 			}
@@ -173,9 +173,9 @@ func (a *app) openAccounts(id string) {
 		a.accounts.win.Focus()
 		return
 	}
-	if _, ok := accountByID(cfg.Accounts, id); !ok {
+	if _, ok := cfg.AccountByID(id); !ok {
 		id = ""
-		if current, ok := accountByID(cfg.Accounts, a.Box.Peek().Account.ID); ok {
+		if current, ok := cfg.AccountByID(a.Box.Peek().Account.ID); ok {
 			id = current.ID
 		}
 		if id == "" && len(cfg.Accounts) > 0 {

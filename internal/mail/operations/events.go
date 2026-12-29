@@ -1,9 +1,4 @@
-package outbox
-
-// Event is a typed result published by the outbox worker.
-type Event interface {
-	isOutboxEvent()
-}
+package operations
 
 // Snapshot describes the current offline-operation queue.
 type Snapshot struct {
@@ -18,5 +13,3 @@ type QueueStateEvent struct {
 	Done      int
 	Transient error
 }
-
-func (QueueStateEvent) isOutboxEvent() {}

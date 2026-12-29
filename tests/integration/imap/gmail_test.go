@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
-	"github.com/weilence/mailvell/internal/outbox"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -106,7 +106,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	if !load("Out", 1)[0].Seen {
 		t.Fatal("seen not shared")
 	}
-	service := outbox.New(outbox.Options{Client: func() mc.Client { return c }, Cache: func() *mailcache.Cache { return db }, Config: cfg})
+	service := operations.New(operations.Options{Client: func() mc.Client { return c }, Cache: func() *mailcache.Cache { return db }, Config: cfg})
 	service.Flush(ctx)
 	inbox := srv.Messages("INBOX")
 	if slices.Contains(inbox[0].Flags, "\\Seen") || !slices.Contains(inbox[1].Flags, "\\Seen") {

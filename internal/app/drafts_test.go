@@ -583,7 +583,7 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 
 func seedLocalDraft(t *testing.T, disk *mailcache.Cache, cfg mc.Config, accountID, senderID, mode string) mailcache.Draft {
 	t.Helper()
-	ac, ok := accountByID(cfg.Accounts, accountID)
+	ac, ok := cfg.AccountByID(accountID)
 	if !ok {
 		t.Fatalf("missing seed account %s", accountID)
 	}

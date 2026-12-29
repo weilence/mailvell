@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
-	"github.com/weilence/mailvell/internal/outbox"
 	"github.com/weilence/mailvell/internal/testutil"
 	"golang.org/x/oauth2"
 )
@@ -222,7 +222,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 	db.Close()
 	db = openCache(t, dir)
 	client.IDs = db
-	service := outbox.New(outbox.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}})
+	service := operations.New(operations.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}})
 	service.Flush(ctx)
 	service.Flush(ctx)
 	ops, err := db.Operations(ctx)
@@ -378,7 +378,7 @@ func TestSharedLabelFlagsAndBodies(t *testing.T) {
 	if err != nil || len(inbox.Items) != 0 {
 		t.Fatal(inbox, err)
 	}
-	service := outbox.New(outbox.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}})
+	service := operations.New(operations.Options{Client: func() mc.Client { return client }, Cache: func() *mailcache.Cache { return db }, Config: mc.Config{Accounts: []mc.Account{a}}})
 	service.Flush(ctx)
 	if writes.Load() != 3 {
 		t.Fatal("lost mutations", writes.Load())

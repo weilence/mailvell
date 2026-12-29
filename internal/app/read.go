@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/outbox"
 )
 
 func (a *app) read(k key) {
@@ -22,7 +22,7 @@ func (a *app) read(k key) {
 	}
 	remoteHit := a.Search.Peek() != nil && a.Search.Peek().Remote && b.Find(k) < 0
 	a.runProgress(statusReading, "读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
-		show := func(m mc.Message, status string, snapshot outbox.Snapshot, queued bool) func() {
+		show := func(m mc.Message, status string, snapshot operations.Snapshot, queued bool) func() {
 			m.Summary.Preview = mc.PreviewText(m.Body)
 			m.Summary.HasAttachments = len(m.Attachments) > 0
 			return func() {
@@ -60,10 +60,10 @@ func (a *app) read(k key) {
 		if a.disk != nil {
 			if m, err := a.disk.Message(ctx, b.Account, b.Folder, s); err == nil {
 				status := "已从本地读取"
-				var snapshot outbox.Snapshot
+				var snapshot operations.Snapshot
 				queued := false
 				if !s.Seen {
-					if err = a.outbox.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
+					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
 						status = "已从本地读取，已读状态保存失败 · " + err.Error()
 					} else {
 						m.Summary.Seen = true
@@ -90,7 +90,7 @@ func (a *app) read(k key) {
 			return nil, fmt.Errorf("本地无可用正文 · %w", err)
 		}
 		status := ""
-		var snapshot outbox.Snapshot
+		var snapshot operations.Snapshot
 		queued := false
 		if a.disk != nil {
 			save := a.disk.PutBody
@@ -100,7 +100,7 @@ func (a *app) read(k key) {
 			if err = save(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
 				m.Summary.Cached = true
 				if !s.Seen {
-					if err = a.outbox.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
+					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, mailcache.ActionSeen, "true"); err != nil {
 						status = "邮件已打开，已读状态保存失败 · " + err.Error()
 					} else {
 						m.Summary.Seen = true

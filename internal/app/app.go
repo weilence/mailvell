@@ -9,11 +9,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/drafts"
+	"github.com/weilence/mailvell/internal/mail/delivery"
+	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
-	"github.com/weilence/mailvell/internal/outbox"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -54,7 +55,8 @@ type app struct {
 	draftsLoaded     bool
 	saveDraft        func(context.Context, mailcache.Draft) (mailcache.Draft, error)
 	deleteDraft      func(context.Context, string) error
-	outbox           *outbox.Service
+	operations       *operations.Service
+	delivery         *delivery.Service
 	views            *view.View
 	newWindow        func(windowSpec) nativeWindow
 	mainWin          nativeWindow
@@ -109,18 +111,19 @@ func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 			return a.disk.Drafts(ctx, after)
 		},
 	}, a.draftDebounce)
-	a.outbox = outbox.New(outbox.Options{
+	a.delivery = delivery.New(func() *mailcache.Cache { return a.disk }, func() mc.Client { return a.client })
+	a.operations = operations.New(operations.Options{
 		Cache:  func() *mailcache.Cache { return a.disk },
 		Client: func() mc.Client { return a.client },
 		Config: c,
-		Events: a.handleOutboxEvent,
+		Events: a.postQueueState,
 	})
 	a.newWindow = a.createNativeWindow
 	a.syncs = mailsync.New(mailsync.Options{
 		Cache:  func() *mailcache.Cache { return a.disk },
 		Client: func() mc.Client { return a.client },
 		Config: c,
-		Queue:  a.outbox,
+		Queue:  a.operations,
 		Events: a.handleSyncEvent,
 	})
 	actions := a.actions()
@@ -216,8 +219,8 @@ func (a *app) stopPrefetch() {
 }
 
 func (a *app) stopQueue() {
-	if a.outbox != nil {
-		a.outbox.Stop()
+	if a.operations != nil {
+		a.operations.Stop()
 	}
 }
 

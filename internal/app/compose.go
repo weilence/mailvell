@@ -295,7 +295,7 @@ func (c *composer) send(win *myui.Context) {
 	}
 	// A compose window may outlive a browser sign-in. Keep the selected
 	// identity, but use the new grant if the same mailbox was reauthorized.
-	if current, found := accountByID(c.app.Config.Peek().Accounts, account.ID); ok && found && current.Grant.ID != "" && current.Grant != account.Grant && current.Email == account.Email && (current.Incoming == account.Incoming || current.Protocol() != account.Protocol()) {
+	if current, found := c.app.Config.Peek().AccountByID(account.ID); ok && found && current.Grant.ID != "" && current.Grant != account.Grant && current.Email == account.Email && (current.Incoming == account.Incoming || current.Protocol() != account.Protocol()) {
 		account = current
 		if identity.ID == account.ID {
 			identity = current.DefaultSender()
@@ -354,7 +354,7 @@ func (c *composer) finish(serial int, account mc.Account, identity mc.Identity, 
 		return
 	}
 	if archiveErr != nil {
-		c.app.outbox.RecordArchiveFailure(id, account, identity, raw)
+		c.app.delivery.RecordArchiveFailure(id, account, identity, raw)
 		c.app.syncArchivePending()
 		note := "SMTP 已接受邮件，归档失败，请勿重发"
 		if id == "" {
@@ -486,7 +486,7 @@ func (c *composer) windowClosed() {
 }
 
 func (a *app) deliverMessage(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (id string, raw []byte, archiveErr, err error) {
-	result, err := a.outbox.Deliver(ctx, ac, i, d)
+	result, err := a.delivery.Deliver(ctx, ac, i, d)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -523,7 +523,7 @@ func (a *app) newMessage() {
 		a.newAccount()
 		return
 	}
-	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+	if latest, ok := cfg.AccountByID(ac.ID); ok {
 		ac = latest
 	}
 	senders := cfg.Senders(ac)
@@ -543,7 +543,7 @@ func (a *app) respondToMessage(k key, m *mc.Message, mode string) {
 	}
 	cfg := *a.Config.Peek()
 	ac := b.Account
-	if latest, ok := accountByID(cfg.Accounts, ac.ID); ok {
+	if latest, ok := cfg.AccountByID(ac.ID); ok {
 		ac = latest
 	}
 	var attachments []mc.Attachment
@@ -669,4 +669,24 @@ func (c *composer) Discard() { c.Editor.Discard() }
 // windowView keeps view construction local to the application's UI view.
 func (c *composer) windowView() {
 	c.app.views.ComposerContent(c.Composer)()
+}
+
+func (a *app) retryArchive() {
+	if a.Locked.Peek() || a.delivery == nil {
+		return
+	}
+	cfg := *a.Config.Peek()
+	a.run("归档", true, func(ctx context.Context) (func(), error) {
+		if err := a.delivery.RetryArchive(ctx, cfg); err != nil {
+			return nil, err
+		}
+		return func() { a.syncArchivePending() }, nil
+	})
+}
+
+func (a *app) syncArchivePending() {
+	if a.State == nil {
+		return
+	}
+	a.Pending.Set(a.delivery != nil && a.delivery.HasPending())
 }

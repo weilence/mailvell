@@ -1,4 +1,4 @@
-package outbox
+package operations
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-// Options supplies the dynamic dependencies of the outbox. Cache and Client
+// Options supplies the dynamic dependencies of the offline queue. Cache and Client
 // are providers so a window can run before the cache opens or after its
 // authenticated client configuration changes. Events are plain typed values;
 // consumers marshal them to whatever UI or logging thread they use.
@@ -21,15 +21,14 @@ type Options struct {
 	Cache  func() *mailcache.Cache
 	Client func() mc.Client
 	Config mc.Config
-	Events func(Event)
+	Events func(QueueStateEvent)
 }
 
-// Service owns offline operation replay, SMTP acceptance with queued sent
-// archival, and retry of copies waiting for an archive folder.
+// Service serializes offline operation replay with folder synchronization.
 type Service struct {
 	cache  func() *mailcache.Cache
 	client func() mc.Client
-	events func(Event)
+	events func(QueueStateEvent)
 	cfg    atomic.Pointer[mc.Config]
 
 	mu sync.Mutex // serializes replay with mailsync's cache commit
@@ -40,9 +39,6 @@ type Service struct {
 	done      chan struct{}
 	startOnce sync.Once
 	started   atomic.Bool
-
-	pendingMu sync.Mutex
-	pending   []*PendingArchive // top of stack is the last element
 }
 
 func New(opts Options) *Service {
@@ -78,7 +74,7 @@ func (s *Service) clientNow() mc.Client {
 	return s.client()
 }
 
-// UpdateConfig replaces the configuration used for future replays and sends.
+// UpdateConfig replaces the configuration used for future replays.
 // Replay already in flight finishes against its captured operation list.
 func (s *Service) UpdateConfig(next mc.Config) {
 	if s == nil {
@@ -88,14 +84,14 @@ func (s *Service) UpdateConfig(next mc.Config) {
 	s.cfg.Store(&cp)
 }
 
-func (s *Service) emit(ev Event) {
+func (s *Service) emit(ev QueueStateEvent) {
 	if s == nil || s.events == nil {
 		return
 	}
 	s.events(ev)
 }
 
-// Stopped reports whether the outbox worker context has been cancelled.
+// Stopped reports whether the operations worker context has been cancelled.
 func (s *Service) Stopped() bool {
 	return s == nil || s.ctx.Err() != nil
 }
@@ -204,7 +200,7 @@ func (s *Service) flushQueueLocked(ctx context.Context) flushResult {
 			result.accountID, result.err = op.AccountID, ctx.Err()
 			break
 		}
-		ac, found := accountByID(cfg.Accounts, op.AccountID)
+		ac, found := cfg.AccountByID(op.AccountID)
 		target := operationTarget(op, found && ac.Protocol() == mc.Gmail)
 		if op.Failed {
 			// Preserve the first failure, including across restarts. Later
@@ -381,22 +377,4 @@ func (s *Service) AbandonFailed(ctx context.Context) error {
 		return errors.New("本地缓存不可用")
 	}
 	return cache.AbandonFailed(ctx)
-}
-
-func accountByID(accounts []mc.Account, id string) (mc.Account, bool) {
-	for _, ac := range accounts {
-		if ac.ID == id {
-			return ac, true
-		}
-	}
-	return mc.Account{}, false
-}
-
-func senderByID(cfg mc.Config, ac mc.Account, id string) (mc.Identity, bool) {
-	for _, i := range cfg.Senders(ac) {
-		if i.ID == id {
-			return i, true
-		}
-	}
-	return mc.Identity{}, false
 }

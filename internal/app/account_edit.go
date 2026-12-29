@@ -34,7 +34,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 	if sub.Provider != "" {
 		item := mc.Account{Name: sub.Name, Email: sub.Email}
 		if sub.ID != "" {
-			old, ok := accountByID(cfg.Accounts, sub.ID)
+			old, ok := cfg.AccountByID(sub.ID)
 			if !ok || (old.Grant.Provider != sub.Provider && old.UpgradeProvider() != sub.Provider) {
 				ed.Error.Set("请选择已授权的邮箱")
 				return
@@ -70,12 +70,21 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 			}
 			a.switchingAccount = item.ID
 		}
-		queue, openBrowser := a.outbox, a.openBrowser
+		archives, disk, openBrowser := a.delivery, a.disk, a.openBrowser
 		a.Authorizing.Set(true)
 		a.runForm("浏览器授权", ed.Error, func(ctx context.Context) (func(), error) {
 			if switching {
-				if err := queue.CheckProtocolSwitch(ctx, item); err != nil {
-					return nil, err
+				if archives.HasPendingFor(item.ID) {
+					return nil, errors.New("请先完成此邮箱的待归档任务，再切换连接方式")
+				}
+				if disk != nil {
+					pending, err := disk.HasPendingWork(ctx, item)
+					if err != nil {
+						return nil, errors.New("无法检查待同步和待归档任务，请稍后重试")
+					}
+					if pending {
+						return nil, errors.New("请先处理此邮箱的待同步、失败或待归档任务，再切换连接方式")
+					}
 				}
 			}
 			next, err := client.AuthorizeMailbox(ctx, store, cfg, item, provider, protocol, openBrowser)
@@ -95,7 +104,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 					a.addedAccount(next, warning)
 					return
 				}
-				saved, _ := accountByID(next.Accounts, item.ID)
+				saved, _ := next.AccountByID(item.ID)
 				a.ExpiredGrants.Delete(item.Grant.ID)
 				a.applyAccountEdit(cfg, saved, warning)
 				if box := a.Box.Peek(); box.Account.ID == saved.ID && a.syncs != nil {
@@ -125,7 +134,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 		Incoming: sub.Incoming, Outgoing: sub.Outgoing,
 		SentFolder: sub.SentFolder, ServerSaves: sub.ServerSaves,
 	}
-	if old, ok := accountByID(cfg.Accounts, sub.ID); ok {
+	if old, ok := cfg.AccountByID(sub.ID); ok {
 		// Preserve per-account cache settings and credential references that
 		// this basic-information and server form does not edit.
 		item = old
@@ -160,7 +169,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 			if sub.ID == "" {
 				a.addedAccount(next, warning)
 			} else {
-				saved, _ := accountByID(next.Accounts, item.ID)
+				saved, _ := next.AccountByID(item.ID)
 				a.applyAccountEdit(cfg, saved, warning)
 			}
 		}, err
@@ -172,7 +181,7 @@ func (a *app) saveAccount(sub view.AccountSubmission, onSaved func()) {
 // account's snapshots and reloads its current folder because old messages no
 // longer belong to it.
 func (a *app) applyAccountEdit(oldCfg mc.Config, item mc.Account, warning *mc.CleanupError) {
-	old, had := accountByID(oldCfg.Accounts, item.ID)
+	old, had := oldCfg.AccountByID(item.ID)
 	scopeChanged := !had || mailcache.Scope(old) != mailcache.Scope(item)
 	a.SettingsID.Set(item.ID)
 	if scopeChanged {

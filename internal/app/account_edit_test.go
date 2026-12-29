@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mailauth"
+	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -459,30 +460,57 @@ func TestOAuthAccountEditor(t *testing.T) {
 	checkClean(t, main, editor)
 }
 
-func TestGoogleProtocolSwitchWithPendingArchive(t *testing.T) {
-	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "")
-	ac := mc.Account{ID: "saved", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "grant"}}
-	a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{ac}})
-	defer a.stopSync()
-	a.outbox.RecordArchiveFailure("", ac, ac.DefaultSender(), []byte("synthetic"))
-	h := installTestWindows(t, a)
-	main := ui.NewTester(a.view, 1080, 700)
-	_, editor := openAccountsWindow(t, main, h)
-	for _, label := range []string{"Google 连接方式", "IMAP + SMTP", "重新授权并保存"} {
-		if err := editor.Click(label); err != nil {
-			t.Fatal(err, editor.Texts())
-		}
+func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
+	for _, kind := range []string{"memory archive", "disk archive", "failed operation"} {
+		t.Run(kind, func(t *testing.T) {
+
+			t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "")
+			ac := mc.Account{ID: "saved", Email: "test@example.org", Grant: mailauth.Grant{Provider: mailauth.Google, Protocol: mc.Gmail, ID: "grant"}}
+			a := newApp(mc.Store{Secrets: testKeyring{}}, mc.Config{Accounts: []mc.Account{ac}})
+			defer a.stopSync()
+			if kind == "memory archive" {
+				a.delivery.RecordArchiveFailure("", ac, ac.DefaultSender(), []byte("synthetic"))
+			} else {
+				disk, err := mailcache.Open(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { disk.Close() })
+				a.disk = disk
+				if kind == "disk archive" {
+					if _, err := disk.QueueSent(t.Context(), ac, ac.DefaultSender(), []byte("synthetic")); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					op, err := disk.EnqueueOperation(t.Context(), ac, "INBOX", mc.Summary{UID: 1, Validity: 1}, mailcache.ActionSeen, "true")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := disk.FailOperation(t.Context(), op, "synthetic"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			h := installTestWindows(t, a)
+			main := ui.NewTester(a.view, 1080, 700)
+			_, editor := openAccountsWindow(t, main, h)
+			for _, label := range []string{"Google 连接方式", "IMAP + SMTP", "重新授权并保存"} {
+				if err := editor.Click(label); err != nil {
+					t.Fatal(err, editor.Texts())
+				}
+			}
+			waitUI(t, editor, "pending work prevents switching", func() bool {
+				return !a.Locked.Peek() && strings.Contains(a.AccountEditorFor(ac).Error.Peek(), "待归档")
+			}, main)
+			if a.Config.Peek().Accounts[0].Grant != ac.Grant || a.switchingAccount != "" {
+				t.Fatal("changed account after failed switch")
+			}
+			if err := editor.Click("重置"); err != nil || !editor.HasText("重新授权") {
+				t.Fatal(err, editor.Texts())
+			}
+			checkClean(t, main, editor)
+		})
 	}
-	waitUI(t, editor, "pending archive prevents switching", func() bool {
-		return !a.Locked.Peek() && strings.Contains(a.AccountEditorFor(ac).Error.Peek(), "待归档")
-	}, main)
-	if a.Config.Peek().Accounts[0].Grant != ac.Grant || a.switchingAccount != "" {
-		t.Fatal("changed account after failed switch")
-	}
-	if err := editor.Click("重置"); err != nil || !editor.HasText("重新授权") {
-		t.Fatal(err, editor.Texts())
-	}
-	checkClean(t, main, editor)
 }
 
 func TestUpgradeAndRetainedAccountEdits(t *testing.T) {

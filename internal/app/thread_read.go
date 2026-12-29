@@ -115,11 +115,11 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 func (a *app) threadSeen(k key) {
 	b := a.Box.Peek()
 	i := b.Find(k)
-	if i < 0 || b.Items[i].Seen || a.Locked.Peek() || a.disk == nil || a.outbox == nil {
+	if i < 0 || b.Items[i].Seen || a.Locked.Peek() || a.disk == nil || a.operations == nil {
 		return
 	}
 	ac, folder, item := b.Account, b.Folder, b.Items[i]
-	window, queue := ui.Current(), a.outbox
+	window, queue := ui.Current(), a.operations
 	a.warmReads.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

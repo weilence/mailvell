@@ -232,7 +232,7 @@ func TestComposeWindow(t *testing.T) {
 		t.Fatal(err, ta.Texts())
 	}
 	waitUI(t, ta, "accepted mail should close the compose window", func() bool { return archive.Editor.Closed() })
-	job := a.outbox.Pending()
+	job := a.delivery.Pending()
 	if !a.Pending.Peek() || job == nil || job.Raw == nil || !strings.Contains(a.Status.Peek(), "已发送文件夹不可用") {
 		t.Fatal("archive failure must leave a retryable copy", job, a.Status.Peek())
 	}

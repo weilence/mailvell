@@ -8,7 +8,6 @@ import (
 	"github.com/weilence/mailvell/internal/mailauth"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/outbox"
 )
 
 func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
@@ -59,15 +58,14 @@ func TestSwitchRequiresEmptyMailboxQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cache.Close()
-	queue := outbox.New(outbox.Options{Cache: func() *mailcache.Cache { return cache }})
 	a := mc.Account{ID: "one", Email: "test@example.org"}
 	check := func(blocked bool) {
 		t.Helper()
-		if err := queue.CheckProtocolSwitch(ctx, a); (err != nil) != blocked {
-			t.Fatalf("blocked=%v, err=%v", blocked, err)
+		if got, err := cache.HasPendingWork(ctx, a); err != nil || got != blocked {
+			t.Fatalf("pending=%v want=%v err=%v", got, blocked, err)
 		}
-		if err := queue.CheckProtocolSwitch(ctx, mc.Account{ID: "two"}); err != nil {
-			t.Fatal(err)
+		if got, err := cache.HasPendingWork(ctx, mc.Account{ID: "two"}); err != nil || got {
+			t.Fatal("unexpected pending work on another account", err)
 		}
 	}
 	check(false)

@@ -1,15 +1,29 @@
-package outbox
+package delivery
 
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-// PendingArchive is a message already accepted by SMTP whose local archive
-// copy still needs an IMAP append. Raw is set only when the copy could not be
+// Service coordinates submission and sent-copy archival. The application
+// supplies the current cache and client after startup.
+type Service struct {
+	cache     func() *mailcache.Cache
+	client    func() mc.Client
+	pendingMu sync.Mutex
+	pending   []*PendingArchive
+}
+
+func New(cache func() *mailcache.Cache, client func() mc.Client) *Service {
+	return &Service{cache: cache, client: client}
+}
+
+// PendingArchive is an accepted message awaiting archival by its mailbox.
+// Raw is set only when the copy could not be
 // persisted and is therefore valid for this process only.
 type PendingArchive struct {
 	ID       string
@@ -18,30 +32,21 @@ type PendingArchive struct {
 	Raw      []byte
 }
 
-// CheckProtocolSwitch includes archives that could not be written to disk.
-func (s *Service) CheckProtocolSwitch(ctx context.Context, ac mc.Account) error {
+// HasPendingFor includes session-only copies that could not be persisted.
+func (s *Service) HasPendingFor(accountID string) bool {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	for _, p := range s.pending {
-		if p.Account.ID == ac.ID {
-			return errors.New("请先完成此邮箱的待归档任务，再切换连接方式")
+		if p.Account.ID == accountID {
+			return true
 		}
 	}
-	if cache := s.cacheNow(); cache != nil {
-		pending, err := cache.HasPendingWork(ctx, ac)
-		if err != nil {
-			return errors.New("无法检查待同步和待归档任务，请稍后重试")
-		}
-		if pending {
-			return errors.New("请先处理此邮箱的待同步、失败或待归档任务，再切换连接方式")
-		}
-	}
-	return nil
+	return false
 }
 
-// Delivery is the result of SMTP acceptance plus the first archive attempt.
+// Result is the result of submission plus the first archive attempt.
 // ID identifies a durable pending copy; Raw is the sent MIME message.
-type Delivery struct {
+type Result struct {
 	ID         string
 	Raw        []byte
 	ArchiveErr error
@@ -50,28 +55,29 @@ type Delivery struct {
 // Deliver submits a draft once, queues a durable archive copy when possible,
 // then tries to append it to the sent folder. A failed append retains the copy
 // without another SMTP submission.
-func (s *Service) Deliver(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (Delivery, error) {
-	result, err := s.clientNow().Deliver(ctx, ac, i, d)
+func (s *Service) Deliver(ctx context.Context, ac mc.Account, i mc.Identity, d mc.Draft) (Result, error) {
+	client := s.client()
+	result, err := client.Deliver(ctx, ac, i, d)
 	if err != nil {
-		return Delivery{}, err
+		return Result{}, err
 	}
 	if !result.Accepted {
-		return Delivery{}, errors.New("SMTP 未接受邮件")
+		return Result{}, errors.New("SMTP 未接受邮件")
 	}
 	if len(result.Raw) == 0 {
-		return Delivery{}, nil
+		return Result{}, nil
 	}
 	raw := result.Raw
 	id := ""
-	cache := s.cacheNow()
+	cache := s.cache()
 	if cache != nil {
 		id, _ = cache.QueueSent(context.WithoutCancel(ctx), ac, i, raw)
 	}
-	archiveErr := s.clientNow().ArchiveSent(ctx, ac, i, raw)
+	archiveErr := client.ArchiveSent(ctx, ac, i, raw)
 	if archiveErr == nil && id != "" && cache != nil {
 		archiveErr = cache.FinishSent(context.WithoutCancel(ctx), id)
 	}
-	return Delivery{ID: id, Raw: raw, ArchiveErr: archiveErr}, nil
+	return Result{ID: id, Raw: raw, ArchiveErr: archiveErr}, nil
 }
 
 // RecordArchiveFailure retains a sent copy after a failed archive append. The
@@ -87,14 +93,10 @@ func (s *Service) RecordArchiveFailure(id string, ac mc.Account, i mc.Identity, 
 
 // RestorePending loads durable sent copies that still need an archive append.
 // The most recently stored pending copy is exposed at the top of the stack.
-func (s *Service) RestorePending(ctx context.Context) error {
-	cache := s.cacheNow()
+func (s *Service) RestorePending(ctx context.Context, cfg mc.Config) error {
+	cache := s.cache()
 	if cache == nil {
 		return nil
-	}
-	cfg := mc.Config{}
-	if current := s.configNow(); current != nil {
-		cfg = *current
 	}
 	items, err := cache.PendingSent(ctx, cfg)
 	if err != nil {
@@ -164,25 +166,21 @@ func (s *Service) Pending() *PendingArchive {
 // RetryArchive retries only the archive append of the pending sent copy. It
 // resolves the latest matching account and identity from configuration and
 // removes the job only after a successful append.
-func (s *Service) RetryArchive(ctx context.Context) error {
+func (s *Service) RetryArchive(ctx context.Context, cfg mc.Config) error {
 	target := s.topArchive()
 	if target == nil {
 		return nil
 	}
-	cfg := s.configNow()
-	if cfg == nil {
-		return errors.New("无法读取邮箱配置，已保留待归档副本")
-	}
-	ac, ok := accountByID(cfg.Accounts, target.Account.ID)
+	ac, ok := cfg.AccountByID(target.Account.ID)
 	if !ok || !mailcache.SameSentMailbox(target.Account, ac) {
 		return errors.New("原邮箱已删除或变更，请恢复原邮箱设置后重试归档")
 	}
-	i, ok := senderByID(*cfg, ac, target.Identity.ID)
+	i, ok := cfg.SenderByID(ac, target.Identity.ID)
 	if !ok {
 		return errors.New("原发件身份不存在，已保留待归档副本")
 	}
 	raw := target.Raw
-	cache := s.cacheNow()
+	cache := s.cache()
 	if target.ID != "" {
 		if cache == nil {
 			return errors.New("本地缓存不可用")
@@ -193,7 +191,7 @@ func (s *Service) RetryArchive(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.clientNow().SaveSent(ctx, ac, i, raw); err != nil {
+	if err := s.client().SaveSent(ctx, ac, i, raw); err != nil {
 		return err
 	}
 	if target.ID != "" {

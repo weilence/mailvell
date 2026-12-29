@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailsync"
-	"github.com/weilence/mailvell/internal/outbox"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -21,7 +21,7 @@ func TestFailedOperationBlocksLaterIntentAcrossRestart(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatal("list fixtures", err)
 	}
-	withMailbox(t, dir, ac, client, func(db *mailcache.Cache, _ *outbox.Service) {
+	withOperations(t, dir, ac, client, func(db *mailcache.Cache, _ *operations.Service) {
 		op, err := db.EnqueueOperation(ctx, ac, "INBOX", items[0], mailcache.ActionSeen, "false")
 		if err != nil {
 			t.Fatal(err)
@@ -30,7 +30,7 @@ func TestFailedOperationBlocksLaterIntentAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	withMailbox(t, dir, ac, client, func(db *mailcache.Cache, queue *outbox.Service) {
+	withOperations(t, dir, ac, client, func(db *mailcache.Cache, queue *operations.Service) {
 		for _, item := range items {
 			if err := queue.Enqueue(ctx, ac, "INBOX", item, mailcache.ActionSeen, "true"); err != nil {
 				t.Fatal(err)
@@ -65,7 +65,7 @@ func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 	ac, client := mailbox(t, srv)
 	dir := t.TempDir()
 	ctx := deadline(t)
-	withMailbox(t, dir, ac, client, func(disk *mailcache.Cache, queue *outbox.Service) {
+	withOperations(t, dir, ac, client, func(disk *mailcache.Cache, queue *operations.Service) {
 		page, err := client.ListPage(ctx, ac, "INBOX", 0, 100)
 		if err != nil || len(page.Items) != 1 {
 			t.Fatal(page, err)
@@ -81,7 +81,7 @@ func TestOfflineReplayBeforeFirstSync(t *testing.T) {
 			t.Fatal("offline write reached server", err)
 		}
 	})
-	withMailbox(t, dir, ac, client, func(disk *mailcache.Cache, queue *outbox.Service) {
+	withOperations(t, dir, ac, client, func(disk *mailcache.Cache, queue *operations.Service) {
 		cached, err := disk.LoadFolder(ctx, ac, "INBOX")
 		if err != nil || len(cached.Items) != 1 || !cached.Items[0].Seen {
 			t.Fatal("optimistic update lost on restart", err)

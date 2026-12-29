@@ -44,7 +44,7 @@ func Run() {
 			log.Printf("trim mail cache: %v", trimErr)
 		}
 		a.restoreFolders()
-		if e := a.outbox.RestorePending(context.Background()); e != nil {
+		if e := a.delivery.RestorePending(context.Background(), cfg); e != nil {
 			log.Printf("load pending sent copies: %v", e)
 			a.diskFailure = true
 		}

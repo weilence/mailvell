@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/outbox"
 )
 
 func (a *app) updateConfig(next mc.Config) {
@@ -17,14 +17,14 @@ func (a *app) updateConfig(next mc.Config) {
 	}
 	if a.RefreshRequest.Peek() != 0 {
 		current := a.Box.Peek().Account
-		if updated, ok := accountByID(next.Accounts, current.ID); !ok ||
+		if updated, ok := next.AccountByID(current.ID); !ok ||
 			current.Grant != updated.Grant || mailcache.Scope(current) != mailcache.Scope(updated) {
 			a.RefreshRequest.Set(0)
 		}
 	}
 	a.Config.Set(&next)
-	if a.outbox != nil {
-		a.outbox.UpdateConfig(next)
+	if a.operations != nil {
+		a.operations.UpdateConfig(next)
 	}
 	a.applyCacheLimits()
 	if a.syncs != nil {
@@ -37,19 +37,19 @@ func (a *app) updateConfig(next mc.Config) {
 }
 
 func (a *app) kickQueue() {
-	if a.outbox != nil {
-		a.outbox.Kick()
+	if a.operations != nil {
+		a.operations.Kick()
 	}
 }
 
-func (a *app) snapshotQueue(ctx context.Context) (outbox.Snapshot, bool) {
-	if a.disk == nil || a.outbox == nil {
-		return outbox.Snapshot{}, false
+func (a *app) snapshotQueue(ctx context.Context) (operations.Snapshot, bool) {
+	if a.disk == nil || a.operations == nil {
+		return operations.Snapshot{}, false
 	}
-	return a.outbox.Snapshot(ctx)
+	return a.operations.Snapshot(ctx)
 }
 
-func (a *app) applyQueueSnapshot(s outbox.Snapshot) {
+func (a *app) applyQueueSnapshot(s operations.Snapshot) {
 	a.QueuePending.Set(s.Pending)
 	a.QueueFailed.Set(s.Failed)
 	a.QueueReason.Set(s.Reason)
@@ -65,15 +65,8 @@ func (a *app) loadQueueState() {
 	}
 }
 
-func (a *app) handleOutboxEvent(ev outbox.Event) {
-	switch e := ev.(type) {
-	case outbox.QueueStateEvent:
-		a.postQueueState(e)
-	}
-}
-
-func (a *app) postQueueState(e outbox.QueueStateEvent) {
-	if a.Win == nil || a.outbox == nil || a.outbox.Stopped() {
+func (a *app) postQueueState(e operations.QueueStateEvent) {
+	if a.Win == nil || a.operations == nil || a.operations.Stopped() {
 		return
 	}
 	wait := ""
@@ -81,7 +74,7 @@ func (a *app) postQueueState(e outbox.QueueStateEvent) {
 		wait = e.Transient.Error()
 	}
 	a.Win.Post(func() {
-		if a.outbox.Stopped() {
+		if a.operations.Stopped() {
 			return
 		}
 		snapshot := e.Snapshot
@@ -111,7 +104,7 @@ func (a *app) retryQueue() {
 		return
 	}
 	a.run("重试同步", true, func(ctx context.Context) (func(), error) {
-		if err := a.outbox.RetryFailed(ctx); err != nil {
+		if err := a.operations.RetryFailed(ctx); err != nil {
 			return nil, err
 		}
 		return func() {
@@ -126,7 +119,7 @@ func (a *app) abandonQueue() {
 		return
 	}
 	a.run("放弃未同步操作", true, func(ctx context.Context) (func(), error) {
-		if err := a.outbox.AbandonFailed(ctx); err != nil {
+		if err := a.operations.AbandonFailed(ctx); err != nil {
 			return nil, err
 		}
 		return func() {
@@ -136,25 +129,6 @@ func (a *app) abandonQueue() {
 			a.sync(false)
 		}, nil
 	})
-}
-
-func (a *app) retryArchive() {
-	if a.Locked.Peek() || a.outbox == nil {
-		return
-	}
-	a.run("归档", true, func(ctx context.Context) (func(), error) {
-		if err := a.outbox.RetryArchive(ctx); err != nil {
-			return nil, err
-		}
-		return func() { a.syncArchivePending() }, nil
-	})
-}
-
-func (a *app) syncArchivePending() {
-	if a.State == nil {
-		return
-	}
-	a.Pending.Set(a.outbox != nil && a.outbox.HasPending())
 }
 
 func (a *app) setSeen(target key, seen bool) {
@@ -251,7 +225,7 @@ func (a *app) queueMutation(b mailbox, s mc.Summary, action, target string, seen
 	k := b.Key(s)
 	original := a.Chosen.Peek()
 	a.run("更新邮件", true, func(ctx context.Context) (func(), error) {
-		if err := a.outbox.Enqueue(ctx, b.Account, b.Folder, s, action, target); err != nil {
+		if err := a.operations.Enqueue(ctx, b.Account, b.Folder, s, action, target); err != nil {
 			return nil, err
 		}
 		snapshot, _ := a.snapshotQueue(ctx)

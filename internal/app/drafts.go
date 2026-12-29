@@ -53,7 +53,7 @@ func (a *app) buildRecovered(rec mailcache.Draft) *composer {
 	cfg := *a.Config.Peek()
 	mode := drafts.NormalizeMode(rec.Mode)
 	files := append([]mc.Attachment(nil), rec.Attachments...)
-	ac, acOK := accountByID(cfg.Accounts, rec.AccountID)
+	ac, acOK := cfg.AccountByID(rec.AccountID)
 	var senders []mc.Identity
 	var accounts []mc.Account
 	selected := -1

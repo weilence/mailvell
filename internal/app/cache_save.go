@@ -14,7 +14,7 @@ import (
 // no other save is running. The queue is touched on the UI thread only.
 func (a *app) queueCacheSave(accountID string) {
 	p := a.CachePanels[accountID]
-	ac, ok := accountByID(a.Config.Peek().Accounts, accountID)
+	ac, ok := a.Config.Peek().AccountByID(accountID)
 	if p == nil || !ok {
 		return
 	}
@@ -41,7 +41,7 @@ func (a *app) runNextCacheSave() {
 	a.cacheQueue = a.cacheQueue[1:]
 	p := a.CachePanels[id]
 	cfg := *a.Config.Peek()
-	ac, ok := accountByID(cfg.Accounts, id)
+	ac, ok := cfg.AccountByID(id)
 	if p == nil || !ok {
 		a.runNextCacheSave()
 		return

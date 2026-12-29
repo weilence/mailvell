@@ -6,11 +6,21 @@ import (
 	"testing"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/weilence/mailvell/internal/mail/delivery"
 	"github.com/weilence/mailvell/internal/mailcache"
 	mc "github.com/weilence/mailvell/internal/mailcore"
-	"github.com/weilence/mailvell/internal/outbox"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
+
+func withDelivery(t *testing.T, dir string, client mc.Client, run func(*mailcache.Cache, *delivery.Service)) {
+	t.Helper()
+	disk, err := mailcache.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disk.Close()
+	run(disk, delivery.New(func() *mailcache.Cache { return disk }, func() mc.Client { return client }))
+}
 
 func TestPendingArchiveStackAndRestore(t *testing.T) {
 	dir := t.TempDir()
@@ -26,12 +36,8 @@ func TestPendingArchiveStackAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := outbox.New(outbox.Options{
-		Cache:  func() *mailcache.Cache { return disk },
-		Config: cfg,
-	})
-	defer service.Stop()
-	if err := service.RestorePending(t.Context()); err != nil {
+	service := delivery.New(func() *mailcache.Cache { return disk }, func() mc.Client { return mc.Client{} })
+	if err := service.RestorePending(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
 	got := service.Pending()
@@ -65,7 +71,7 @@ func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			withMailbox(t, t.TempDir(), ac, client, func(db *mailcache.Cache, service *outbox.Service) {
+			withDelivery(t, t.TempDir(), client, func(db *mailcache.Cache, service *delivery.Service) {
 				var id string
 				if durable {
 					id, err = db.QueueSent(ctx, ac, sender, raw)
@@ -84,8 +90,7 @@ func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
 					{Accounts: cfg.Accounts},
 					{},
 				} {
-					service.UpdateConfig(changed)
-					if err := service.RetryArchive(ctx); err == nil || !service.HasPending() {
+					if err := service.RetryArchive(ctx, changed); err == nil || !service.HasPending() {
 						t.Fatal("retry must reject a changed mailbox or missing sender and keep the copy")
 					}
 				}
@@ -93,8 +98,7 @@ func TestArchiveRetryRequiresOriginalMailboxAndSender(t *testing.T) {
 				if err != nil || len(items) != 0 {
 					t.Fatal("unexpected archive before restoring configuration", err)
 				}
-				service.UpdateConfig(cfg)
-				if err := service.RetryArchive(ctx); err != nil || service.HasPending() {
+				if err := service.RetryArchive(ctx, cfg); err != nil || service.HasPending() {
 					t.Fatal("retry with original configuration", err)
 				}
 				items, err = client.List(ctx, ac, "Sent", 0, 100)
@@ -114,7 +118,7 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 	ctx := deadline(t)
 	var wire <-chan string
 	ac.Outgoing, wire = smtpSink(t, srv.TLS, true, "out")
-	withMailbox(t, dir, ac, client, func(_ *mailcache.Cache, service *outbox.Service) {
+	withDelivery(t, dir, client, func(_ *mailcache.Cache, service *delivery.Service) {
 		result, err := service.Deliver(ctx, ac, ac.DefaultSender(), mc.Draft{To: "recipient@example.org", Subject: "Once", Body: "Archive me"})
 		if err != nil || result.ID == "" || result.ArchiveErr == nil {
 			t.Fatal("expected accepted message with durable pending copy", err, result.ArchiveErr)
@@ -128,14 +132,15 @@ func TestArchiveRetryAfterRestart(t *testing.T) {
 	if err := srv.User.Create("Sent", nil); err != nil {
 		t.Fatal(err)
 	}
-	withMailbox(t, dir, ac, client, func(disk *mailcache.Cache, service *outbox.Service) {
-		if err := service.RestorePending(ctx); err != nil || !service.HasPending() {
+	withDelivery(t, dir, client, func(disk *mailcache.Cache, service *delivery.Service) {
+		cfg := mc.Config{Accounts: []mc.Account{ac}}
+		if err := service.RestorePending(ctx, cfg); err != nil || !service.HasPending() {
 			t.Fatal("pending copy lost", err)
 		}
-		if err := service.RetryArchive(ctx); err != nil {
+		if err := service.RetryArchive(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
-		if err := service.RetryArchive(ctx); err != nil {
+		if err := service.RetryArchive(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
 		pending, err := disk.PendingSent(ctx, mc.Config{Accounts: []mc.Account{ac}})
