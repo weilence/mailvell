@@ -20,6 +20,8 @@ import (
 type sessionState struct {
 	Scope, Folder string
 	Sidebar       map[string]bool
+	Branches      []view.FolderBranch
+	Orders        []view.FolderOrder
 	Reading       view.ReadingSession
 }
 
@@ -37,6 +39,16 @@ func (a *app) prepareSession() {
 	var saved sessionState
 	if err != nil || json.Unmarshal(data, &saved) != nil {
 		return
+	}
+	scopes := map[string]bool{}
+	for _, ac := range a.Config.Peek().Accounts {
+		scopes[mailcache.Scope(ac)] = true
+	}
+	a.FolderOrders.Set(saved.Orders)
+	for _, branch := range saved.Branches {
+		if scopes[branch.Scope] {
+			a.ExpandedFolders.Add(branch)
+		}
 	}
 	for _, ac := range a.Config.Peek().Accounts {
 		if expanded, ok := saved.Sidebar[ac.ID]; ok {
@@ -110,7 +122,7 @@ func (a *app) restoreReading(host *ui.Context, finish func()) {
 
 func (a *app) sessionSnapshot() sessionState {
 	b := a.Box.Get()
-	saved := sessionState{Sidebar: map[string]bool{}}
+	saved := sessionState{Sidebar: map[string]bool{}, Branches: a.ExpandedFolders.Keys(), Orders: a.FolderOrders.Get()}
 	for _, ac := range a.Config.Get().Accounts {
 		if open := a.Expanded[ac.ID]; open != nil {
 			saved.Sidebar[ac.ID] = open.Get()
@@ -145,11 +157,20 @@ func (a *app) watchSession() {
 	if store == nil {
 		return
 	}
+	var last sessionState
 	ui.WatchFunc(func() sessionState {
-		if a.Restoring.Get() || a.Search.Get() != nil {
+		if a.Restoring.Get() {
 			return sessionState{}
 		}
-		return a.sessionSnapshot()
+		if a.Search.Get() != nil {
+			// Preserve the pre-search reading position while sidebar preferences change.
+			snapshot := last
+			snapshot.Orders = a.FolderOrders.Get()
+			snapshot.Branches = a.ExpandedFolders.Keys()
+			return snapshot
+		}
+		last = a.sessionSnapshot()
+		return last
 	}, func(s, _ sessionState) {
 		if s.Sidebar == nil {
 			return

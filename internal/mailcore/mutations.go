@@ -118,13 +118,19 @@ func (c Client) imapMove(ctx context.Context, a Account, folder string, s Summar
 
 func Special(fs []Folder, role string) string {
 	for _, f := range fs {
-		if role == "sent" && f.Sent || role == "archive" && f.Archive || role == "trash" && f.Trash {
+		if !f.Selectable {
+			continue
+		}
+		if role == "archive" && f.Name == gmailAll && f.Role == RoleAll {
+			return f.Name
+		}
+		if role != "" && f.Role == FolderRole(role) {
 			return f.Name
 		}
 	}
 	for _, f := range fs {
 		for _, n := range map[string][]string{"sent": {"sent", "sent items", "sent messages", "已发送", "已发送邮件"}, "archive": {"archive", "archives", "归档"}, "trash": {"trash", "deleted items", "已删除", "废纸篓"}}[role] {
-			if strings.EqualFold(f.Name, n) {
+			if f.Selectable && strings.EqualFold(f.Name, n) {
 				return f.Name
 			}
 		}

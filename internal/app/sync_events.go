@@ -217,6 +217,7 @@ func (a *app) applyFolders(ac mc.Account, folders []mc.Folder) {
 	}
 	box := a.Box.Peek()
 	if box.Account.ID != ac.ID {
+		a.DirectoryRevision.Set(a.DirectoryRevision.Peek() + 1)
 		return
 	}
 	next := *box

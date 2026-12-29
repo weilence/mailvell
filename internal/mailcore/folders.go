@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/mail"
 	"sort"
-	"strings"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -92,7 +91,7 @@ func (s *Session) listPageLocked(sel *imap.SelectData, offset, limit uint32) (Fo
 	return page, nil
 }
 
-// Folders lists selectable folders and optional unseen counts. It never
+// Folders lists mailboxes and hierarchy containers and optional unseen counts. It never
 // selects a mailbox.
 func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
 	var out []Folder
@@ -108,17 +107,13 @@ func (s *Session) Folders(ctx context.Context) ([]Folder, error) {
 		if err != nil {
 			return err
 		}
-		converted, err := foldersFromList(data)
-		if err != nil {
-			return err
-		}
-		out = converted
+		out = IMAPFolders(s.host, data)
 		return nil
 	})
 	return out, err
 }
 
-// FoldersWithStatus lists selectable folders and, when the server supports
+// FoldersWithStatus lists mailboxes and hierarchy containers and, when the server supports
 // LIST-STATUS, returns status metadata for every listed mailbox from that one
 // command. A rejected RETURN (STATUS ...) falls back once to plain LIST.
 func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]FolderStatus, bool, error) {
@@ -141,11 +136,7 @@ func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]F
 		if err != nil {
 			return err
 		}
-		converted, err := foldersFromList(data)
-		if err != nil {
-			return err
-		}
-		out = converted
+		out = IMAPFolders(s.host, data)
 		if opts.ReturnStatus != nil {
 			combined = true
 			statuses = make(map[string]FolderStatus, len(data))
@@ -158,44 +149,6 @@ func (s *Session) FoldersWithStatus(ctx context.Context) ([]Folder, map[string]F
 		return nil
 	})
 	return out, statuses, combined, err
-}
-
-func foldersFromList(data []*imap.ListData) ([]Folder, error) {
-	out := make([]Folder, 0, len(data))
-	for _, f := range data {
-		v := Folder{Name: f.Mailbox, Selectable: true}
-		if f.Status != nil && f.Status.NumUnseen != nil {
-			v.CountKnown = true
-			v.Unseen = *f.Status.NumUnseen
-		}
-		for _, attr := range f.Attrs {
-			switch strings.ToLower(string(attr)) {
-			case "\\noselect":
-				v.Selectable = false
-			case "\\sent":
-				v.Sent = true
-			case "\\drafts":
-				v.Drafts = true
-			case "\\archive":
-				v.Archive = true
-			case "\\trash":
-				v.Trash = true
-			}
-		}
-		if v.Selectable {
-			out = append(out, v)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if strings.EqualFold(out[i].Name, "INBOX") {
-			return !strings.EqualFold(out[j].Name, "INBOX")
-		}
-		if strings.EqualFold(out[j].Name, "INBOX") {
-			return false
-		}
-		return out[i].Name < out[j].Name
-	})
-	return out, nil
 }
 
 func (c Client) Folders(ctx context.Context, a Account) ([]Folder, error) {

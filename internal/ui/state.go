@@ -342,6 +342,9 @@ type State struct {
 	ListPosition, BodyPosition *ui.Signal[Position]
 	OpenCards                  *ui.Signal[[]CardState]
 	ExpandedThreads            *ui.Set[Key]
+	DirectoryRevision          *ui.Signal[uint64]
+	ExpandedFolders            *ui.Set[FolderBranch]
+	FolderOrders               *ui.Signal[[]FolderOrder]
 
 	SideWidth, ListWidth *ui.Signal[float32]
 	SettingsID           *ui.Signal[string]
@@ -390,12 +393,15 @@ type State struct {
 
 func NewState(c *mc.Config, box *Mailbox) *State {
 	return &State{
-		Startup:         ui.NewSignal(ResumeReading),
-		Restoring:       ui.NewSignal(false),
-		ListPosition:    ui.NewSignal(Position{}),
-		BodyPosition:    ui.NewSignal(Position{}),
-		OpenCards:       ui.NewSignalFunc([]CardState(nil), slices.Equal[[]CardState]),
-		ExpandedThreads: ui.NewSet[Key](),
+		Startup:           ui.NewSignal(ResumeReading),
+		Restoring:         ui.NewSignal(false),
+		ListPosition:      ui.NewSignal(Position{}),
+		BodyPosition:      ui.NewSignal(Position{}),
+		OpenCards:         ui.NewSignalFunc([]CardState(nil), slices.Equal[[]CardState]),
+		ExpandedThreads:   ui.NewSet[Key](),
+		DirectoryRevision: ui.NewSignal(uint64(0)),
+		ExpandedFolders:   ui.NewSet[FolderBranch](),
+		FolderOrders:      ui.NewSignalFunc([]FolderOrder(nil), func(a, b []FolderOrder) bool { return false }),
 
 		SideWidth:            ui.NewSignal(float32(DefaultSide)),
 		ListWidth:            ui.NewSignal(float32(DefaultList)),

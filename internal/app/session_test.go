@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -41,7 +42,8 @@ func TestReadingSessionRestart(t *testing.T) {
 	box := mailbox{Account: ac, Folder: folder}
 	k := box.Key(items[20])
 	pos := view.Position{Key: box.Key(items[17]), Offset: 11}
-	saved := sessionState{Scope: mailcache.Scope(ac), Folder: folder, Sidebar: map[string]bool{"other": false}, Reading: view.ReadingSession{Selected: k, List: pos}}
+	branch := view.FolderBranch{Scope: mailcache.Scope(ac), ID: folder}
+	saved := sessionState{Branches: []view.FolderBranch{branch}, Scope: mailcache.Scope(ac), Folder: folder, Sidebar: map[string]bool{"other": false}, Reading: view.ReadingSession{Selected: k, List: pos}}
 	if err = writeSession(path, saved); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +72,15 @@ func TestReadingSessionRestart(t *testing.T) {
 			defer func() { tt.Close(); a.warmReads.Wait(); a.stopDrafts(); a.imageWrites.Wait() }()
 			waitUI(t, tt, "local session", func() bool { return !a.Restoring.Peek() })
 			tt.Frame()
-			if a.Chosen.Peek() != k || a.Message.Peek() == nil || a.Expanded["other"].Peek() || a.Box.Peek().Items[a.Box.Peek().Find(k)].Seen {
+			if !a.ExpandedFolders.PeekHas(branch) || a.Chosen.Peek() != k || a.Message.Peek() == nil || a.Expanded["other"].Peek() || a.Box.Peek().Items[a.Box.Peek().Find(k)].Seen {
 				t.Fatal("lost selection, body, sidebar or unread flag", pass, a.Chosen.Peek())
+			}
+			order := view.FolderOrder{Parent: view.FolderBranch{Scope: mailcache.Scope(ac)}, IDs: []string{folder, "INBOX"}}
+			if pass == 0 {
+				a.FolderOrders.Set([]view.FolderOrder{order})
+				tt.Frame()
+			} else if got := a.FolderOrders.Peek(); len(got) != 1 || got[0].Parent != order.Parent || !slices.Equal(got[0].IDs, order.IDs) {
+				t.Fatal("lost local folder order on restart", got)
 			}
 			if y := a.ListScroll.Y(); y <= 0 || pass == 1 && y <= before {
 				t.Fatal("list did not follow inserted row", y, before)

@@ -98,7 +98,8 @@ SMTP 已接受且需要本地追加到已发送文件夹时，程序先尝试把
 
 - `image_grants` 按账户范围、文件夹、UIDVALIDITY 和 UID 记录单封远程图片授权。它随邮件行删除而级联清除，正文被淘汰或替换时也会清除。共享同一正文文件的邮件不共享授权。无需重新配置账户。
 
-- `folders` 保存按账户范围划分的文件夹列表，`mailboxes` 记录分页状态，`folder_sync` 按账户范围与文件夹保存 UIDVALIDITY、UIDNEXT 和 HIGHESTMODSEQ 同步基线。
+- `folders` 保存按账户范围划分的文件夹列表及父目录键、显示名、用途和可选择状态。侧栏展开的目录键和同级目录自定义顺序按缓存作用域保存在 `session.json` 中。首次刷新目录后即可显示层级，无需重新配置邮箱或清除邮件缓存。
+- `mailboxes` 记录分页状态，`folder_sync` 按账户范围与文件夹保存 UIDVALIDITY、UIDNEXT 和 HIGHESTMODSEQ 同步基线。
 - IMAP 账户中 `messages` 的主键是账户范围、文件夹名、UIDVALIDITY 和 UID。账户范围由账户 ID、收件主机、端口及登录名生成。轮换密码保留缓存，切换服务器或登录名隔离旧缓存。每行同时保存正文摘要、附件标记、`summary_search`（主题、发件人、收件人、抄送的归一化文本）和 `body_search`（`PutBody` 解码得到的正文纯文本归一化结果）；正文淘汰后这些列仍保留。摘要同步、标记更新和离线队列回写只更新摘要与 `summary_search`，不会覆盖已有的 `body_search`；UIDVALIDITY 或文件夹变化删除对应行时，搜索文本随摘要一起移除。
 - `objects` 保存原信摘要、压缩大小和访问时间。先在同目录写临时文件并重命名，再在事务中建立数据库引用。正文淘汰通过外键清空引用，保留摘要。
 - `pending_sent` 独立保存已接受邮件的归档副本，不经过正文缓存淘汰。

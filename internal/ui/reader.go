@@ -362,6 +362,7 @@ func (v *View) labelMenu(menu *ui.Menu, b *Mailbox, r mc.Summary) {
 	}
 	k := b.Key(r)
 	menu.Submenu("标签", func(sub *ui.Menu) {
+		labels := FolderLabels(b.Folders)
 		for _, f := range b.Folders {
 			if !f.Label {
 				continue
@@ -371,19 +372,19 @@ func (v *View) labelMenu(menu *ui.Menu, b *Mailbox, r mc.Summary) {
 			if !add {
 				text = "移除 · "
 			}
-			sub.Item(text + FolderName(f)).OnClick(func() { v.actions.SetLabel(k, f.Name, add) })
+			sub.Item(text + labels[f.Name]).OnClick(func() { v.actions.SetLabel(k, f.Name, add) })
 		}
 	})
 }
 
 func canMove(b *Mailbox) bool {
 	return slices.ContainsFunc(b.Folders, func(f mc.Folder) bool {
-		return !(gmailIMAP(b.Account) && gmailContainer(f.Name)) && f.Selectable && f.Name != b.Folder && !f.NoMove
+		return f.Selectable && f.Name != b.Folder && !f.NoMove
 	})
 }
 
 func (v *View) moveMenu(menu *ui.Menu, b *Mailbox, k Key) {
-	folders := visibleFolders(b.Account, b.Folders)
+	folders := b.Folders
 	labels := FolderLabels(folders)
 	for _, f := range folders {
 		if f.Selectable && f.Name != b.Folder && !f.NoMove {

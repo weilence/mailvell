@@ -22,6 +22,8 @@
 `internal/mailcore/backend.go` 中的 `Account.Protocol()` 选择协议，`Client.Backend(account)` 返回绑定账户的实现。OAuth 的 `Grant.Provider` 标识服务商，`Grant.Protocol` 绑定本次授权的协议。Google 默认使用 Gmail API，也支持 IMAP 与 SMTP。应用密码和 Microsoft OAuth 使用 IMAP 与 SMTP。新增协议时同步实现服务商支持检查、授权范围、目标服务器校验和后端。不要通过邮箱域名判断令牌用途，Workspace 可以使用自定义域名。
 
 - `Backend` 处理原信、标记、移动、默认提交和归档。独立发件身份单独提交 SMTP，随后由所属邮箱归档。所有发送路径均禁止因归档失败重发。
+- `internal/mailcore/hierarchy.go` 把协议目录转换为统一的 `Folder` 列表。`Name` 是稳定的目录键（IMAP 原始路径或 Gmail 标签 ID），`ParentID` 指向父目录键，`Display` 表示当前层名称，`Role` 表示特殊用途。IMAP 按每条 LIST 的分隔符解析，NIL 表示完整字面名称。Gmail API 按标签全名关联父标签 ID。缺失父目录时补充不可选择的分组。未来有直接父 ID 的后端可直接填充 `ParentID`。
+- 侧栏依照父子关系展示目录，移动菜单和标签菜单显示完整层级路径。不可选择的容器只负责展开，不能作为移动目标。默认系统目录优先，其余同级目录按名称排序。侧栏拖拽仅修改本地同级顺序，不改变远端目录或父子关系。目录切换、离线队列和同步均使用原始目录键。
 - `MailboxSession` 处理目录、分页、同步、批量读取和预取。调度器通过 `IdleSession` 和 `StatusSession` 使用 IMAP 的可选能力。Gmail 按调度周期检查历史，按原生标签 ID 分页，用 `threadId` 对当前列表中的邮件分组。回复草稿保留原生会话 ID。
 - `LabelEditor` 和 `RemoteSearcher` 分别提供标签修改和主动在线搜索。Gmail 右键菜单支持添加或移除标签。归档移除 INBOX，移至废纸篓调用 trash。默认发信使用 messages.send，密送写入提交给 Gmail 的 MIME。独立身份通过 messages.insert 保存副本，留空时在「所有邮件」中查找，或指定自定义标签。[Google 系统标签规则](https://developers.google.com/workspace/gmail/api/guides/labels)由服务商决定是否自动加上 SENT。
 - 新增 Microsoft Graph 时实现相同后端和会话接口，并为 Graph 注册独立的令牌范围与缓存作用域。分页和增量游标是不透明字符串。Graph 尚未实现，不能把现有 Exchange 凭证发给 Graph。

@@ -136,7 +136,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 		t.Fatal("protocol collision")
 	}
 	folders, err := client.Folders(ctx, a)
-	if err != nil || len(folders) != 4 || folders[0].Name != "INBOX" || folders[3].Display != "Team/News" || mc.Special(folders, "archive") != "ALL" {
+	if err != nil || len(folders) != 5 || folders[0].Name != "INBOX" || folders[3].Display != "News" || folders[3].Name != "Label_2" || folders[3].ParentID != folders[4].Name || folders[4].Display != "Team" || folders[4].Selectable || mc.Special(folders, "archive") != "ALL" {
 		t.Fatal(folders, err)
 	}
 	session, err := client.Backend(a).Open(ctx)
@@ -335,6 +335,16 @@ func TestSharedLabelFlagsAndBodies(t *testing.T) {
 	}
 	if err = db.PutBody(ctx, a, "INBOX", s, []byte("Subject: Shared\r\n\r\nHello")); err != nil {
 		t.Fatal(err)
+	}
+	if err = db.StorePage(ctx, a, "ALL", page, true); err != nil {
+		t.Fatal(err)
+	}
+	all, err := db.LoadFolder(ctx, a, "ALL")
+	if err != nil || len(all.Items) != 1 || !all.Items[0].Cached {
+		t.Fatal("All Mail did not reuse cached Inbox body", err)
+	}
+	if msg, err := db.Message(ctx, a, "ALL", all.Items[0]); err != nil || msg.Body != "Hello" {
+		t.Fatal("missing shared All Mail body", err)
 	}
 	if err = db.StorePage(ctx, a, "Label_1", page, true); err != nil {
 		t.Fatal(err)

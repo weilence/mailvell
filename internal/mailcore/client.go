@@ -16,14 +16,15 @@ import (
 )
 
 type Folder struct {
-	Label                        bool
-	NoMove                       bool
-	Display                      string
-	Unseen                       uint32 `json:"-"`
-	CountKnown                   bool   `json:"-"`
-	Name                         string
-	Selectable                   bool
-	Sent, Archive, Trash, Drafts bool
+	Label      bool
+	NoMove     bool
+	Display    string
+	Unseen     uint32 `json:"-"`
+	CountKnown bool   `json:"-"`
+	Name       string // Stable remote ID or IMAP path, never a translated label.
+	Selectable bool
+	ParentID   string // Parent's Name, empty at the root.
+	Role       FolderRole
 }
 
 type Summary struct {
@@ -178,6 +179,7 @@ func (c Client) loginIMAP(ctx context.Context, ep Endpoint, auth login, handler 
 // Session is one authenticated, persistent IMAP connection. All methods that
 // inspect mailbox state use EXAMINE and therefore never alter read state.
 type Session struct {
+	host     string
 	client   *imapclient.Client
 	events   chan struct{}
 	close    sync.Once
@@ -218,7 +220,7 @@ func (c Client) NewSession(ctx context.Context, a Account) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Session{client: cl, events: events, lifetime: ctx}, nil
+	return &Session{host: a.Incoming.Host, client: cl, events: events, lifetime: ctx}, nil
 }
 
 // Close terminates the session transport. It is safe to call more than once.

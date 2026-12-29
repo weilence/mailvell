@@ -17,6 +17,8 @@ import (
 )
 
 type Options struct {
+	// ListDelimiters overrides the default slash for individual mailboxes. Empty means NIL.
+	ListDelimiters        map[string]string
 	TLSConfig             *tls.Config
 	Caps                  []string
 	NoModSeq              bool
@@ -617,7 +619,14 @@ func (s *Server) handleList(c *clientConn, tag, rest string) error {
 	sort.Strings(names)
 	lines := make([]string, 0, len(names))
 	for _, name := range names {
-		lines = append(lines, "* LIST () \"/\" "+quote(name)+"\r\n")
+		delimiter := quote("/")
+		if sep, ok := s.opts.ListDelimiters[name]; ok {
+			delimiter = "NIL"
+			if sep != "" {
+				delimiter = quote(sep)
+			}
+		}
+		lines = append(lines, "* LIST () "+delimiter+" "+quote(name)+"\r\n")
 		if returnStatus {
 			lines = append(lines, s.statusLineLocked(name, s.mailboxes[name], includeModSeq))
 		}

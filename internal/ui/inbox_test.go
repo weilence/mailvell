@@ -47,14 +47,16 @@ func TestNativeThreadsAndExplicitSearch(t *testing.T) {
 func TestGmailIMAPSidebar(t *testing.T) {
 	ac := mc.Account{ID: "one", Incoming: mc.Endpoint{Host: "imap.gmail.com"}}
 	box := &Mailbox{Account: ac, Folder: "INBOX"}
+	var list []*imap.ListData
 	for _, path := range []string{"INBOX", "[Gmail]", "[Gmail]/已发邮件", "[Gmail]/草稿", "[Gmail]/已删除邮件", "[Gmail]/重要", "[Google Mail]/All Mail", "[Gmail]/Spam", "Projects/Work"} {
-		box.Folders = append(box.Folders, mc.Folder{Name: path, Selectable: true})
+		list = append(list, &imap.ListData{Mailbox: path, Delim: '/'})
 	}
+	box.Folders = mc.IMAPFolders(ac.Incoming.Host, list)
 	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
 	var opened string
 	v := NewView(state, Actions{OpenFolder: func(_ mc.Account, path string) { opened = path }})
 	tt := ui.NewTester(func() { v.windowTheme(); v.sidebar() }, 240, 600)
-	for _, label := range []string{"收件箱", "已发送", "草稿箱", "已删除", "重要邮件", "所有邮件", "垃圾邮件", "Projects/Work"} {
+	for _, label := range []string{"收件箱", "已发送", "草稿箱", "已删除", "重要邮件", "所有邮件", "垃圾邮件", "Projects"} {
 		if !tt.HasText(label) {
 			t.Fatal(label, tt.Texts())
 		}
@@ -68,16 +70,16 @@ func TestGmailIMAPSidebar(t *testing.T) {
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
-	if len(visibleFolders(mc.Account{}, box.Folders)) != len(box.Folders) || box.Folders[2].Display != "" {
+	if list[2].Mailbox != "[Gmail]/已发邮件" {
 		t.Fatal("modified server folders")
 	}
-	if canMove(&Mailbox{Account: ac, Folder: "INBOX", Folders: box.Folders[:2]}) {
+	if canMove(&Mailbox{Account: ac, Folder: "INBOX", Folders: mc.IMAPFolders(ac.Incoming.Host, list[:2])}) {
 		t.Fatal("Gmail container offered as a destination")
 	}
 }
 
 func TestInboxLabels(t *testing.T) {
-	labels := FolderLabels([]mc.Folder{{Name: "Archive"}, {Name: "归档"}, {Name: "INBOX"}, {Name: "Drafts-Server", Drafts: true}, {Name: "Team/Updates"}})
+	labels := FolderLabels([]mc.Folder{{Name: "Archive"}, {Name: "归档"}, {Name: "INBOX"}, {Name: "Drafts-Server", Role: mc.RoleDrafts}, {Name: "Team/Updates"}})
 	for path, want := range map[string]string{"Archive": "Archive", "归档": "归档", "INBOX": "收件箱", "Drafts-Server": "草稿箱", "Team/Updates": "Team/Updates"} {
 		if labels[path] != want {
 			t.Errorf("%s displayed as %s", path, labels[path])

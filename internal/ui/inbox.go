@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -50,105 +49,6 @@ var (
 	}
 )
 
-// Keep server paths intact for IMAP commands, cached keys and pending moves.
-// Apply the same presentation to fresh LIST responses and offline snapshots.
-func gmailIMAP(ac mc.Account) bool {
-	return ac.Protocol() == mc.IMAP && (strings.EqualFold(ac.Incoming.Host, "imap.gmail.com") || strings.EqualFold(ac.Incoming.Host, "imap.googlemail.com"))
-}
-
-func gmailContainer(name string) bool {
-	return strings.EqualFold(name, "[Gmail]") || strings.EqualFold(name, "[Google Mail]")
-}
-
-func displayFolder(ac mc.Account, f mc.Folder) mc.Folder {
-	if !gmailIMAP(ac) || f.Display != "" {
-		return f
-	}
-	root, leaf, ok := strings.Cut(f.Name, "/")
-	if !ok || !gmailContainer(root) || leaf == "" {
-		return f
-	}
-	switch strings.ToLower(leaf) {
-	case "starred", "已加星标":
-		f.Display = "已加星标"
-	case "important", "重要", "重要邮件":
-		f.Display = "重要邮件"
-	case "all mail", "所有邮件":
-		f.Display = "所有邮件"
-	case "spam", "垃圾邮件":
-		f.Display = "垃圾邮件"
-	case "trash", "bin", "已删除邮件":
-		f.Display = "已删除"
-	case "drafts", "草稿":
-		f.Display = "草稿箱"
-	case "sent mail", "已发邮件", "已发送邮件":
-		f.Display = "已发送"
-	default:
-		child := f
-		child.Name = leaf
-		f.Display = FolderName(child)
-	}
-	return f
-}
-
-func visibleFolders(ac mc.Account, folders []mc.Folder) []mc.Folder {
-	if !gmailIMAP(ac) {
-		return folders
-	}
-	out := make([]mc.Folder, 0, len(folders))
-	for _, f := range folders {
-		if !gmailContainer(f.Name) {
-			out = append(out, displayFolder(ac, f))
-		}
-	}
-	return out
-}
-
-func FolderName(f mc.Folder) string {
-	if f.Display != "" {
-		return f.Display
-	}
-	switch {
-	case strings.EqualFold(f.Name, "INBOX"):
-		return "收件箱"
-	case f.Sent:
-		return "已发送"
-	case f.Drafts:
-		return "草稿箱"
-	case f.Archive:
-		return "归档"
-	case f.Trash:
-		return "已删除"
-	}
-	switch strings.ToLower(f.Name) {
-	case "sent", "sent messages", "sent items", "已发送邮件":
-		return "已发送"
-	case "drafts":
-		return "草稿箱"
-	case "archive", "archives":
-		return "归档"
-	case "trash", "deleted items", "废纸篓":
-		return "已删除"
-	}
-	return f.Name
-}
-
-// Keep distinct server paths distinguishable when translated names collide.
-func FolderLabels(fs []mc.Folder) map[string]string {
-	labels, counts := map[string]string{}, map[string]int{}
-	for _, f := range fs {
-		name := FolderName(f)
-		labels[f.Name] = name
-		counts[name]++
-	}
-	for path, name := range labels {
-		if counts[name] > 1 {
-			labels[path] = path
-		}
-	}
-	return labels
-}
-
 var iconButton = s.Of(flat, s.Width(34), s.Height(32))
 
 func iconAction(icon *ui.SVG, label string) ui.Element {
@@ -174,13 +74,12 @@ func (v *View) sidebar() {
 		})
 		ui.ScrollView().Style(wide, grow).Children(func() {
 			ui.Column().Style(wide, s.Gap(2)).Children(func() {
-				ui.Dynamic(func() {
-					b := v.state.Box.Get()
-					for i, ac := range v.state.Config.Get().Accounts {
-						current := ac.ID == b.Account.ID
+				ui.DynamicOnFunc(func() []mc.Account { return v.state.Config.Get().Accounts }, func(accounts []mc.Account) {
+					for i, ac := range accounts {
+						current := ui.NewMemo(func() bool { return ac.ID == v.state.Box.Get().Account.ID })
 						open := v.state.Expanded[ac.ID]
 						if open == nil {
-							open = ui.NewSignal(current)
+							open = ui.NewSignal(current.Peek())
 							v.state.Expanded[ac.ID] = open
 						}
 						accountLabel := accountName(ac)
@@ -197,10 +96,7 @@ func (v *View) sidebar() {
 							account.Style(s.MarginTop(6))
 						}
 						account.Children(func() {
-							name := ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold))
-							if current {
-								name.Style(s.TextColor(s.Palette.Accent))
-							}
+							ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold), s.When(current.Get, s.TextColor(s.Palette.Accent)))
 							ui.Icon(func() *ui.SVG {
 								if open.Get() {
 									return expandedIcon
@@ -208,48 +104,9 @@ func (v *View) sidebar() {
 								return collapsedIcon
 							}).Style(v.muted(), s.NoShrink(true))
 						})
-						ui.Show(open.Get, func() {
-							var fs []mc.Folder
-							if v.actions.Folders != nil {
-								fs = v.actions.Folders(ac.ID)
-							}
-							if current {
-								fs = b.Folders
-							}
-							if len(fs) == 0 {
-								fs = []mc.Folder{{Name: "INBOX", Selectable: true}}
-							}
-							fs = visibleFolders(ac, fs)
-							labels := FolderLabels(fs)
-							for _, f := range fs {
-								name := labels[f.Name]
-								icon := folderIcons[name]
-								if icon == nil {
-									icon = folderIcon
-								}
-								tip := f.Name
-								if f.Display != "" {
-									tip = f.Display
-								}
-								el := ui.ButtonBase().Label(name).Tooltip(tip).Style(sidebarNav, s.PaddingLeft(18)).Disabled(v.state.Locked).OnClick(func() {
-									if v.actions.OpenFolder != nil {
-										v.actions.OpenFolder(ac, f.Name)
-									}
-								})
-								if current && f.Name == b.Folder {
-									el.Style(selectedNav)
-								}
-								el.Children(func() {
-									ui.Icon(icon).Style(s.FontSize(16))
-									ui.Text(name).Style(grow, s.MaxLines(1))
-									if f.CountKnown && f.Unseen > 0 {
-										ui.Text(fmt.Sprint(f.Unseen)).Style(s.FontSize(12), s.FontWeight(s.Bold)).Tooltip("上次同步时的未读数量")
-									}
-								})
-							}
-						})
+						ui.Show(open.Get, func() { v.sidebarFolders(ac, current.Get) })
 					}
-				})
+				}, slices.Equal[[]mc.Account])
 			})
 		})
 		v.syncNotices()
@@ -343,10 +200,10 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 	ui.Column().Disabled(v.state.Locked).Style(full, s.Padding(12), s.Gap(10)).Children(func() {
 		ui.Text(func() string {
 			b := v.state.Box.Get()
-			if name := FolderLabels(visibleFolders(b.Account, b.Folders))[b.Folder]; name != "" {
+			if name := FolderLabels(b.Folders)[b.Folder]; name != "" {
 				return name
 			}
-			return FolderName(displayFolder(b.Account, mc.Folder{Name: b.Folder}))
+			return FolderName(mc.Folder{Name: b.Folder})
 		}).Style(v.heading(), line).TooltipTruncated()
 		ui.SearchField(v.state.Query).Placeholder("搜索已缓存邮件的主题、地址和正文").Label("搜索已缓存邮件").
 			Tooltip("匹配当前文件夹全部已缓存邮件的主题、发件人、收件人、抄送和已缓存正文。不访问网络，最多显示最新 200 封。").

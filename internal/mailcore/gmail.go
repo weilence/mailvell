@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -156,8 +155,6 @@ func (g *gmailBackend) Folders(ctx context.Context) ([]Folder, error) {
 	if err := g.request(ctx, "labels", nil, nil, &data); err != nil {
 		return nil, err
 	}
-	names := map[string]string{"INBOX": "收件箱", "STARRED": "已加星标", "IMPORTANT": "重要邮件", "SENT": "已发送", "DRAFT": "草稿箱", "SPAM": "垃圾邮件", "TRASH": "已删除", gmailAll: "所有邮件"}
-	order := []string{"INBOX", "STARRED", "IMPORTANT", "SENT", "DRAFT", gmailAll, "SPAM", "TRASH"}
 	var custom []Folder
 	present := map[string]bool{gmailAll: true}
 	for _, l := range data.Labels {
@@ -170,18 +167,20 @@ func (g *gmailBackend) Folders(ctx context.Context) ([]Folder, error) {
 		}
 		present[l.ID] = true
 	}
-	sort.Slice(custom, func(i, j int) bool { return custom[i].Display < custom[j].Display })
+	roles := map[string]FolderRole{"INBOX": RoleInbox, "STARRED": RoleStarred, "IMPORTANT": RoleImportant, "SENT": RoleSent, "DRAFT": RoleDrafts, "SPAM": RoleJunk, "TRASH": RoleTrash, gmailAll: RoleAll}
 	var folders []Folder
-	for _, id := range order {
+	for id, role := range roles {
 		if present[id] {
-			folders = append(folders, Folder{Name: id, Display: names[id], Selectable: true,
+			folders = append(folders, Folder{Name: id, Selectable: true,
 				Label:  id == "IMPORTANT" || id == "STARRED" || id == "INBOX",
 				NoMove: id == "SENT" || id == "DRAFT" || id == "STARRED" || id == "IMPORTANT",
-				Sent:   id == "SENT", Drafts: id == "DRAFT", Trash: id == "TRASH", Archive: id == gmailAll,
+				Role:   role,
 			})
 		}
 	}
-	return append(folders, custom...), nil
+	folders = append(folders, gmailLabelHierarchy(custom)...)
+	orderFolders(folders)
+	return folders, nil
 }
 
 func (g *gmailBackend) id(ctx context.Context, s Summary) (string, error) {
