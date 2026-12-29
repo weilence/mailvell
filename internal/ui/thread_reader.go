@@ -138,7 +138,7 @@ func absExpansion(n int) int {
 func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], expansion *ui.Signal[int], remember, retry func()) {
 	k := row.Peek().Key
 	open := ui.NewSignal(v.state.Chosen.Peek() == k)
-	images := ui.NewSignal(false)
+
 	details := ui.NewSignal(false)
 	var header ui.Element
 	ui.Watch(expansion.Get, func(value, previous int) {
@@ -196,7 +196,7 @@ func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], ro
 					b := folder.Peek()
 					switch {
 					case content.message != nil:
-						v.messageContent(k, content.message, images)
+						v.messageContent(k, content.message)
 						v.responseActions(size, b, r, content.message)
 					case content.err != nil:
 						ui.Text("无法读取正文").Style(v.muted()).Tooltip(content.err.Error())

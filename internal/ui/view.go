@@ -26,14 +26,12 @@ type View struct {
 	state   *State
 	actions Actions
 
-	imageHeights map[Key]float32
 	threadResume map[Key]Key
 }
 
 func NewView(state *State, actions Actions) *View {
 	return &View{
 		state: state, actions: actions,
-		imageHeights: make(map[Key]float32),
 		threadResume: make(map[Key]Key),
 	}
 }

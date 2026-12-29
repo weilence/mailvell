@@ -13,6 +13,7 @@ import (
 )
 
 type Cache struct {
+	decoded decodedLRU
 	db      *sql.DB
 	root    string
 	files   sync.Mutex

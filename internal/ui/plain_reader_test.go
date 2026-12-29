@@ -29,7 +29,7 @@ func TestPlainReaderLinksAndQuotes(t *testing.T) {
 	const body = "正文\n> 引用\n>> 第二层\n> > > 第三层\n> 返回\n继续\n> Read (" + url + "). 以及 www.example.org。链接：http://example.org/help！\nfile:///secret javascript:alert(1) https://a@bad.example user@www.example.net"
 	for _, dark := range []bool{false, true} {
 		v := NewView(NewState(&mc.Config{}, &Mailbox{}), Actions{})
-		tt := ui.NewTesterWith(func() { v.messageContent(Key{}, &mc.Message{Body: body}, ui.NewSignal(false)) }, 640, 520, ui.TesterOptions{Dark: dark})
+		tt := ui.NewTesterWith(func() { v.messageContent(Key{}, &mc.Message{Body: body}) }, 640, 520, ui.TesterOptions{Dark: dark})
 		defer tt.Close()
 		if tt.HasExactText("引用") || !tt.HasExactText("继续") || tt.HasText(url) {
 			t.Fatal(tt.Texts())

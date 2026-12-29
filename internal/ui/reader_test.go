@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -295,7 +294,7 @@ func TestHTMLBodyFallbackAndPrivacySettings(t *testing.T) {
 		state.Config.Set(&c)
 	}})
 	tt := ui.NewTester(func() {
-		v.htmlPreview(Key{Box: ac.ID}, &mc.Message{Body: "Plain fallback", HTML: "<b>Rich</b>"}, ui.NewSignal(false))
+		v.messageContent(Key{Box: ac.ID}, &mc.Message{Body: "Plain fallback", HTML: "<b>Rich</b>"})
 	}, 600, 300)
 	defer tt.Close()
 	if tt.HasExactText("显示纯文本") || tt.HasExactText("显示 HTML") || !tt.HasText("Plain fallback") {
@@ -308,68 +307,6 @@ func TestHTMLBodyFallbackAndPrivacySettings(t *testing.T) {
 	}
 	if err := st.Click("移除 " + rule.Address); err != nil || len(state.Config.Peek().ImageSenders) != 0 {
 		t.Fatal(err, st.Texts())
-	}
-}
-
-func TestRemotePicturesNotice(t *testing.T) {
-	ac := mc.Account{ID: "preview", Email: "owner@example.org"}
-	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, &Mailbox{Account: ac})
-	m := mc.Summary{From: "Ada Chen <ada@example.org>", To: "Project Team <dev@example.org>", Subject: "Release planning", Date: time.Date(2026, 12, 28, 14, 30, 0, 0, time.Local)}
-	visible, trusted := ui.NewSignal(true), ui.NewSignal(false)
-	var loaded bool
-	v := NewView(state, Actions{SetImageSender: func(id, from string, allow bool) {
-		if id != "preview" || from != m.From || !allow {
-			t.Fatal("wrong sender authorization")
-		}
-		trusted.Set(true)
-	}})
-	for _, dark := range []bool{false, true} {
-		visible.Set(true)
-
-		trusted.Set(false)
-		loaded = false
-		tt := ui.NewTesterWith(func() {
-			ui.Column().Style(wide).Children(func() {
-				v.singleMessageHeader(m)
-				ui.Show(func() bool { return visible.Get() && !trusted.Get() }, func() { v.remotePicturesNotice(Key{Box: ac.ID}, m.From, func() { loaded = true }) })
-				ui.Text("HTML 正文").Style(wide)
-			})
-		}, 740, 360, ui.TesterOptions{Dark: dark})
-		bar, ok := tt.Find("远程图片提示")
-		head, h := tt.Find("邮件头")
-		body, b := tt.Find("HTML 正文")
-		if !ok || !h || !b || bar.Y < head.Y+head.H || bar.Y+bar.H > body.Y {
-			t.Fatal("privacy notice must be between header and body", head, bar, body, tt.Texts())
-		}
-		if dir := os.Getenv("MAILVELL_READER_PREVIEW"); dir != "" {
-			name := "remote-notice-light.png"
-			if dark {
-				name = "remote-notice-dark.png"
-			}
-			f, err := os.Create(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = png.Encode(f, tt.Image())
-			f.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := tt.Click("加载图片"); err != nil || !loaded {
-			t.Fatal(err, tt.Texts())
-		}
-
-		tt.Frame()
-		if err := tt.Click("始终允许此发件人"); err != nil || !trusted.Peek() || tt.HasText("始终允许此发件人") {
-			t.Fatal(err, tt.Texts())
-		}
-		visible.Set(false)
-		tt.Frame()
-		if tt.HasText("远程图片未加载") {
-			t.Fatal("notice must vanish after images are loaded")
-		}
-		tt.Close()
 	}
 }
 
@@ -396,54 +333,6 @@ func TestNetworkProxySettings(t *testing.T) {
 	click("保存代理设置")
 	if saved.Mode != mc.ImageProxyManual || saved.URL != "http://127.0.0.1:7897" || !tt.HasText("已保存") {
 		t.Fatal(saved, tt.Texts())
-	}
-}
-
-func TestHTMLPermissionFollowsCachedMessage(t *testing.T) {
-	ac := mc.Account{ID: "one"}
-	original := Key{Box: ac.ID, Folder: "INBOX", Validity: 10, UID: 1}
-	selected := ui.NewSignal(original)
-	var allowed bool
-	var saved Key
-	actions := Actions{NewHTMLView: func(a bool, _ mc.ImageProxySettings) (*mygo.WebView, error) { allowed = a; return nil, nil }}
-	actions.GrantImages = func(k Key) { saved = k }
-	open := func() *ui.Tester {
-		v := NewView(NewState(&mc.Config{Accounts: []mc.Account{ac}}, &Mailbox{Account: ac}), actions)
-		return ui.NewTester(func() {
-			ui.DynamicOn(selected.Get, func(k Key) {
-				v.htmlPreview(k, &mc.Message{RemoteImagesAllowed: saved == k, Summary: mc.Summary{UID: imap.UID(k.UID), Validity: k.Validity, From: "a@example.org"}, HTML: "<style>body{background:url(https://example.org/img)}</style>"}, ui.NewSignal(false))
-			})
-		}, 620, 300)
-	}
-	tt := open()
-	defer tt.Close()
-	if allowed || tt.Click("加载图片") != nil || !allowed || tt.HasText("远程图片未加载") {
-		t.Fatal("single message permission", tt.Texts())
-	}
-	for _, other := range []Key{
-		{Box: ac.ID, Folder: "INBOX", Validity: 10, UID: 2},
-		{Box: ac.ID, Folder: "INBOX", Validity: 11, UID: 1},
-		{Box: ac.ID, Folder: "Archive", Validity: 10, UID: 1},
-		{Box: "two", Folder: "INBOX", Validity: 10, UID: 1},
-	} {
-		selected.Set(other)
-		tt.Frame()
-		if allowed || !tt.HasText("远程图片未加载") {
-			t.Fatal("permission crossed messages", other)
-		}
-		selected.Set(original)
-		tt.Frame()
-		if !allowed || tt.HasText("远程图片未加载") {
-			t.Fatal("permission lost on return from", other)
-		}
-	}
-	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
-		t.Fatal(tt.Untracked(), tt.StaticEffects())
-	}
-	restarted := open()
-	defer restarted.Close()
-	if !allowed || restarted.HasText("远程图片未加载") {
-		t.Fatal("single message permission lost on restart")
 	}
 }
 

@@ -137,3 +137,18 @@ func TestDarkThemeMailCanvas(t *testing.T) {
 		}
 	}
 }
+
+func TestStageAuthorizedImages(t *testing.T) {
+	raw := `<picture><source srcset="https://example.org/large 2x"><img data-mailvell-src="https://bad.test/forged" src="https://example.org/logo"></picture><table background="https://example.org/bg"></table>`
+	for _, allow := range []bool{true, false} {
+		doc, err := Render(raw, nil, allow, false)
+		if err != nil || !doc.Remote || strings.Contains(doc.HTML, "forged") {
+			t.Fatal("image policy", err)
+		}
+		for _, attr := range []string{"src", "srcset", "background"} {
+			if strings.Contains(doc.HTML, " data-mailvell-"+attr+"=") != allow || strings.Contains(doc.HTML, " "+attr+"=") == allow {
+				t.Fatal("incorrect image staging", attr, allow)
+			}
+		}
+	}
+}

@@ -35,6 +35,8 @@ func Run() {
 	} else {
 		defer a.disk.Close()
 		defer a.imageWrites.Wait()
+		defer a.warmReads.Wait()
+		defer a.stopWarming()
 		a.applyCacheLimits()
 		if trimErr := a.disk.Trim(context.Background()); trimErr != nil {
 			log.Printf("trim mail cache: %v", trimErr)

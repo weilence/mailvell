@@ -77,6 +77,16 @@ func trimPlainURL(raw string) string {
 }
 
 func plainRuns(text string, budget *int) {
+	splitPlainRuns(text, budget, func(label, dest string) {
+		if dest == "" {
+			ui.Text(label)
+			return
+		}
+		ui.Link(label, dest).Style(s.Underline(true), s.TextColor(s.LightDark(s.Hex("#155BB4"), s.Hex("#86BCFF")))).Tooltip(dest)
+	})
+}
+
+func splitPlainRuns(text string, budget *int, emit func(string, string)) {
 	start := 0
 	for _, span := range plainURL.FindAllStringIndex(text, *budget) {
 		i := span[0]
@@ -96,14 +106,14 @@ func plainRuns(text string, budget *int) {
 			continue
 		}
 		if start < i {
-			ui.Text(text[start:i])
+			emit(text[start:i], "")
 		}
-		ui.Link(label, dest).Style(s.Underline(true), s.TextColor(s.LightDark(s.Hex("#155BB4"), s.Hex("#86BCFF")))).Tooltip(dest)
+		emit(label, dest)
 		*budget--
 		start = i + len(label)
 	}
 	if start < len(text) || text == "" {
-		ui.Text(text[start:])
+		emit(text[start:], "")
 	}
 }
 

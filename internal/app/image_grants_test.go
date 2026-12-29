@@ -29,15 +29,16 @@ func TestLoadImagesSurvivesRestart(t *testing.T) {
 		a.Box.Set(box)
 		a.Message.Set(&m)
 		a.Chosen.Set(box.Key(item))
-		tt := ui.NewTester(a.view, 1200, 750)
-		if restart != m.RemoteImagesAllowed || !tt.HasText("HTML 预览不可用，显示纯文本") || tt.HasText("远程图片未加载") == restart {
+		// Exercise the persistence callback independently of the native web engine.
+		tt := ui.NewTester(func() {
+			if !restart {
+				ui.Current().Post(func() { a.actions().GrantImages(a.Chosen.Peek()) })
+			}
+		}, 400, 120)
+		if restart != m.RemoteImagesAllowed {
 			t.Fatal(restart, tt.Texts())
 		}
-		if !restart {
-			if err := tt.Click("加载图片"); err != nil || tt.HasText("远程图片未加载") {
-				t.Fatal(err, tt.Texts())
-			}
-		}
+		tt.Frame()
 		if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 			t.Fatal(tt.Untracked(), tt.StaticEffects())
 		}

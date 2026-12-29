@@ -22,9 +22,9 @@ func (a *app) read(k key) {
 	}
 	a.runProgress(statusReading, "读取邮件", false, func(ctx context.Context, post func(func())) (func(), error) {
 		show := func(m mc.Message, status string, snapshot outbox.Snapshot, queued bool) func() {
+			m.Summary.Preview = mc.PreviewText(m.Body)
+			m.Summary.HasAttachments = len(m.Attachments) > 0
 			return func() {
-				m.Summary.Preview = mc.PreviewText(m.Body)
-				m.Summary.HasAttachments = len(m.Attachments) > 0
 				if queued {
 					a.applyQueueSnapshot(snapshot)
 					a.kickQueue()
@@ -33,7 +33,7 @@ func (a *app) read(k key) {
 					return
 				}
 				next := *a.Box.Peek()
-				if at := next.Find(k); at >= 0 {
+				if at := next.Find(k); at >= 0 && next.Items[at] != m.Summary {
 					next.Items = append([]mc.Summary(nil), next.Items...)
 					if !next.Items[at].Seen && m.Summary.Seen {
 						next.AdjustUnread(next.Folder, -1)
@@ -42,8 +42,11 @@ func (a *app) read(k key) {
 					a.publish(&next)
 				}
 				a.searchReplace(k, m.Summary)
-				a.updatePicked(k, func(p *mc.Summary) { *p = m.Summary })
+				if picked := a.Picked.Peek(); picked != nil && *picked != m.Summary {
+					a.updatePicked(k, func(p *mc.Summary) { *p = m.Summary })
+				}
 				a.Message.Set(&m)
+				a.warmNeighbors(&next, k)
 				if status != "" {
 					a.setStatus(statusPlain, status)
 				}
@@ -109,5 +112,47 @@ func (a *app) read(k key) {
 		}
 		m.Raw = nil
 		return show(m, status, snapshot, queued), nil
+	})
+}
+
+func (a *app) stopWarming() {
+	if a.warmCancel != nil {
+		a.warmCancel()
+		a.warmCancel = nil
+	}
+}
+
+// Speculate only after the selected body has been delivered. Never start
+// a network session or queue a read receipt for a neighbor.
+func (a *app) warmNeighbors(b *mailbox, k key) {
+	a.stopWarming()
+	disk := a.disk
+	if disk == nil || a.Search.Peek() != nil {
+		return
+	}
+	i := b.Find(k)
+	if i < 0 {
+		return
+	}
+	var items []mc.Summary
+	for _, j := range []int{i + 1, i - 1, i + 2, i - 2} {
+		if j >= 0 && j < len(b.Items) && b.Items[j].Cached {
+			items = append(items, b.Items[j])
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	ac, folder := b.Account, b.Folder
+	ctx, cancel := context.WithCancel(context.Background())
+	a.warmCancel = cancel
+	a.warmReads.Go(func() {
+		defer cancel()
+		for _, s := range items {
+			if ctx.Err() != nil {
+				return
+			}
+			disk.WarmMessage(ctx, ac, folder, s)
+		}
 	})
 }

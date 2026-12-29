@@ -24,19 +24,18 @@ func ExitAfterRun() {
 	}
 }
 
-// Each mounted document has immutable permissions and a private store.
+// A private reader session sets the upper bound on network access. Each
+// sandboxed message further restricts image access through its own CSP.
 // Windows WebView2 does not intercept WebSockets. The leading CSP also
 // denies scripts and all connection APIs.
-func NewView(win *mygo.Window, allow bool, proxy mc.ImageProxySettings) (*mygo.WebView, error) {
+func NewView(win *mygo.Window, proxy mc.ImageProxySettings) (*mygo.WebView, error) {
 	opts := mygo.SessionOptions{Ephemeral: true}
 	id := "mailvell-local"
 	rules := `[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
  {"trigger":{"url-filter":"^about:blank","resource-type":["document"]},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^about:srcdoc","resource-type":["document"]},"action":{"type":"ignore-previous-rules"}},
  {"trigger":{"url-filter":"^data:","resource-type":["image","document"]},"action":{"type":"ignore-previous-rules"}}`
-	if allow {
-		if err := proxy.Validate(); err != nil {
-			return nil, err
-		}
+	if proxy.Validate() == nil {
 		if proxy.Mode == mc.ImageProxyManual {
 			opts.Proxy = &mygo.SessionProxyConfig{HTTPProxy: proxy.URL}
 		}
@@ -54,7 +53,7 @@ func NewView(win *mygo.Window, allow bool, proxy mc.ImageProxySettings) (*mygo.W
 	}
 	usedWebView.Store(true)
 	return win.NewWebView(mygo.WebViewOptions{
-		URL: "about:blank", ScrollToContainer: true, BackgroundColor: "light-dark(#ffffff, #18181b)",
+		URL: "about:blank", BackgroundColor: "light-dark(#ffffff, #18181b)",
 		Page: mygo.PageOptions{Untrusted: true, DevTools: mygo.DevToolsDisabled, Session: session, ContentRules: []*mygo.ContentRules{list}},
 	})
 }

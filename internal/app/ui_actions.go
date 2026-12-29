@@ -48,11 +48,11 @@ func (a *app) saveFile(f mc.Attachment) {
 	})
 }
 
-func (a *app) newHTMLView(allow bool, proxy mc.ImageProxySettings) (*mygo.WebView, error) {
+func (a *app) newReaderView(proxy mc.ImageProxySettings) (*mygo.WebView, error) {
 	if a.mainWin == nil || a.mainWin.raw() == nil {
 		return nil, errors.New("native HTML preview is unavailable")
 	}
-	return mailhtml.NewView(a.mainWin.raw(), allow, proxy)
+	return mailhtml.NewView(a.mainWin.raw(), proxy)
 }
 
 // Saving a decision must survive navigation without interrupting active reads.

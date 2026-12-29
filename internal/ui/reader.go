@@ -12,7 +12,12 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
-func (v *View) reader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
+func (v *View) emptyReader() {
+	ui.Text("选择一封邮件").Style(v.heading())
+	ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(v.muted())
+}
+
+func (v *View) fallbackReader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 	scroll := ui.NewScrollState()
 	v.state.ReaderScroll = scroll
 	group := ui.NewMemoFunc(func() []Row {
@@ -64,8 +69,7 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 		current := selected.Get()
 		b, k := current.box, current.key
 		if !current.found {
-			ui.Text("选择一封邮件").Style(v.heading())
-			ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(v.muted())
+			v.emptyReader()
 			return
 		}
 		r := current.item
@@ -80,7 +84,7 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 				ui.Text(title(r.Subject)).Style(v.heading(), wide).Selectable()
 				v.singleMessageHeader(r)
 				ui.Divider()
-				v.messageContent(k, m, ui.NewSignal(false))
+				v.messageContent(k, m)
 				v.responseActions(size, b, r, m)
 			})
 		})
@@ -95,7 +99,7 @@ func (v *View) bodyLoadingNotice() {
 	ui.Text(label).Style(v.muted(), s.Height(func() float32 { return 22 * TextSizeScale(v.state.TextSize.Get()) }))
 }
 
-func (v *View) messageContent(k Key, m *mc.Message, images *ui.Signal[bool]) {
+func (v *View) messageContent(k Key, m *mc.Message) {
 	if m == nil {
 		ui.DynamicOn(func() bool {
 			return v.state.Chosen.Get() == k && v.state.StatusKind.Get() == StatusReading
@@ -115,10 +119,9 @@ func (v *View) messageContent(k Key, m *mc.Message, images *ui.Signal[bool]) {
 		return
 	}
 	if m.HTML != "" {
-		v.htmlPreview(k, m, images)
-	} else {
-		v.plainBody(m.Body)
+		ui.Text("HTML 预览不可用，显示纯文本").Style(v.muted())
 	}
+	v.plainBody(m.Body)
 	if len(m.Attachments) > 0 {
 		ui.Text(fmt.Sprintf("附件 · %d", len(m.Attachments))).Style(v.muted(), s.FontWeight(s.Bold))
 		for _, file := range m.Attachments {
@@ -247,7 +250,7 @@ func (v *View) recipientRow(r mc.Summary, expanded *ui.Signal[bool]) {
 
 type detailField struct{ label, value string }
 
-func (v *View) messageDetails(r mc.Summary, expanded *ui.Signal[bool]) {
+func headerFields(r mc.Summary) []detailField {
 	h := r.Headers
 	replyTo := r.ReplyTo
 	if replyTo == r.From {
@@ -273,6 +276,11 @@ func (v *View) messageDetails(r mc.Summary, expanded *ui.Signal[bool]) {
 	if h.ListUnsubscribe != "" {
 		fields = append(fields, detailField{"列表退订", "支持退订（尚未提供退订操作）"})
 	}
+	return fields
+}
+
+func (v *View) messageDetails(r mc.Summary, expanded *ui.Signal[bool]) {
+	fields := headerFields(r)
 	ui.Show(expanded.Get, func() {
 		ui.Column().Label("邮件详情").Style(wide, s.Background(s.Palette.Surface), s.Radius(8), s.Padding(12), s.Gap(6)).Children(func() {
 			ui.Text("邮件详情").Style(v.muted(), s.FontWeight(s.Bold))

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,8 +54,35 @@ func TestQuickSetupDuplicate(t *testing.T) {
 	checkClean(t, tt, st)
 }
 
+// Account sync reads credentials while the settings window saves identities.
+type concurrentKeyring struct {
+	mu   sync.Mutex
+	keys testKeyring
+}
+
+func (s *concurrentKeyring) Get(k string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys.Get(k)
+}
+func (s *concurrentKeyring) Set(k, v string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys.Set(k, v)
+}
+func (s *concurrentKeyring) Delete(k string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keys.Delete(k)
+}
+func (s *concurrentKeyring) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.keys)
+}
+
 func TestManualAccountThenExtraIdentity(t *testing.T) {
-	keys := testKeyring{}
+	keys := &concurrentKeyring{keys: testKeyring{}}
 	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	a := newApp(st, mc.Config{})
 	h := installTestWindows(t, a)
@@ -106,7 +134,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	stt := accountsWin.testerNow()
 	addAccount(stt, "local@example.org")
 	cfg, err := st.Load()
-	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 || len(keys) != 2 {
+	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 || keys.count() != 2 {
 		t.Fatal("incomplete account", err)
 	}
 	if a.Box.Peek().Account.ID == "" || !tt.HasText("local@example.org") {
@@ -134,7 +162,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	fill(stt, "SMTP 服务器", "relay.example.org")
 	fill(stt, "发信密码", "additional")
 	click(stt, "保存发件身份")
-	if !stt.HasText("请填写发件邮箱地址") || a.Locked.Peek() || len(keys) != 2 {
+	if !stt.HasText("请填写发件邮箱地址") || a.Locked.Peek() || keys.count() != 2 {
 		t.Fatal("missing sender address should block saving", stt.Texts())
 	}
 	fill(stt, "发件邮箱地址", "alias@example.org")
@@ -146,7 +174,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 		t.Fatal("saving identity should return to its account detail", stt.Texts())
 	}
 	cfg, err = st.Load()
-	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 || len(keys) != 3 || cfg.Identities[0].AccountID != cfg.Accounts[0].ID {
+	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 1 || keys.count() != 3 || cfg.Identities[0].AccountID != cfg.Accounts[0].ID {
 		t.Fatal("extra sender not attached", err)
 	}
 	if cfg.Identities[0].Email != "alias@example.org" {

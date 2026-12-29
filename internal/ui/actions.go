@@ -53,7 +53,7 @@ type Actions struct {
 	RetryArchive     func()
 	SaveAttachment   func(mc.Attachment)
 	CopyMIME         func(Key)
-	NewHTMLView      func(bool, mc.ImageProxySettings) (*mygo.WebView, error)
+	NewReaderView    func(mc.ImageProxySettings) (*mygo.WebView, error)
 	SetImageSender   func(string, string, bool)
 	GrantImages      func(Key)
 	SaveImageProxy   func(mc.ImageProxySettings, *ui.Signal[string])

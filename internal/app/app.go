@@ -24,6 +24,8 @@ type app struct {
 	disk             *mailcache.Cache
 	diskFailure      bool
 	imageWrites      sync.WaitGroup
+	warmCancel       context.CancelFunc
+	warmReads        sync.WaitGroup
 	copySerial       int
 	store            mc.Store
 	client           mc.Client
@@ -129,7 +131,7 @@ func (a *app) actions() view.Actions {
 		RetryArchive:     a.retryArchive,
 		SaveAttachment:   a.saveFile,
 		CopyMIME:         a.copyMIME,
-		NewHTMLView:      a.newHTMLView,
+		NewReaderView:    a.newReaderView,
 		SetImageSender:   a.setImageSender,
 		GrantImages:      a.grantImages,
 		SaveImageProxy:   a.saveImageProxy,
@@ -181,6 +183,7 @@ func (a *app) actions() view.Actions {
 func (a *app) view() { a.views.Root() }
 
 func (a *app) stop() {
+	a.stopWarming()
 	a.serial++
 	if a.cancel != nil {
 		a.cancel()

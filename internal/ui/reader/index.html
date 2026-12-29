@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: http: https:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="x-dns-prefetch-control" content="off">
+<style>
+:root {
+  color-scheme:light;
+  --paper:#fff; --ink:#202126; --muted:#636b79; --edge:#e2e5ea; --wash:#f3f5f9;
+  --accent:#225fbd; --tint:#e9f1ff; --warn:#765100; --notice:#fff4d9;
+  font:14px/1.5 system-ui,sans-serif;
+  background:var(--paper); color:var(--ink); scrollbar-gutter:stable;
+  overflow-anchor:none;
+}
+:root.dark {
+  color-scheme:dark;
+  --paper:#18181b; --ink:#f4f4f5; --muted:#afb5c0; --edge:#3a3a40; --wash:#25252b;
+  --accent:#9cc3ff; --tint:#223454; --warn:#ffdb88; --notice:#40341e;
+}
+* { box-sizing:border-box }
+/* Overlay scrollbars take no layout space even with scrollbar-gutter.
+   Keep 14px for the track plus 4px clearance, counting any native gutter. */
+body {
+  margin:0; padding:2px 0 16px 1px;
+  padding-right:max(4px, calc(18px + 100% - 100vw));
+  overflow-wrap:anywhere;
+}
+article { border:1px solid var(--edge); border-radius:12px; margin:0 0 10px; background:var(--paper) }
+article:only-child { border:0; margin:0 }
+article.selected:not(:only-child) { border-color:color-mix(in srgb,var(--accent) 48%,var(--edge)) }
+button,summary { font:inherit; color:var(--muted); cursor:pointer }
+button { border:0; padding:5px 10px; border-radius:6px; background:transparent }
+button:hover,summary:hover { background:var(--wash); color:var(--ink) }
+button:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+button:disabled { opacity:.55; cursor:default }
+header { display:flex; gap:10px; align-items:center; padding:12px }
+article:only-child header { padding-inline:1px }
+.avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; flex:none; font-weight:600; background:var(--tint); color:var(--accent) }
+.info { flex:1; min-width:0 }
+.row { display:flex; align-items:center; gap:6px }
+.cut { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 }
+strong { font-size:1.08rem }
+small,time,.sub,.details { color:var(--muted); font-size:.91rem }
+time { white-space:nowrap }
+.sub { min-height:26px }
+.sub button { padding:2px 5px }
+.toggle { padding:4px 8px; font-size:1.2rem }
+.unread strong::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; background:var(--accent); vertical-align:middle }
+.content { padding:0 14px 12px }
+article:only-child .content { padding:0 1px 8px }
+.details { background:var(--wash); padding:10px; border-radius:8px; margin-bottom:12px; user-select:text }
+.details div { display:grid; grid-template-columns:minmax(70px,22%) 1fr; gap:6px; margin:4px 0 }
+.details span + span { color:var(--ink) }
+.body { border-top:1px solid var(--edge); padding-top:14px }
+iframe { display:block; width:100%; border:none; height:1px; visibility:hidden }
+.plain { white-space:pre-wrap; font-size:1.1rem; line-height:1.6 }
+.plain div + div,.plain details { margin-top:8px }
+.plain summary { font-size:.92rem }
+.quote { border-left:2px solid #7893bb; padding-left:10px; color:var(--muted) }
+a { color:var(--accent) }
+.actions,.notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+.actions { margin-top:14px }
+.actions button:first-child { color:var(--accent); background:var(--tint) }
+.notice { margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
+.notice span { flex:1 1 auto }
+.notice button { color:inherit; font-weight:600 }
+.file { display:block; margin-top:8px; text-align:left; width:100%; background:var(--wash); padding:10px; color:var(--ink) }
+/* Keep later cards and actions out of the first paint until the target
+   has its initial layout. They still participate in scroll geometry. */
+article.waiting .actions,article.waiting .file,
+article.selected.waiting ~ article { visibility:hidden; opacity:0; pointer-events:none }
+.loading { color:var(--muted); min-height:5rem; animation:appear .1s .25s both }
+@keyframes appear { from {opacity:0} to {opacity:1} }
+@media(max-width:420px){.avatar,small{display:none}header{gap:3px;padding:9px}.content{padding-inline:9px}}
+</style>
+</head>
+<body><main id="conversation" aria-label="邮件会话"></main></body>
+</html>

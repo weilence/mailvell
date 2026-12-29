@@ -27,6 +27,7 @@ const maxDocument = 900 << 10
 type Document struct {
 	HTML   string
 	Remote bool
+	Quotes int
 	Links  map[string]string
 }
 
@@ -165,7 +166,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			}
 			attrs := n.Attr[:0]
 			for _, a := range n.Attr {
-				if a.Namespace != "" || strings.HasPrefix(a.Key, "on") {
+				if a.Namespace != "" || strings.HasPrefix(a.Key, "on") || strings.HasPrefix(a.Key, "data-mailvell-") {
 					continue
 				}
 				if useDark && (a.Key == "bgcolor" || a.Key == "style") {
@@ -181,6 +182,17 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 				switch a.Key {
 				case "target", "ping", "download", "referrerpolicy", "attributionsrc", "srcdoc", "action", "formaction", "autofocus", "contenteditable", "manifest", "nonce", "is", "poster", "lowsrc", "dynsrc":
 					continue
+				case "class":
+					var kept []string
+					for _, name := range strings.Fields(a.Val) {
+						if !strings.HasPrefix(strings.ToLower(name), "mailvell-") {
+							kept = append(kept, name)
+						}
+					}
+					if len(kept) == 0 {
+						continue
+					}
+					a.Val = strings.Join(kept, " ")
 				case "style":
 					a.Val = css(a.Val)
 				case "href":
@@ -195,7 +207,12 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 						continue
 					}
 					lower := strings.ToLower(a.Val)
-					d.Remote = d.Remote || strings.Contains(lower, "https://") || strings.Contains(lower, "http://")
+					if strings.Contains(lower, "https://") || strings.Contains(lower, "http://") {
+						d.Remote = true
+						if allow {
+							a.Key = "data-mailvell-srcset"
+						}
+					}
 				case "src", "background":
 					if a.Key == "src" && tag != "img" {
 						continue
@@ -214,6 +231,11 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 							continue
 						}
 						a.Val = u
+						// The reader restores only these sanitized image attributes after
+						// first layout. Sender-supplied data-mailvell-* attributes are stripped.
+						if allow {
+							a.Key = "data-mailvell-" + a.Key
+						}
 						d.Remote = true
 					}
 				}
@@ -231,6 +253,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	if head == nil {
 		return Document{}, errors.New("missing HTML head")
 	}
+	folded := foldQuotes(root)
 	theme := "color-scheme:light;background:#ffffff;color:#18181b"
 	if useDark {
 		theme = "color-scheme:dark;background:#18181b;color:#f4f4f5"
@@ -247,6 +270,10 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	first := head.FirstChild
 	for _, node := range nodes {
 		head.InsertBefore(node, first)
+	}
+	if folded > 0 {
+		d.Quotes = folded
+		appendQuoteStyle(head)
 	}
 	var b strings.Builder
 	b.WriteString("<!doctype html>")

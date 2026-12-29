@@ -139,23 +139,33 @@ func (c *Cache) GrantImages(ctx context.Context, a mc.Account, folder string, s 
 }
 
 func (c *Cache) Body(ctx context.Context, a mc.Account, folder string, s mc.Summary) ([]byte, error) {
-	raw, _, err := c.body(ctx, a, folder, s)
-	return raw, err
-}
-
-func (c *Cache) body(ctx context.Context, a mc.Account, folder string, s mc.Summary) ([]byte, bool, error) {
 	c.files.Lock()
 	defer c.files.Unlock()
-	var hash string
+	k, _, err := c.bodyRef(ctx, a, folder, s)
+	if err != nil {
+		return nil, err
+	}
+	return c.loadObject(ctx, k.hash)
+}
+
+func (c *Cache) bodyRef(ctx context.Context, a mc.Account, folder string, s mc.Summary) (decodedKey, bool, error) {
+	k := decodedKey{scope: Scope(a), folder: folder, validity: s.Validity, uid: uint32(s.UID)}
 	var allowed bool
 	err := c.db.QueryRowContext(ctx, `SELECT m.hash, g.uid IS NOT NULL FROM messages m LEFT JOIN image_grants g USING(scope,folder,validity,uid)
- WHERE m.scope=? AND m.folder=? AND m.validity=? AND m.uid=? AND m.hash IS NOT NULL`, Scope(a), folder, s.Validity, s.UID).Scan(&hash, &allowed)
-	if err != nil {
-		return nil, false, err
-	}
+ WHERE m.scope=? AND m.folder=? AND m.validity=? AND m.uid=? AND m.hash IS NOT NULL`, k.scope, folder, s.Validity, s.UID).Scan(&k.hash, &allowed)
+	return k, allowed, err
+}
+
+func (c *Cache) touch(ctx context.Context, hash string) {
+	_, _ = c.db.ExecContext(ctx, "UPDATE objects SET touched=? WHERE hash=?", time.Now().UnixNano(), hash)
+}
+
+// The caller holds files across the index lookup and object read so Trim
+// cannot unlink a foreground read between those two steps.
+func (c *Cache) loadObject(ctx context.Context, hash string) ([]byte, error) {
 	path, err := c.path(hash)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	raw, err := readObject(path)
 	if err != nil || digest(raw) != hash {
@@ -167,13 +177,14 @@ func (c *Cache) body(ctx context.Context, a mc.Account, folder string, s mc.Summ
 				_ = os.Remove(path)
 			}
 		}
-		return nil, false, err
+		return nil, err
 	}
-	_, _ = c.db.ExecContext(ctx, "UPDATE objects SET touched=? WHERE hash=?", time.Now().UnixNano(), hash)
-	return raw, allowed, nil
+	c.touch(ctx, hash)
+	return raw, nil
 }
 
-func readObject(path string) ([]byte, error) {
+func readObject(path string) ([]byte, error) { return readObjectLimit(path, mc.MaxMessageSize) }
+func readObjectLimit(path string, limit int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -184,8 +195,8 @@ func readObject(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer dec.Close()
-	b, err := io.ReadAll(io.LimitReader(dec, mc.MaxMessageSize+1))
-	if len(b) > mc.MaxMessageSize {
+	b, err := io.ReadAll(io.LimitReader(dec, int64(limit)+1))
+	if len(b) > limit {
 		return nil, errors.New("oversize cached message")
 	}
 	return b, err
@@ -327,14 +338,4 @@ func (c *Cache) trim(ctx context.Context) error {
 		}
 	}
 	return errors.Join(failures...)
-}
-func (c *Cache) Message(ctx context.Context, a mc.Account, folder string, s mc.Summary) (mc.Message, error) {
-	raw, allowed, err := c.body(ctx, a, folder, s)
-	if err != nil {
-		return mc.Message{}, err
-	}
-	s.Cached = true
-	msg, err := mc.DecodeMessage(s, raw)
-	msg.RemoteImagesAllowed = allowed
-	return msg, err
 }

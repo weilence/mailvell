@@ -1,177 +1,320 @@
 package ui
 
 import (
+	"bytes"
 	"context"
-	"math"
+	_ "embed"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/weilence/mailvell/internal/mailcore"
+	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/mailhtml"
 )
 
-func (v *View) htmlPreview(k Key, m *mailcore.Message, images *ui.Signal[bool]) {
-	host := ui.Current()
-	// Keep the last layout while the replacement WebView loads its own
-	// document and images under the new permission policy.
-	initial := v.imageHeights[k]
-	if initial == 0 {
-		initial = 160
-	}
-	height := ui.NewSignal(initial)
-	ui.OnCleanup(func() {
-		if images.Peek() || m.RemoteImagesAllowed {
-			v.imageHeights[k] = height.Peek()
-		}
-	})
-	type options struct {
-		allow, dark bool
-		proxy       mailcore.ImageProxySettings
-	}
-	ui.DynamicOn(func() options {
-		cfg := v.state.Config.Get()
-		return options{m.RemoteImagesAllowed || images.Get() || cfg.AllowsRemoteImages(k.Box, m.Summary.From), host.Theme().Dark, cfg.EffectiveImageProxy()}
-	}, func(o options) {
-		invalidProxy := o.allow && o.proxy.Validate() != nil
-		allow := o.allow && !invalidProxy
-		doc, err := mailhtml.Render(m.HTML, m.InlineImages, allow, o.dark)
-		if err == nil && v.actions.NewHTMLView != nil {
-			if doc.Remote {
-				if invalidProxy {
-					ui.Text("图片代理配置不受支持，请在网络与代理中重新设置。").Style(v.muted())
-				} else if !allow {
-					v.remotePicturesNotice(k, m.Summary.From, func() {
-						if v.actions.GrantImages != nil {
-							v.actions.GrantImages(k)
-						}
-						images.Set(true)
-					})
-				}
-			}
-			web, err := v.actions.NewHTMLView(allow, o.proxy)
-			if err == nil && web != nil {
-				v.mountHTML(web, doc, m, o.dark, height)
-				return
-			}
-		}
-		ui.Text("HTML 预览不可用，显示纯文本").Style(v.muted())
-		v.plainBody(m.Body)
-	})
+//go:embed reader/index.html
+var readerHTML string
+
+//go:embed reader/reader.js
+var readerJS string
+
+// Snapshots contain immutable references. Only the wire types below are
+// serialized. In particular, raw MIME and attachment bytes never cross.
+type readerSnapshot struct {
+	Thread          int
+	Selected, Focus int
+	Dark, Locked    bool
+	Scale           float32
+	Items           []readerItem
+}
+type readerItem struct {
+	ID                                 int
+	Row                                mc.Summary
+	Open, Allow, Invalid, Retry, Plain bool
+	Message                            *mc.Message
+}
+type wireCard struct {
+	ID                                        int
+	Open, Retry, Unread                       bool
+	Name, Address, Initial, Date, Preview, To string
+	Details                                   [][2]string
+	Body                                      *wireBody `json:",omitempty"`
+}
+type wireBody struct {
+	HTML                  string
+	Plain                 []wireBlock
+	Notice                string
+	Sender, List, CanLoad bool
+	Files                 []string
+}
+type wireBlock struct {
+	Depth int
+	Runs  []wireRun
+}
+type wireRun struct {
+	Text string
+	Link int // one-based, zero means ordinary text
 }
 
-func (v *View) mountHTML(web *mygo.WebView, doc mailhtml.Document, m *mailcore.Message, dark bool, height *ui.Signal[float32]) {
+func renderBody(item readerItem, dark bool) (*wireBody, []string) {
+	m := item.Message
+	body := &wireBody{List: item.Row.Headers.ListPostAddress() != ""}
+	for _, file := range m.Attachments {
+		body.Files = append(body.Files, file.Name+" · "+attachmentSize(len(file.Data)))
+	}
+	if item.Plain {
+		body.Notice = "HTML 预览不可用，显示纯文本"
+	} else if m.HTML != "" {
+		doc, err := mailhtml.Render(m.HTML, m.InlineImages, item.Allow, dark)
+		if err == nil {
+			body.HTML = doc.HTML
+			if doc.Remote && !item.Allow {
+				body.Notice = "远程图片未加载"
+				body.CanLoad = !item.Invalid
+				body.Sender = mc.ImageSenderAddress(item.Row.From) != ""
+				if item.Invalid {
+					body.Notice = "图片代理配置不受支持，请在网络与代理中重新设置。"
+					body.Sender = false
+				}
+			}
+			links := make([]string, len(doc.Links))
+			for i := range links {
+				links[i] = doc.Links["https://mailvell-preview.invalid/link/"+strconv.Itoa(i)]
+			}
+			return body, links
+		}
+		body.Notice = "HTML 预览不可用，显示纯文本"
+	}
+	var links []string
+	budget := 512
+	for _, block := range plainBlocks(m.Body) {
+		b := wireBlock{Depth: block.depth}
+		splitPlainRuns(block.text, &budget, func(text, url string) {
+			run := wireRun{Text: text}
+			if url != "" {
+				links = append(links, url)
+				run.Link = len(links)
+			}
+			b.Runs = append(b.Runs, run)
+		})
+		body.Plain = append(body.Plain, b)
+	}
+	return body, links
+}
+
+// Order is sent only on structural changes. Cards holds replacements for
+// changed rows only. An omitted Body preserves the existing iframe.
+type readerPatch struct {
+	Selected, Focus int
+	Dark, Locked    bool
+	Scale           float32
+	Order           []int
+	Cards           []wireCard
+}
+
+type readerVersion struct {
+	order           []int
+	items           map[int]readerItem
+	dark, locked    bool
+	scale           float32
+	selected, focus int
+}
+
+func sameReaderBody(a, b readerItem) bool {
+	if a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From || a.Row.Headers.ListPost != b.Row.Headers.ListPost {
+		return false
+	}
+	if a.Message == b.Message {
+		return true
+	}
+	// Selected and thread reads can deliver different copies of the same MIME.
+	x, y := a.Message, b.Message
+	if x == nil || y == nil {
+		return false
+	}
+	return x.HTML == y.HTML && x.Body == y.Body &&
+		maps.EqualFunc(x.InlineImages, y.InlineImages, bytes.Equal) &&
+		slices.EqualFunc(x.Attachments, y.Attachments, func(left, right mc.Attachment) bool {
+			// The page receives only names and sizes. Saving uses the current Go object.
+			return left.Name == right.Name && len(left.Data) == len(right.Data)
+		})
+}
+
+func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion, map[int][]string) {
+	if prev == nil {
+		prev = &readerVersion{}
+	}
+	p := readerPatch{Selected: s.Selected, Focus: s.Focus, Dark: s.Dark, Locked: s.Locked, Scale: s.Scale}
+	version := &readerVersion{
+		dark: s.Dark, locked: s.Locked, scale: s.Scale, selected: s.Selected, focus: s.Focus,
+		order: make([]int, 0, len(s.Items)), items: make(map[int]readerItem, len(s.Items)),
+	}
+	links := make(map[int][]string)
+	for _, item := range s.Items {
+		version.order = append(version.order, item.ID)
+		version.items[item.ID] = item
+		old, exists := prev.items[item.ID]
+		bodyChanged := !exists || !sameReaderBody(old, item) || prev.dark != s.Dark
+		if !bodyChanged && old.Row == item.Row && old.Open == item.Open && old.Retry == item.Retry {
+			continue
+		}
+		r := item.Row
+		name, address := mc.AddressParts(r.From)
+		if name == "" {
+			name = "未知发件人"
+		}
+		w := wireCard{
+			ID: item.ID, Open: item.Open, Retry: item.Retry, Unread: !r.Seen,
+			Name: name, Address: address, Initial: avatarInitial(name),
+			Date: r.Date.Local().Format("2006-01-02 15:04"), Preview: r.Preview,
+			To: "收件人  " + mc.AddressDisplay(r.To, true),
+		}
+		if r.To == "" && r.Cc != "" {
+			w.To = "抄送  " + mc.AddressDisplay(r.Cc, true)
+		}
+		if w.Preview == "" {
+			w.Preview = title(r.Subject)
+		}
+		for _, f := range headerFields(r) {
+			w.Details = append(w.Details, [2]string{f.label, f.value})
+		}
+		if item.Open && item.Message != nil && bodyChanged {
+			w.Body, links[item.ID] = renderBody(item, s.Dark)
+		}
+		p.Cards = append(p.Cards, w)
+	}
+	if !slices.Equal(prev.order, version.order) {
+		p.Order = version.order
+	}
+	return p, version, links
+}
+
+func (p readerPatch) unchanged(prev *readerVersion) bool {
+	return prev != nil && p.Order == nil && len(p.Cards) == 0 && p.Selected == prev.selected && p.Focus == prev.focus && p.Dark == prev.dark && p.Scale == prev.scale && p.Locked == prev.locked
+}
+
+// Publish headers immediately. Only complete snapshots can supersede a
+// queued update. Deltas are computed against the last delivered snapshot.
+func queueReaderUpdate(updates chan readerSnapshot, next readerSnapshot) {
+	select {
+	case <-updates:
+	default:
+	}
+	updates <- next
+}
+
+func (c *conversation) mount(web *mygo.WebView, fail func()) {
 	host := ui.Current()
+	c.openURL = host.OpenURL
 	life, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(func() { cancel(); web.Destroy() })
 	page := web.Page()
-	failed := ui.NewSignal(false)
-	ready := false
-	generation := 0
-
-	measured := false
-	measure := func() {
-		if !ready || life.Err() != nil {
-			return
+	// Keep the native surface composited across selections. Disable commands
+	// until the new thread replaces the old DOM in one browser task.
+	active := ui.NewSignal(false)
+	thread := 0
+	inactive := func() bool { return !active.Get() }
+	ui.WebView(web).Label("邮件会话").Style(wide, grow).IgnoreInput(inactive).AccessHidden(inactive)
+	ui.OnCleanup(page.OnConsoleMessage(func(m mygo.ConsoleMessage) {
+		if strings.HasPrefix(m.Text, "mailvell:") {
+			host.Post(func() {
+				if life.Err() == nil && active.Peek() {
+					c.command(m.Text)
+				}
+			})
 		}
-		generation++
-		seq := generation
-		go func() {
-			// Let the native web view catch up with the new layout first.
+	}))
+	ui.OnCleanup(page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		if e.UserInitiated || !(mailhtml.PreviewNavigation(e.URL, readerHTML) || e.URL == "about:srcdoc") {
+			e.PreventDefault()
+		}
+	}))
+	fallback := func() {
+		host.Post(func() {
+			if life.Err() == nil {
+				fail()
+			}
+		})
+	}
+	ui.OnCleanup(page.OnRenderProcessGone(func(string) { fallback() }))
+	// Coalesce snapshots while the browser is busy. A single writer keeps all
+	// incremental patches in order, even across rapid keyboard navigation.
+	updates := make(chan readerSnapshot, 1)
+	c.send = func(s readerSnapshot) {
+		if thread != s.Thread {
+			thread = s.Thread
+			active.Set(false)
+		}
+		queueReaderUpdate(updates, s)
+	}
+	loaded := make(chan struct{}, 1)
+	ui.OnCleanup(page.OnDidFinishLoad(func() {
+		select {
+		case loaded <- struct{}{}:
+		default:
+		}
+	}))
+	page.LoadHTML(readerHTML, "")
+	go func() {
+		timeout := time.NewTimer(8 * time.Second)
+		defer timeout.Stop()
+		eval := func(script string) bool {
+			ctx, stop := context.WithTimeout(life, 8*time.Second)
+			defer stop()
+			result, err := page.EvalContext(ctx, script)
+			return err == nil && result == true
+		}
+		for {
 			select {
 			case <-life.Done():
 				return
-			case <-time.After(80 * time.Millisecond):
-			}
-			ctx, stop := context.WithTimeout(life, 5*time.Second)
-			defer stop()
-			// This constant is our own layout measurement, not sender code.
-			value, e := page.EvalContext(ctx, "Math.max(document.body.getBoundingClientRect().height,document.body.scrollHeight)")
-			h, ok := value.(float64)
-			if e != nil || !ok || math.IsNaN(h) || math.IsInf(h, 0) || h <= 0 || h > 100000 {
+			case <-timeout.C:
+				fallback()
 				return
-			}
-			host.Post(func() {
-				if life.Err() == nil && seq == generation {
-					measured = true
-					failed.Set(false)
-					height.Set(float32(math.Ceil(h)) + 2)
+			case <-loaded:
+				// The initial about:blank can finish before LoadHTML.
+				if eval(readerJS) {
+					goto ready
 				}
-			})
-		}()
-	}
-	page.OnDidFinishLoad(func() {
-		host.Post(func() {
-			if life.Err() == nil {
-				ready = true
-				measure()
 			}
-		})
-	})
-	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-		if dest := doc.Navigation(e); dest != "" {
-			host.Post(func() {
-				if life.Err() == nil {
-					host.OpenURL(dest)
+		}
+	ready:
+		var previous *readerVersion
+		for {
+			select {
+			case <-life.Done():
+				return
+			case next := <-updates:
+				patch, versions, links := next.patch(previous)
+				if patch.unchanged(previous) {
+					continue
 				}
-			})
-		}
-	})
-	ui.Show(failed.Get, func() {
-		ui.Text("HTML 预览加载失败，显示纯文本").Style(v.muted())
-		v.plainBody(m.Body)
-	}, func() {
-		el := ui.WebView(web).Label("HTML 邮件正文").Style(wide, s.Height(height.Get))
-		size := el.Size()
-		ui.Watch(func() float32 { return size.Get().Width }, func(w, prev float32) {
-			if w > 0 && w != prev {
-				measure()
+				data, err := json.Marshal(patch)
+				if err != nil || !eval("window.renderConversation("+string(data)+")") {
+					fallback()
+					return
+				}
+				host.Post(func() {
+					if life.Err() != nil || thread != next.Thread {
+						return
+					}
+					active.Set(next.Thread != 0)
+					for id := range c.links {
+						if versions.items[id].Message == nil {
+							delete(c.links, id)
+						}
+					}
+					for id, urls := range links {
+						c.links[id] = urls
+					}
+				})
+				previous = versions
 			}
-		})
-	})
-	if dark {
-		_ = web.SetBackgroundColor("#18181b")
-	} else {
-		_ = web.SetBackgroundColor("#ffffff")
-	}
-	page.LoadHTML(doc.HTML, "")
-	go func() {
-		select {
-		case <-life.Done():
-			return
-		case <-time.After(8 * time.Second):
 		}
-		host.Post(func() {
-			if life.Err() == nil && !measured {
-				failed.Set(true)
-			}
-		})
 	}()
-}
-
-// The privacy notice is a full-width banner between the message metadata and
-// the HTML body. It vanishes when the user permits network images.
-func (v *View) remotePicturesNotice(k Key, from string, load func()) {
-	foreground := s.TextColor(s.LightDark(s.Hex("#674500"), s.Hex("#F6D891")))
-	background := s.Background(s.LightDark(s.Hex("#FFF3D4"), s.Hex("#40341E")))
-	border := s.BorderColor(s.LightDark(s.Hex("#E9D3A0"), s.Hex("#67532D")))
-	actionStyle := s.Of(flat, foreground, v.font(13), s.FontWeight(s.Bold), s.Height(30), s.PaddingX(8),
-		s.Hover(s.Background(s.LightDark(s.Hex("#F4E3B8"), s.Hex("#594727")))))
-
-	ui.Row().Label("远程图片提示").Style(wide, s.Align(s.Center), s.Wrap(true), s.Gap(6), s.Padding(8, 10), s.Radius(8), s.BorderWidth(1), border, background).Children(func() {
-		ui.Icon(glyph("M12 3 L20 6 V12 C20 17 16 20 12 22 C8 20 4 17 4 12 V6 Z M12 8 V13 M12 16 h.01")).Style(foreground, s.FontSize(18))
-		ui.Text("远程图片未加载").
-			Style(foreground, v.font(13), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(120))
-		ui.Button("加载图片").Style(actionStyle).
-			Tooltip("记住这封邮件的图片授权，直到正文缓存被清除。每次打开时图片服务器都可能获知你的 IP 地址和阅读行为。").
-			OnClick(load)
-		if v.actions.SetImageSender != nil && mailcore.ImageSenderAddress(from) != "" {
-
-			ui.Button("始终允许此发件人").Style(actionStyle).
-				Disabled(v.state.Locked).
-				Tooltip("对 " + mailcore.ImageSenderAddress(from) + " 保存远程图片例外；发件地址可能被冒用。可在邮件隐私设置中移除。").
-				OnClick(func() { v.actions.SetImageSender(k.Box, from, true) })
-		}
-	})
 }
