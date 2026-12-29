@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -98,5 +99,23 @@ func BenchmarkReaderPatch(b *testing.B) {
 			}
 			b.ReportMetric(float64(size), "wire-B/op")
 		})
+	}
+}
+
+func TestReaderSwapScope(t *testing.T) {
+	s := syntheticReader(1)
+	s.scope = Key{Box: "test-account", Folder: "private-folder", Validity: 3}
+	_, prev, _ := s.patch(nil)
+	for _, scope := range []Key{s.scope, {Box: "second-account", Folder: s.scope.Folder, Validity: 3}, {Box: s.scope.Box, Folder: "other-folder", Validity: 3}, {Box: s.scope.Box, Folder: s.scope.Folder, Validity: 4}} {
+		next := s
+		next.scope = scope
+		patch, _, _ := next.patch(prev)
+		if patch.Reset != (scope != s.scope) {
+			t.Fatal("incorrect mailbox boundary")
+		}
+		data, err := json.Marshal(patch)
+		if err != nil || strings.Contains(string(data), scope.Box) || strings.Contains(string(data), scope.Folder) {
+			t.Fatal("mailbox identity crossed the bridge", err)
+		}
 	}
 }

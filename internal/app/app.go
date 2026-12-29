@@ -19,6 +19,8 @@ import (
 
 type app struct {
 	*view.State
+	sessions  *sessionStore
+	resumeKey key
 
 	directories      map[string][]mc.Folder
 	disk             *mailcache.Cache
@@ -145,6 +147,7 @@ func (a *app) actions() view.Actions {
 		SelectionChanged: a.selectionChanged,
 		Read:             a.read,
 		LoadThread:       a.loadThread,
+		LoadCachedThread: a.loadCachedThread,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
@@ -308,21 +311,35 @@ func (a *app) postAcrossWindows(primary *ui.Context, fn func()) {
 func (a *app) start() {
 	a.view()
 	c := ui.Current()
+	a.watchSession()
 	id := a.serial
-	c.Post(func() {
-		if a.serial == id {
+	restoring := a.Restoring.Peek()
+	finish := func() {
+		if a.serial == id || restoring {
 			a.loadQueueState()
 			if a.syncs != nil {
 				a.syncs.StartAll()
 			}
 			b := *a.Box.Peek()
 			if b.Account.ID != "" {
-				a.openNow(b.Account, b.Folder)
+				if restoring {
+					if a.syncs != nil {
+						a.syncs.SetSelected(b.Account.ID, b.Folder)
+					}
+					a.requestFolderSync(b.Account, b.Folder, false)
+				} else {
+					a.openNow(b.Account, b.Folder)
+				}
 			}
 		}
 		a.kickQueue()
 		a.restoreDrafts(c)
-	})
+	}
+	if restoring {
+		a.restoreReading(c, finish)
+	} else {
+		c.Post(finish)
+	}
 }
 
 func (a *app) draftDebounce() time.Duration {

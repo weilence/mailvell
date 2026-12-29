@@ -48,6 +48,8 @@ func Run() {
 		}
 		a.syncArchivePending()
 	}
+	a.prepareSession()
+	defer a.sessions.close()
 	mygo.App.WhenReady(func() {
 		a.installMenu()
 		a.openMainWindow()

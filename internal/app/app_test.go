@@ -194,7 +194,7 @@ func TestMailbox(t *testing.T) {
 	}
 	tt.CloseMenu()
 	tt.Resize(1280, 820)
-	if !tt.HasText("全部回复") || tt.HasText("更多") {
+	if !tt.HasText("全部回复") || tt.HasText("More") {
 		t.Fatal(tt.Texts())
 	}
 	capture(t, tt, "wide")
@@ -203,14 +203,11 @@ func TestMailbox(t *testing.T) {
 	a.ListWidth.Set(580)
 	tt.Frame()
 	tt.Frame()
-	if rect, ok := tt.Find("更多"); !ok || rect.X+rect.W > 1080 || rect.W < 32 {
-		t.Fatal("toolbar overflow", rect)
+	if rect, ok := tt.Find("回复"); !ok || rect.X+rect.W > 1080 {
+		t.Fatal("reply outside compact pane", rect)
 	}
 	capture(t, tt, "compact")
-	click("更多")
-	if err := tt.ChooseMenuItem("全部回复"); err != nil {
-		t.Fatal(err)
-	}
+	click("全部回复")
 	replyWin := h.last()
 	if replyWin.spec.title != "全部回复" || replyWin.spec.modal || replyWin.spec.frameless != customTitleBar {
 		t.Fatalf("reply window options: title=%q modal=%v frameless=%v", replyWin.spec.title, replyWin.spec.modal, replyWin.spec.frameless)

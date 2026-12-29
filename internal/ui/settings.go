@@ -42,7 +42,7 @@ func (v *View) settingsCategories() {
 	item := s.Of(flat, wide, s.Justify(s.Start), s.Height(48), s.PaddingX(10))
 	ui.Column().Style(s.Width(232), s.Height(s.Fill), s.Padding(10), s.Gap(4), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 		ui.Dynamic(func() {
-			el := ui.Button("").Label("阅读与外观").Tooltip("列表密度、字号与主题").Style(item).Disabled(v.state.Locked).OnClick(func() {
+			el := ui.Button("").Label("阅读与外观").Tooltip("启动时的行为、列表密度、字号与主题").Style(item).Disabled(v.state.Locked).OnClick(func() {
 				v.state.PrefsOpen.Set(true)
 				v.state.StorageOpen.Set(false)
 				v.state.SyncOpen.Set(false)
@@ -149,6 +149,9 @@ func (v *View) preferenceSettings() {
 				control()
 			})
 		}
+		row("启动时", func() {
+			ui.Select(v.state.Startup, []string{ResumeReading, OpenInbox, ResumeFolder}).Label("启动时").Style(grow)
+		})
 		row("列表密度", func() {
 			ui.SelectNamed(v.state.Density, []string{DensityComfortable, DensityCompact}, func(val string) string {
 				if val == DensityCompact {

@@ -11,7 +11,7 @@ import (
 type layoutState struct {
 	Sidebar, List       float32
 	Density, Appearance string
-	TextSize            string
+	TextSize, Startup   string
 }
 
 func (a *app) layoutPath() string {
@@ -38,6 +38,9 @@ func (a *app) loadLayout() {
 	if view.ValidAppearance(state.Appearance) {
 		a.Appearance.Set(state.Appearance)
 	}
+	if view.ValidStartup(state.Startup) {
+		a.Startup.Set(state.Startup)
+	}
 	if view.ValidTextSize(state.TextSize) {
 		a.TextSize.Set(state.TextSize)
 	}
@@ -48,7 +51,7 @@ func (a *app) saveLayout() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(layoutState{a.SideWidth.Peek(), a.ListWidth.Peek(), a.Density.Peek(), a.Appearance.Peek(), a.TextSize.Peek()})
+	data, err := json.Marshal(layoutState{a.SideWidth.Peek(), a.ListWidth.Peek(), a.Density.Peek(), a.Appearance.Peek(), a.TextSize.Peek(), a.Startup.Peek()})
 	if err != nil {
 		return err
 	}

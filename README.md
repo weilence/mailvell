@@ -8,6 +8,7 @@ Mailvell is a native desktop email client built with Go and MyGo. It lets you ma
 
 ## What works today
 
+- Resume reading from the local cache after a restart. You can also start in the inbox or reopen the last folder without displaying a message. Startup preferences live in `layout.json` and reading positions in `session.json` next to the account configuration. Existing accounts need no changes.
 - Sync mail over IMAP and send via SMTP. Each account can have extra sender identities with their own SMTP settings and credentials, all sharing one inbox.
 - Group replies into email threads using standard headers, read each thread continuously in the reading pane, reply to mailing lists, and search cached messages in the current folder. Mark messages as read or unread, move them, or archive them offline. Mailvell syncs those changes when you reconnect.
 - Compose, reply, and forward with attachments. Unsent drafts are saved locally and reopen on startup.

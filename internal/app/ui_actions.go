@@ -19,6 +19,13 @@ import (
 // browsing or changing the selection.
 func (a *app) selectionChanged(k, prev key) {
 	a.syncPicked(k)
+	if a.resumeKey.UID != 0 {
+		restored := a.resumeKey
+		a.resumeKey = key{}
+		if restored == k {
+			return
+		}
+	}
 	if k != prev && a.ReaderScroll != nil {
 		a.ReaderScroll.ScrollTo(0, 0)
 	}

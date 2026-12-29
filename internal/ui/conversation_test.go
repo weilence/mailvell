@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +91,7 @@ func TestConversationReader(t *testing.T) {
 	action("save", 0)
 	action("link", 0)
 	action("respond", 1)
-	if saved != "file" || opened != "https://example.org/read" || respond != k {
+	if saved != "file" || opened != "https://example.org/read" || respond.UID != 0 {
 		t.Fatal("wrong command target")
 	}
 	state.Chosen.Set(box.Key(single))
@@ -117,7 +118,7 @@ func TestConversationReader(t *testing.T) {
 func TestConversationHeaderTargetsSelection(t *testing.T) {
 	ac := mc.Account{ID: "one"}
 	first := mc.Summary{UID: 1, Validity: 5, Subject: "First", MessageID: "a", Seen: true}
-	reply := mc.Summary{UID: 2, Validity: 5, Subject: "Reply", Parent: "a"}
+	reply := mc.Summary{UID: 2, Validity: 5, Subject: "Reply", Parent: "a", Headers: mc.MessageHeaders{ListPost: "<mailto:team@example.org>"}}
 	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first}}
 	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
 	state.Chosen.Set(box.Key(reply))
@@ -134,7 +135,7 @@ func TestConversationHeaderTargetsSelection(t *testing.T) {
 		pane := ui.Column().Style(full)
 		pane.Children(func() {
 			rows := v.conversationRows(v.threadGroups())
-			v.conversationHeader(pane.Size(), rows, c)
+			v.conversationHeader(rows, c)
 			c.watch(rows, ui.NewSignal[*Key](nil))
 		})
 	}, 480, 520)
@@ -145,14 +146,30 @@ func TestConversationHeaderTargetsSelection(t *testing.T) {
 			t.Fatal(label, err, tt.Texts())
 		}
 	}
+	expand, ok := tt.Find("全部展开")
+	collapse, found := tt.Find("全部收起")
+	replyButton, hasReply := tt.Find("回复")
+	mark, hasMark := tt.Find("标为已读")
+	list, hasList := tt.Find("回复至邮件列表")
+	if !ok || !found || !hasReply || !hasMark || !hasList || replyButton.X >= mark.X || mark.X >= expand.X || expand.X >= collapse.X || collapse.X >= list.X {
+		t.Fatal("thread actions must follow message actions", tt.Texts())
+	}
 	click("回复")
+	before := last.Focus
 	click("全部收起")
+	if last.Focus == before || last.Selected != last.Items[1].ID {
+		t.Fatal("collapse did not retarget the selected header")
+	}
+	tt.Resize(920, 520)
 	if replied != box.Key(reply) || last.Items[1].Open {
 		t.Fatal("incorrect initial action")
 	}
 	state.Chosen.Set(box.Key(first))
 	state.Message.Set(&mc.Message{Summary: first})
 	tt.Frame()
+	if tt.HasText("回复至邮件列表") {
+		t.Fatal("list action remained after switching messages")
+	}
 	click("归档邮件")
 	click("回复")
 	if replied != box.Key(first) || moved != replied || !last.Items[0].Open {
@@ -183,5 +200,313 @@ func TestConversationPermissionIdentity(t *testing.T) {
 			t.Fatal("grant crossed identities", other)
 		}
 		c.cancel()
+	}
+}
+
+func TestReaderToolbarOverflow(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	r := mc.Summary{UID: 1, Validity: 1, Seen: true}
+	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{r}, Folders: []mc.Folder{{Name: "INBOX", Selectable: true}, {Name: "Project", Selectable: true}}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, b)
+	state.Chosen.Set(b.Key(r))
+	state.Message.Set(&mc.Message{Summary: r})
+	var mode, folder string
+	v := NewView(state, Actions{
+		Respond:  func(_ Key, _ *mc.Message, action string) { mode = action },
+		Move:     func(_ Key, dest, _ string) { folder = dest },
+		CopyMIME: func(Key) {},
+	})
+	tt := ui.NewTester(func() {
+		ui.Column().Style(full).Children(func() { v.conversationToolbar(func() []Row { return []Row{{Key: b.Key(r), Summary: r}} }, nil, nil) })
+	}, 900, 300)
+	defer tt.Close()
+	tt.SetSystemMenus(true)
+	labels := []string{"回复", "全部回复", "转发", "归档邮件", "移至废纸篓", "移动到", "标为未读", "复制原始 MIME"}
+	previous := len(labels)
+	for width := 900; width >= 80; width -= 10 {
+		tt.Resize(float32(width), 300)
+		count := 0
+		var right float32
+		first, _ := tt.Find("回复")
+		for i, label := range labels {
+			if rect, ok := tt.Find(label); ok {
+				if rect.W != first.W || rect.H != first.H || rect.Y != first.Y {
+					t.Fatal("inconsistent icon button bounds", label, rect, first)
+				}
+				if i != count || rect.X < right || rect.X+rect.W > float32(width)+1 {
+					t.Fatal(width, label, rect, tt.Texts())
+				}
+				right = rect.X + rect.W
+				count++
+			}
+		}
+		if count > previous || previous-count > 1 {
+			t.Fatal("unexpected overflow step", width, previous, count)
+		}
+		previous = count
+		more, ok := tt.Find("More")
+		if ok != (count < len(labels)) {
+			t.Fatal("overflow visibility", width, count, tt.Texts())
+		}
+		if !ok {
+			continue
+		}
+		if more.X < right || more.X+more.W > float32(width)+1 {
+			t.Fatal("menu outside toolbar", width, more)
+		}
+		if err := tt.Click("More"); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(tt.Menu(), labels[count:]) {
+			t.Fatal(width, tt.Menu(), labels[count:])
+		}
+		tt.CloseMenu()
+	}
+	if err := tt.Click("More"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("全部回复"); err != nil || mode != "全部回复" {
+		t.Fatal(err, mode)
+	}
+	if err := tt.Click("More"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("移动到", "Project"); err != nil || folder != "Project" {
+		t.Fatal(err, folder)
+	}
+	tt.Resize(900, 300)
+	if tt.HasText("More") || !tt.HasText("复制原始 MIME") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestSingleMessageHeaderPosition(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	short := mc.Summary{UID: 1, Validity: 1, Subject: "Hello", Seen: true}
+	long := mc.Summary{UID: 2, Validity: 1, Subject: strings.Repeat("很长的邮件标题 ", 14)}
+	b := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{short, long}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, b)
+	state.Chosen.Set(b.Key(short))
+	v := NewView(state, Actions{})
+	c := newConversation(v)
+	var latest int
+	c.send = func(s readerSnapshot) { latest = s.Thread }
+	tt := ui.NewTester(func() {
+		ui.Column().Style(full).Children(func() {
+			rows := v.conversationRows(v.threadGroups())
+			v.conversationHeader(rows, c)
+			c.watch(rows, ui.NewSignal[*Key](nil))
+			ui.Text("正文起点")
+		})
+	}, 420, 520)
+	defer tt.Close()
+	c.showSubject(latest)
+	for _, size := range []string{TextSizeStandard, TextSizeLargest} {
+		state.TextSize.Set(size)
+		tt.Frame()
+		before, ok := tt.Find("正文起点")
+		if !ok {
+			t.Fatal("missing content")
+		}
+		for _, r := range []mc.Summary{long, short} {
+			oldID, oldTitle := latest, c.displayedSubject.Peek()
+			state.Chosen.Set(b.Key(r))
+			for _, m := range []*mc.Message{nil, {Summary: r, Body: "Text"}} {
+				state.Message.Set(m)
+				tt.Frame()
+				if m == nil {
+					if c.showSubject(oldID) || c.displayedSubject.Peek() != oldTitle {
+						t.Fatal("subject changed before incoming page was presented")
+					}
+				} else {
+					if !c.showSubject(latest) || c.displayedSubject.Peek() != r.Subject {
+						t.Fatal("missing subject after page swap")
+					}
+					tt.Frame()
+				}
+				if after, ok := tt.Find("正文起点"); !ok || after.Y != before.Y {
+					t.Fatalf("content moved at %s: %v -> %v", size, before.Y, after.Y)
+				}
+			}
+		}
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestToolbarSwitchKeepsButtons(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	first := mc.Summary{UID: 1, Validity: 1, Subject: "First", Seen: true}
+	second := mc.Summary{UID: 2, Validity: 1, Subject: "Second", Seen: true}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{first, second}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	state.Chosen.Set(box.Key(first))
+	state.Message.Set(&mc.Message{Summary: first})
+	var replies []Key
+	v := NewView(state, Actions{Respond: func(k Key, m *mc.Message, mode string) {
+		if m == nil || box.Key(m.Summary) != k || mode != "回复" {
+			t.Fatal("wrong reply body")
+		}
+		replies = append(replies, k)
+	}})
+	tt := ui.NewTester(func() {
+		ui.Column().Style(full).Children(func() { v.conversationHeader(v.conversationRows(v.threadGroups()), newConversation(v)) })
+	}, 600, 420)
+	defer tt.Close()
+	controls := []string{"邮件操作栏", "回复", "全部回复", "转发", "归档邮件", "移至废纸篓", "移动到", "标为未读"}
+	before := make(map[string]ui.AccessInfo)
+	for _, name := range controls {
+		info, ok := tt.AccessNamed(name)
+		if !ok {
+			t.Fatal("missing control", name)
+		}
+		before[name] = info
+	}
+	check := func() {
+		t.Helper()
+		tt.Frame()
+		for name, initial := range before {
+			if now, ok := tt.AccessNamed(name); !ok || now.ID != initial.ID || now.Bounds != initial.Bounds || now.Disabled != initial.Disabled {
+				t.Fatalf("%s changed: ID %d -> %d, disabled %v", name, initial.ID, now.ID, now.Disabled)
+			}
+		}
+	}
+	// Compare the entire toolbar before any click changes hover or focus.
+	pixels := func() []byte {
+		img := tt.Image()
+		bar := before["邮件操作栏"].Bounds
+		return slices.Clone(img.Pix[int(bar.Y)*img.Stride : int(bar.Y+bar.H)*img.Stride])
+	}
+	original := pixels()
+	state.Chosen.Set(box.Key(second))
+	state.Message.Set(nil)
+	state.StatusKind.Set(StatusReading)
+	check()
+	if !slices.Equal(original, pixels()) {
+		t.Fatal("toolbar pixels changed while loading")
+	}
+	if err := tt.Click("回复"); err != nil {
+		t.Fatal(err)
+	}
+	if len(replies) > 0 {
+		t.Fatal("used previous body")
+	}
+	state.Message.Set(&mc.Message{Summary: second})
+	state.StatusKind.Set(StatusPlain)
+	check()
+	if !slices.Equal(replies, []Key{box.Key(second)}) {
+		t.Fatal("pending reply", replies)
+	}
+	state.Chosen.Set(box.Key(first))
+	state.Message.Set(nil)
+	state.StatusKind.Set(StatusReading)
+	check()
+	if err := tt.Click("回复"); err != nil {
+		t.Fatal(err)
+	}
+	state.Chosen.Set(box.Key(second))
+	check()
+	state.Message.Set(&mc.Message{Summary: second})
+	state.StatusKind.Set(StatusPlain)
+	check()
+	if len(replies) != 1 {
+		t.Fatal("stale reply")
+	}
+	state.Message.Set(nil)
+	state.StatusKind.Set(StatusReading)
+	check()
+	if err := tt.Click("回复"); err != nil {
+		t.Fatal(err)
+	}
+	state.StatusKind.Set(StatusPlain)
+	tt.Frame()
+	if button, ok := tt.AccessNamed("回复"); !ok || !button.Disabled {
+		t.Fatal("reply available after failed read")
+	}
+	state.Message.Set(&mc.Message{Summary: second})
+	check()
+	if len(replies) != 1 {
+		t.Fatal("failed read left pending reply")
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestConversationRestoresLocalCardsAndAnchor(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	first := mc.Summary{UID: 1, Validity: 7, MessageID: "a", Cached: true}
+	reply := mc.Summary{UID: 2, Validity: 7, Parent: "a"}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Items: []mc.Summary{reply, first}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	k, other := box.Key(reply), box.Key(first)
+	state.Chosen.Set(k)
+	state.Resume = &ReadingSession{Selected: k, Cards: []CardState{{Key: k}, {Key: other, Open: true}}, Body: Position{Key: other, Offset: 155}}
+	var local []Key
+	v := NewView(state, Actions{
+		LoadCachedThread: func(_ context.Context, keys []Key, _ func(Key, *mc.Message, error)) { local = keys },
+		LoadThread:       func(context.Context, []Key, func(Key, *mc.Message, error)) { t.Fatal("unexpected network read") },
+	})
+	var last readerSnapshot
+	c := newConversation(v)
+	c.send = func(s readerSnapshot) { last = s }
+	tt := ui.NewTester(func() {
+		c.watch(v.conversationRows(v.threadGroups()), ui.NewSignal[*Key](nil))
+		ui.Button("滚动").OnClick(func() {
+			c.command(fmt.Sprintf("mailvell:%d:position:91", last.Items[0].ID))
+			c.command("mailvell:99999:position:17")
+		})
+	}, 600, 400)
+	defer tt.Close()
+	patch, prev, _ := last.patch(nil)
+	if !slices.Equal(local, []Key{other}) || len(last.Items) != 2 || !last.Items[0].Open || last.Items[1].Open || patch.Resume == nil || patch.Resume.ID != last.Items[0].ID || patch.Resume.Offset != 155 {
+		t.Fatal("incorrect restored conversation")
+	}
+	if again, _, _ := last.patch(prev); again.Resume != nil {
+		t.Fatal("replayed anchor")
+	}
+	if err := tt.Click("滚动"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state.BodyPosition.Peek(); got.Key != other || got.Offset != 91 {
+		t.Fatal(got)
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestFirstSelectionKeepsEmptyReaderUntilPresented(t *testing.T) {
+	ac := mc.Account{ID: "one"}
+	mail := mc.Summary{UID: 1, Validity: 1, Subject: "First mail"}
+	box := &Mailbox{Account: ac, Folder: "Apache", Items: []mc.Summary{mail}}
+	state := NewState(&mc.Config{Accounts: []mc.Account{ac}}, box)
+	v := NewView(state, Actions{})
+	c := newConversation(v)
+	var latest int
+	c.send = func(s readerSnapshot) { latest = s.Thread }
+	tt := ui.NewTester(func() {
+		c.pane(v.conversationRows(v.threadGroups()), ui.NewSignal[*Key](nil), func() { ui.Text("正文起点") })
+	}, 480, 600)
+	defer tt.Close()
+	before := slices.Clone(tt.Image().Pix)
+	state.Chosen.Set(box.Key(mail))
+	tt.Frame()
+	if latest == 0 || c.showSubject(latest+1) || !slices.Equal(before, tt.Image().Pix) {
+		t.Fatal("selection painted before the matching page was ready")
+	}
+	if !c.showSubject(latest) {
+		t.Fatal("page not presented")
+	}
+	tt.Frame()
+	if tt.HasText("选择一封邮件阅读") || !tt.HasText(mail.Subject) || slices.Equal(before, tt.Image().Pix) {
+		t.Fatal("cover did not release")
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }

@@ -1,10 +1,12 @@
 (() => {
   "use strict";
-  const root = document.getElementById("conversation");
-  if (!root) return false;
+  const host = document.getElementById("conversation");
+  if (!host) return false;
   if (window.renderConversation) return true;
+  let root = node("div","page");
+  host.append(root);
   const cards = new Map();
-  let focus = 0, target = null, locked = false;
+  let focus = 0, target = null, locked = false, resume = null;
 
   function node(tag, cls, text) {
     const el = document.createElement(tag);
@@ -21,17 +23,70 @@
     if (!locked) console.log("mailvell:" + id + ":" + action + ":" + n);
   }
 
+  // Keep at most one painted page and one incoming page. Both remain
+  // connected: reparenting an iframe would navigate it a second time.
+  let previous = null, deadline, announce = 0;
+  function presented() {
+    if (!previous && announce) {
+      console.log("mailvell:shown:" + announce);
+      announce = 0;
+    }
+  }
+  function stage() {
+    for (const c of cards.values()) c.cleanup?.();
+    cards.clear();
+    target = reading = null;
+    if (previous) root.remove();
+    else {
+      previous = root;
+      previous.inert = true;
+      // Bound how long old content can stay visible on a network miss.
+      // Rapid selections share the deadline, never prolonging it.
+      deadline = setTimeout(commit, 200);
+    }
+    root = node("div","page staging");
+    root.inert = true;
+    host.append(root);
+  }
+  function position() {
+    if (previous) return;
+    const saved = cards.get(resume?.ID);
+    if (saved) {
+      const y = scrollY + saved.el.getBoundingClientRect().top + resume.Offset;
+      window.scrollTo(0, y);
+    } else if (cards.size === 1) window.scrollTo(0,0);
+    else target?.scrollIntoView({block:"start"});
+  }
+  function commit() {
+    if (!previous) return;
+    clearTimeout(deadline);
+    previous.remove();
+    previous = null;
+    root.classList.remove("staging");
+    root.inert = false;
+    position();
+    presented();
+  }
+  function commitIfReady() {
+    if (!previous) return;
+    const card = cards.get(selected);
+    if (!card || card.content.hidden || card.body.querySelector(":scope > button:only-child, .plain") ||
+        card.body.querySelector("iframe")?.style.visibility === "visible") commit();
+  }
+
   // Follow explicit navigation only until the reader takes control. Preserve
   // the top visible card across subsequent changes to earlier messages.
   function release() {
+    if (previous) return;
     target?.classList.remove("waiting");
-    target = null;
+    target = resume = null;
   }
   for (const event of ["wheel","pointerdown","touchstart","keydown"]) {
     window.addEventListener(event, release, { capture:true, passive:true });
   }
   function anchor() {
-    if (target) return () => target?.scrollIntoView({block:"start"});
+    if (previous) return () => {};
+    if (target || resume) return position;
     for (const el of root.children) {
       const rect = el.getBoundingClientRect();
       if (rect.bottom > 0) return () => {
@@ -46,7 +101,14 @@
   let reading = null;
   window.addEventListener("scroll", () => {
     reading = null;
-    if (target) return;
+    if (target || previous || resume) return;
+    // Only a temporary card id and its pixel offset cross the bridge.
+    for (const el of root.children) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom <= 0) continue;
+      send(el.dataset.card, "position", Math.max(0, Math.round(-rect.top)));
+      break;
+    }
     const x = Math.floor(innerWidth / 2), y = 24;
     const frame = document.elementFromPoint(x,y);
     if (frame?.tagName !== "IFRAME") return;
@@ -69,7 +131,7 @@
     const slot = node("div");
     slot.style.minHeight = previousHeight ? previousHeight+"px" : "5rem";
     slot.append(frame);
-    let observer, pendingFrame, imageFrame, imageTimer;
+    let observer, pendingFrame, imageFrame, imageTimer, disposed = false;
     const timeout = setTimeout(() => {
       cancelAnimationFrame(pendingFrame);
       send(card.id,"plain");
@@ -78,7 +140,7 @@
     // A local document usually fires load immediately. Remote images can
     // hold it open, so also listen for the parser in the new srcdoc document.
     function attach() {
-      if (!frame.isConnected || observer) return;
+      if (disposed || !frame.isConnected || observer) return;
       const doc = frame.contentDocument;
       if (!doc || doc.URL !== "about:srcdoc") {
         // The initial about:blank has no event for srcdoc navigation.
@@ -103,7 +165,7 @@
       card.scale();
       let changedAt = 0, burst = 0;
       const measure = () => {
-        if (!frame.isConnected) return;
+        if (disposed || !frame.isConnected) return;
         const body = doc.body;
         const h = Math.ceil(Math.max(body.getBoundingClientRect().bottom, body.scrollHeight, 1));
         if (frame.height === String(h)) return;
@@ -124,6 +186,7 @@
         frame.style.visibility = "visible";
         card.el.classList.remove("waiting");
         restore();
+        if (card.id === selected) commitIfReady();
         if (!target && reading?.frame === frame && reading.el.isConnected) {
           const top = reading.el.getBoundingClientRect().top;
           window.scrollBy(0, top-reading.top);
@@ -174,6 +237,7 @@
     const committed = setTimeout(attach, 0);
     const background = setTimeout(attach, 50);
     card.cleanup = () => {
+      disposed = true;
       if (reading?.frame === frame) reading = null;
       frame.removeEventListener("load", attach);
       clearTimeout(committed);
@@ -240,17 +304,13 @@
       }
       view.append(notice);
     }
-    view.append(data.HTML ? frameBody(card,data.HTML,previousHeight) : plainBody(card,data.Plain));
     data.Files?.forEach((file,i) => view.append(button("另存为 · "+file, () => send(card.id,"save",i),"file")));
-    const actions = node("div","actions");
-    const modes = ["回复","全部回复","转发"];
-    if (data.List) modes.push("回复至邮件列表");
-    modes.forEach((mode,i) => actions.append(button(mode, () => send(card.id,"respond",i))));
-    view.append(actions);
+    view.append(data.HTML ? frameBody(card,data.HTML,previousHeight) : plainBody(card,data.Plain));
   }
 
   function create(id) {
     const el = node("article"), header = node("header"), info = node("div","info");
+    el.dataset.card = id;
     const first = node("div","row"), sub = node("div","row sub"), content = node("div","content");
     const details = node("div","details"), body = node("div","body");
     const avatar = node("span","avatar"), from = node("div","cut"), date = node("time"), preview = node("span","cut");
@@ -336,6 +396,21 @@
   }
 
   window.renderConversation = state => {
+    // Deltas within a thread continue to update only the affected cards.
+    // Clear immediately when crossing mailbox boundaries or deselecting.
+    if (state.Reset || state.Order?.length === 0) {
+      clearTimeout(deadline);
+      previous?.remove();
+      previous = null;
+      root.classList.remove("staging");
+      root.inert = false;
+      // Never keep mail from a different folder underneath a new selection.
+      reorder([]);
+      announce = 0;
+    }
+    // The first selection stages against an empty page. The native cover
+    // stays in place until commit announces the measured page.
+    if (state.Order?.length && !state.Order.some(id => cards.has(id))) stage();
     const restore = anchor();
     const lockChanged = locked !== state.Locked;
     locked = state.Locked;
@@ -345,7 +420,10 @@
       document.documentElement.style.fontSize = (14 * scale)+"px";
       for (const c of cards.values()) c.scale?.();
     }
-    if (state.Order) reorder(state.Order);
+    if (state.Order) {
+      announce = state.Order[0] || 0;
+      reorder(state.Order);
+    }
     if (selected !== state.Selected) {
       cards.get(selected)?.el.classList.remove("selected");
       selected = state.Selected;
@@ -361,9 +439,15 @@
       target?.classList.remove("waiting");
       reading = null;
       focus = state.Focus;
-      target = cards.get(state.Selected)?.el;
-      target?.scrollIntoView({block:"start"});
+      resume = state.Resume || null;
+      // A lone message starts at the page origin. Aligning its card to
+      // the viewport would scroll away the top padding as soon as a tall
+      // body arrives, moving the header and divider after the first paint.
+      target = cards.size === 1 ? null : cards.get(state.Selected)?.el;
+      position();
     } else restore();
+    commitIfReady();
+    presented();
     return true;
   };
   return true;

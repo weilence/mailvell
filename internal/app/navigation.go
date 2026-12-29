@@ -16,6 +16,8 @@ func (a *app) open(ac mc.Account, folder string) {
 
 func (a *app) openNow(ac mc.Account, folder string) {
 	a.stop()
+	a.Resume = nil
+	a.Restoring.Set(false)
 	if expanded := a.Expanded[ac.ID]; expanded != nil {
 		expanded.Set(true)
 	}
@@ -47,6 +49,9 @@ func (a *app) openNow(ac mc.Account, folder string) {
 		a.ListScroll.ScrollTo(0, 0)
 	}
 	if !hadCached {
+		if a.syncs != nil {
+			a.setStatus(statusSyncing, "正在同步…")
+		}
 		// A folder not visited in this window reads SQLite off the UI thread.
 		// A frame already in memory is shown without any I/O at all.
 		a.loadLocalFolder(ac, folder)

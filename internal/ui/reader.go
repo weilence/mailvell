@@ -12,9 +12,36 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
+func (v *View) welcome() {
+	ui.Column().Style(wide, grow, s.Align(s.Center), s.Justify(s.Center), s.Gap(14)).Children(func() {
+		ui.Icon(folderIcons["收件箱"]).Style(v.font(56), s.TextColor(s.Palette.Accent))
+		ui.Text("欢迎使用 Mailvell").Style(v.heading())
+		ui.Text("添加邮箱，开始收发邮件。支持 IMAP 和 SMTP。").Style(v.muted())
+		ui.PrimaryButton("添加邮箱").Style(s.MarginTop(10), s.PaddingX(32), s.Height(38)).Disabled(v.state.Locked).OnClick(func() {
+			if v.actions.AddAccount != nil {
+				v.actions.AddAccount()
+			}
+		})
+	})
+	ui.Row().Style(wide, s.Padding(12)).Children(func() {
+		ui.Button("设置").Style(flat).OnClick(v.openSettings)
+	})
+}
+
 func (v *View) emptyReader() {
-	ui.Text("选择一封邮件").Style(v.heading())
-	ui.Text("Ctrl + N  写邮件     Ctrl + R  刷新").Style(v.muted())
+	ui.Column().Style(wide, grow, s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+		ui.Icon(markUnreadIcon).Style(v.muted(), v.font(44))
+		ui.Text(func() string {
+			if v.state.Restoring.Get() {
+				return "正在恢复上次阅读…"
+			}
+			if v.state.StatusKind.Get() == StatusSyncing && len(v.state.Box.Get().Items) == 0 {
+				return "正在同步邮件…"
+			}
+			return "选择一封邮件阅读"
+		}).Style(v.heading())
+		ui.Text(ui.ShortcutText(ui.Cmd, ui.KeyN) + "  写邮件     " + ui.ShortcutText(ui.Cmd, ui.KeyR) + "  刷新").Style(v.muted())
+	})
 }
 
 func (v *View) fallbackReader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
@@ -32,12 +59,12 @@ func (v *View) fallbackReader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		ui.Show(func() bool { return len(group.Get()) > 1 }, func() {
 			v.threadReader(size, group, jump)
 		}, func() {
-			v.singleMessageReader(size, scroll)
+			v.singleMessageReader(scroll)
 		})
 	})
 }
 
-func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollState) {
+func (v *View) singleMessageReader(scroll *ui.ScrollState) {
 	// A background download for another message must not reset the scroll
 	// position or close the recipient details of the open message.
 	type selection struct {
@@ -53,42 +80,43 @@ func (v *View) singleMessageReader(size ui.Reader[ui.Size], scroll *ui.ScrollSta
 	}, func(x, y selection) bool {
 		return x.key == y.key && x.found == y.found && x.item == y.item && slices.Equal(x.box.Folders, y.box.Folders)
 	})
-	// Changing a sender exception should only replace the HTML preview.
-	hasAccounts := ui.NewMemo(func() bool { return len(v.state.Config.Get().Accounts) > 0 })
-	ui.Dynamic(func() {
-		if !hasAccounts.Get() {
-			ui.Text("欢迎使用 Mailvell").Style(v.heading())
-			ui.Text("添加邮箱即可收发邮件，还可以为它添加独立发件身份。").Style(v.muted(), wide)
-			ui.PrimaryButton("添加邮箱").OnClick(func() {
-				if v.actions.AddAccount != nil {
-					v.actions.AddAccount()
-				}
-			})
-			return
-		}
-		current := selected.Get()
-		b, k := current.box, current.key
-		if !current.found {
-			v.emptyReader()
-			return
-		}
-		r := current.item
-		m := v.state.Message.Get()
-		if m != nil && b.Key(m.Summary) != k {
-			m = nil
-		}
-		v.managementToolbar(b, r)
+	ui.Show(func() bool { return selected.Get().found }, func() {
+		v.conversationToolbar(func() []Row {
+			current := selected.Get()
+			return []Row{{Key: current.key, Summary: current.item}}
+		}, nil, nil)
 		ui.Divider()
-		ui.ScrollView().TrackScroll(scroll).Style(wide, grow).Children(func() {
-			ui.Column().Style(wide, s.Gap(14), s.PaddingRight(mailScrollbarGutter)).Children(func() {
-				ui.Text(title(r.Subject)).Style(v.heading(), wide).Selectable()
-				v.singleMessageHeader(r)
-				ui.Divider()
-				v.messageContent(k, m)
-				v.responseActions(size, b, r, m)
+		ui.Watch(func() Position { return Position{Key: v.state.Chosen.Get(), Offset: scroll.Y()} }, func(p, prev Position) {
+			if p.Key != prev.Key {
+				v.state.OpenCards.Set(nil)
+			}
+			if saved := v.state.Resume; saved != nil && saved.Selected == p.Key && p.Key.UID != 0 {
+				v.state.Resume = nil
+				if saved.Body.Key == p.Key {
+					p.Offset = max(0, saved.Body.Offset)
+					scroll.ScrollTo(0, p.Offset)
+				}
+			}
+			v.state.BodyPosition.Set(p)
+		})
+		ui.Dynamic(func() {
+			current := selected.Get()
+			b, k := current.box, current.key
+			r := current.item
+			m := v.state.Message.Get()
+			if m != nil && b.Key(m.Summary) != k {
+				m = nil
+			}
+			ui.ScrollView().TrackScroll(scroll).Style(wide, grow).Children(func() {
+				ui.Column().Style(wide, s.Gap(14), s.PaddingRight(mailScrollbarGutter)).Children(func() {
+					ui.Text(title(r.Subject)).Style(v.heading(), wide, s.MaxLines(1)).TooltipTruncated().Selectable()
+					v.singleMessageHeader(r)
+					ui.Divider()
+					v.messageContent(k, m)
+				})
 			})
 		})
-	})
+	}, v.emptyReader)
 }
 
 // Reserve one line while reading, but keep fast cache hits silent.
@@ -118,10 +146,6 @@ func (v *View) messageContent(k Key, m *mc.Message) {
 		})
 		return
 	}
-	if m.HTML != "" {
-		ui.Text("HTML 预览不可用，显示纯文本").Style(v.muted())
-	}
-	v.plainBody(m.Body)
 	if len(m.Attachments) > 0 {
 		ui.Text(fmt.Sprintf("附件 · %d", len(m.Attachments))).Style(v.muted(), s.FontWeight(s.Bold))
 		for _, file := range m.Attachments {
@@ -140,6 +164,10 @@ func (v *View) messageContent(k Key, m *mc.Message) {
 			})
 		}
 	}
+	if m.HTML != "" {
+		ui.Text("HTML 预览不可用，显示纯文本").Style(v.muted())
+	}
+	v.plainBody(m.Body)
 }
 
 func attachmentSize(n int) string {
@@ -179,13 +207,6 @@ func readerAvatar(name func() string) {
 		ui.Text(func() string { return avatarInitial(name()) }).Style(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold), s.FontSize(13))
 	})
 }
-func (v *View) listReply(b *Mailbox, r mc.Summary, m *mc.Message) func() {
-	if r.Headers.ListPostAddress() == "" || m == nil || v.actions.Respond == nil {
-		return nil
-	}
-	return func() { v.actions.Respond(b.Key(r), m, "回复至邮件列表") }
-}
-
 func (v *View) singleMessageHeader(r mc.Summary) {
 	expanded := ui.NewSignal(false)
 	ui.Row().Label("邮件头").Style(wide, s.Align(s.Center), s.Gap(10)).Children(func() {
@@ -320,31 +341,6 @@ func (v *View) moveMenu(menu *ui.Menu, b *Mailbox, k Key) {
 	}
 }
 
-func (v *View) managementToolbar(b *Mailbox, r mc.Summary) {
-	k := b.Key(r)
-	ui.Row().Label("邮件管理工具栏").Disabled(v.state.Locked).Style(wide, s.Align(s.Center), s.Gap(2), s.Wrap(true)).Children(func() {
-		iconAction(folderIcons["归档"], "归档邮件").OnClick(func() {
-			if v.actions.Move != nil {
-				v.actions.Move(k, "", "archive")
-			}
-		})
-		iconAction(folderIcons["已删除"], "移至废纸篓").OnClick(func() {
-			if v.actions.Move != nil {
-				v.actions.Move(k, "", "trash")
-			}
-		})
-		ui.MenuButton("移动到", func(menu *ui.Menu) { v.moveMenu(menu, b, k) }).Style(flat).Disabled(!canMove(b))
-		ui.Button(markLabel(r.Seen)).Style(flat).OnClick(func() {
-			if v.actions.SetSeen != nil {
-				v.actions.SetSeen(k, !r.Seen)
-			}
-		})
-		if v.actions.CopyMIME != nil {
-			ui.Button("复制原始 MIME").Style(flat).Tooltip("包含完整邮件头、正文和附件，分享前请检查敏感信息").OnClick(func() { v.actions.CopyMIME(k) })
-		}
-	})
-}
-
 func (v *View) messageMenu(b *Mailbox, r mc.Summary) {
 	ui.Button("⋯").Label("邮件操作 "+title(r.Subject)).Tooltip("邮件操作").Style(flat, s.Width(32), s.Height(32), s.PaddingX(4), v.font(20), s.Hover(), s.Pressed()).Disabled(v.state.Locked).Menu(func(menu *ui.Menu) {
 		v.messageMenuItems(menu, b, r)
@@ -373,38 +369,4 @@ func (v *View) messageMenuItems(menu *ui.Menu, b *Mailbox, r mc.Summary) {
 		menu.Separator()
 		menu.Item("复制原始 MIME").OnClick(func() { v.actions.CopyMIME(k) })
 	}
-}
-
-func (v *View) responseActions(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.Message) {
-	if m == nil {
-		return
-	}
-	act := func(action string) {
-		if v.actions.Respond != nil {
-			v.actions.Respond(b.Key(r), m, action)
-		}
-	}
-	ui.Row().Disabled(v.state.Locked).Style(wide, s.Align(s.Center), s.Gap(6), s.Wrap(true), s.PaddingY(6)).Children(func() {
-		ui.Button("").Label("回复").Style(flat, s.Background(s.Palette.Accent.Alpha(.10))).OnClick(func() { act("回复") }).Children(func() {
-			ui.Icon(replyIcon).Style(s.FontSize(16))
-			ui.Text("回复")
-		})
-		ui.DynamicOn(func() bool { return size.Get().Width < 560 }, func(compact bool) {
-			actions := []string{"全部回复", "转发"}
-			if compact {
-				ui.MenuButton("更多", func(menu *ui.Menu) {
-					for _, action := range actions {
-						menu.Item(action).OnClick(func() { act(action) })
-					}
-				}).Style(flat)
-				return
-			}
-			for _, action := range actions {
-				ui.Button(action).Style(flat).OnClick(func() { act(action) })
-			}
-		})
-		if listReply := v.listReply(b, r, m); listReply != nil {
-			ui.Button("回复至邮件列表").Style(flat).OnClick(listReply)
-		}
-	})
 }

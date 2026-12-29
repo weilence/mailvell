@@ -133,6 +133,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 	}
 	stt := accountsWin.testerNow()
 	addAccount(stt, "local@example.org")
+	tt.Frame()
 	cfg, err := st.Load()
 	if err != nil || len(cfg.Accounts) != 1 || len(cfg.Identities) != 0 || keys.count() != 2 {
 		t.Fatal("incomplete account", err)
@@ -404,14 +405,16 @@ func TestOAuthAccountEditor(t *testing.T) {
 	defer a.stopSync()
 	h := installTestWindows(t, a)
 	main := ui.NewTester(a.view, 1080, 700)
-	_, editor := openAccountsWindow(t, main, h)
+	if err := main.Click("添加邮箱"); err != nil {
+		t.Fatal(err)
+	}
+	editor := h.lastTester()
 	click := func(s string) {
 		t.Helper()
 		if err := editor.Click(s); err != nil {
 			t.Fatal(err, editor.Texts())
 		}
 	}
-	click("添加邮箱")
 	click("邮件地址")
 	editor.Type("user@example.org")
 	for _, provider := range []string{"Google", "Outlook.com", "Microsoft 365"} {

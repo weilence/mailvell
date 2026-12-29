@@ -81,18 +81,12 @@ func TestReaderLayoutPreview(t *testing.T) {
 					count++
 				}
 			}
-			if tc.thread {
-				if count != 0 || tt.HasText("移动到") || tt.HasText("标为未读") {
-					t.Fatal("thread must not expose single-message management actions")
-				}
-			} else {
-				if count != 1 {
-					t.Fatalf("expected one management toolbar, got %d", count)
-				}
-				click("归档邮件")
-				if moved != box.Key(latest) {
-					t.Fatal("toolbar targeted wrong mail")
-				}
+			if count != 1 {
+				t.Fatalf("expected one management toolbar, got %d", count)
+			}
+			click("归档邮件")
+			if moved != box.Key(latest) {
+				t.Fatal("toolbar targeted wrong mail")
 			}
 			if !tc.thread {
 				head, ok := tt.Find("邮件头")
@@ -144,8 +138,8 @@ func TestReaderLayoutPreview(t *testing.T) {
 				}
 				expand, ok := tt.Find("全部展开")
 				subject, foundTitle := tt.Find("Release planning")
-				if !ok || !foundTitle || expand.X < subject.X+subject.W || expand.Y < toolbar.Y || expand.Y+expand.H > toolbar.Y+toolbar.H {
-					t.Fatal("expand control should live in title row", toolbar, expand)
+				if !ok || !foundTitle || expand.Y+expand.H > toolbar.Y || expand.Y+expand.H > subject.Y {
+					t.Fatal("expand control should be above the title", toolbar, expand)
 				}
 				if tt.HasText("线程 · 3 封邮件") {
 					t.Fatal("redundant count should not appear")
@@ -239,8 +233,11 @@ func TestReaderLayoutPreview(t *testing.T) {
 				if _, ok := tt.AccessNamed("收起邮件 Re: Release planning"); !ok {
 					t.Fatal("expand all failed")
 				}
+				tt.Scroll(point, 0, 100000)
+				tt.Frame()
 				click("全部收起")
-				if _, ok := tt.AccessNamed("展开邮件 Re: Release planning"); !ok {
+				tt.Frame()
+				if header, ok := tt.AccessNamed("展开邮件 Re: Release planning"); !ok || header.Offscreen || header.Bounds.Y < area.Y || header.Bounds.Y+header.Bounds.H > area.Y+area.H {
 					t.Fatal("collapse all failed")
 				}
 				state.Chosen.Set(box.Key(earlier))

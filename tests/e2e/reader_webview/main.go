@@ -348,10 +348,15 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(box)
 				state.Chosen.Set(box.Key(item))
-				state.Message.Set(&mc.Message{Summary: item, RemoteImagesAllowed: true, HTML: `<img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
+				state.Message.Set(&mc.Message{Summary: item, RemoteImagesAllowed: true, Attachments: []mc.Attachment{{Name: "report.txt"}}, HTML: `<img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
 			})
 			layout()
 			waitFor(`document.querySelector('iframe')?.contentDocument?.querySelector('#mark')!=null && document.querySelector('iframe').clientHeight>=1700`)
+			waitFor(`(() => {
+ const body = document.querySelector("article.selected .body");
+ return body.firstElementChild.matches("button.file") && body.firstElementChild.textContent.includes("report.txt")
+  && !!body.lastElementChild.querySelector("iframe") && !body.querySelector(".actions");
+})()`)
 			select {
 			case <-insideStarted:
 			case <-time.After(3 * time.Second):
@@ -412,7 +417,16 @@ func run() {
 			layout()
 
 			waitFor(`document.querySelectorAll('article').length===0`)
-			measureReader(m.host, m.web, state, ac)
+			checkFolderOpen(m.host, m.web.Page(), state, ac, layout, waitFor)
+			measureReader(m.host, m.web, state, ac, waitFor)
+			checkSingleDivider(m.web.Page())
+			checkPageSwap(m.web.Page(), waitFor)
+			waitFor(`window.renderConversation({Reset:true,Order:[50000],Selected:50000,Focus:50000,Scale:1,
+ Resume:{ID:50000,Offset:415},Cards:[{ID:50000,Open:true,Name:"Sample",To:"Recipient",Date:"Today",
+ Body:{HTML:"<p style='height:2400px'>Tall</p>"}}]})`)
+			waitFor(`Math.abs(document.querySelector("article").getBoundingClientRect().top+415)<2`)
+			waitFor(`(window.dispatchEvent(new WheelEvent("wheel")),window.scrollTo(0,130),true)`)
+			waitFor(`Math.abs(scrollY-130)<2`)
 			check(len(created) == 0 && !m.web.IsDestroyed(), "reader recreated on folder change")
 			completed.Store(true)
 			win.Close()

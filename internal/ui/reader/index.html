@@ -22,8 +22,10 @@
 * { box-sizing:border-box }
 /* Overlay scrollbars take no layout space even with scrollbar-gutter.
    Keep 14px for the track plus 4px clearance, counting any native gutter. */
-body {
-  margin:0; padding:2px 0 16px 1px;
+body { margin:0 }
+.page.staging { position:fixed; inset:0; overflow:hidden; opacity:0; pointer-events:none }
+.page {
+  padding:2px 0 16px 1px;
   padding-right:max(4px, calc(18px + 100% - 100vw));
   overflow-wrap:anywhere;
 }
@@ -60,16 +62,12 @@ iframe { display:block; width:100%; border:none; height:1px; visibility:hidden }
 .plain summary { font-size:.92rem }
 .quote { border-left:2px solid #7893bb; padding-left:10px; color:var(--muted) }
 a { color:var(--accent) }
-.actions,.notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
-.actions { margin-top:14px }
-.actions button:first-child { color:var(--accent); background:var(--tint) }
-.notice { margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
+.notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
 .notice span { flex:1 1 auto }
 .notice button { color:inherit; font-weight:600 }
-.file { display:block; margin-top:8px; text-align:left; width:100%; background:var(--wash); padding:10px; color:var(--ink) }
-/* Keep later cards and actions out of the first paint until the target
+.file { display:block; margin-bottom:8px; text-align:left; width:100%; background:var(--wash); padding:10px; color:var(--ink) }
+/* Keep later cards out of the first paint until the target
    has its initial layout. They still participate in scroll geometry. */
-article.waiting .actions,article.waiting .file,
 article.selected.waiting ~ article { visibility:hidden; opacity:0; pointer-events:none }
 .loading { color:var(--muted); min-height:5rem; animation:appear .1s .25s both }
 @keyframes appear { from {opacity:0} to {opacity:1} }

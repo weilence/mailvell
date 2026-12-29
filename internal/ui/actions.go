@@ -66,7 +66,8 @@ type Actions struct {
 	SearchChanged    func(string)
 	SelectionChanged func(Key, Key)
 	Read             func(Key)
-	LoadThread       func(context.Context, []Key, func(Key, *mc.Message, error))
+	LoadThread       ThreadLoader
+	LoadCachedThread ThreadLoader
 	SetSeen          func(Key, bool)
 	Move             func(k Key, dest, role string)
 	Respond          func(Key, *mc.Message, string)
@@ -98,3 +99,6 @@ type Actions struct {
 	ApplyTheme func(string)
 	Cleanups   []func()
 }
+
+// ThreadLoader delivers individual messages without changing read flags.
+type ThreadLoader func(context.Context, []Key, func(Key, *mc.Message, error))

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func TestLayoutRestart(t *testing.T) {
@@ -64,11 +65,15 @@ func TestLayoutRestart(t *testing.T) {
 	if a.SideWidth.Peek() != defaultSide+48 || a.ListWidth.Peek() != defaultList+48 {
 		t.Fatal("divider drag", a.SideWidth.Peek(), a.ListWidth.Peek())
 	}
+	a.Startup.Set(view.ResumeFolder)
 	if err := a.saveLayout(); err != nil {
 		t.Fatal(err)
 	}
 	reopened := newApp(st, cfg)
 	reopened.loadLayout()
+	if reopened.Startup.Peek() != view.ResumeFolder {
+		t.Fatal("lost startup setting")
+	}
 	if reopened.SideWidth.Peek() != a.SideWidth.Peek() || reopened.ListWidth.Peek() != a.ListWidth.Peek() {
 		t.Fatal("lost widths")
 	}
@@ -78,7 +83,7 @@ func TestLayoutRestart(t *testing.T) {
 }
 
 func TestSyncDoesNotShiftInbox(t *testing.T) {
-	a := newApp(mc.Store{}, mc.Config{})
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "work"}}})
 	tt := ui.NewTester(a.view, 1080, 700)
 	defer tt.Close()
 	before, ok := tt.Find("写邮件")
@@ -110,7 +115,7 @@ func TestSyncDoesNotShiftInbox(t *testing.T) {
 }
 
 func TestPendingNoticeSurvivesRefresh(t *testing.T) {
-	a := newApp(mc.Store{}, mc.Config{})
+	a := newApp(mc.Store{}, mc.Config{Accounts: []mc.Account{{ID: "work"}}})
 	a.Pending.Set(true)
 	tt := ui.NewTester(a.view, 1080, 700)
 	a.setStatus(statusSyncDone, "同步完成")

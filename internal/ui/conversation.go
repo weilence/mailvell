@@ -29,93 +29,159 @@ func (v *View) reader(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 					return
 				}
 				c := newConversation(v)
-				pane := ui.Column().Style(full, s.PaddingX(18), s.PaddingY(12), s.Gap(10))
-				pane.Children(func() {
-					ui.Show(func() bool { return len(rows.Get()) > 0 }, func() {
-						v.conversationHeader(pane.Size(), rows, c)
-					}, v.emptyReader)
-					c.mount(web, func() { failed.Set(true) })
-					c.watch(rows, jump)
-				})
+				c.pane(rows, jump, func() { c.mount(web, func() { failed.Set(true) }) })
 			})
 		})
 	}, func() { v.fallbackReader(groups, jump) })
 }
 
-func (v *View) conversationHeader(size ui.Reader[ui.Size], rows *ui.Memo[[]Row], c *conversation) {
-	ui.Dynamic(func() {
-		b, k, m := v.state.Box.Get(), v.state.Chosen.Get(), v.state.Message.Get()
-		if m != nil && b.Key(m.Summary) != k {
-			m = nil
-		}
-		for _, r := range rows.Get() {
-			if r.Key == k {
-				v.conversationToolbar(size, b, r.Summary, m)
-				break
-			}
-		}
-	})
-	ui.Divider()
-	ui.Row().Label("邮件标题栏").Style(wide, s.Align(s.Center), s.Gap(6)).Children(func() {
-		subject := func() string {
-			if items := rows.Get(); len(items) > 0 {
-				return title(items[0].Subject)
-			}
-			return ""
-		}
-		ui.Text(subject).Label("邮件主题").Style(v.heading(), grow, s.MaxLines(2)).Tooltip(subject).Selectable()
-		ui.Show(func() bool { return len(rows.Get()) > 1 }, func() {
-			ui.Button("全部展开").Style(flat, v.muted()).OnClick(func() { c.expandAll(true) })
-			ui.Button("全部收起").Style(flat, v.muted()).OnClick(func() { c.expandAll(false) })
+func (c *conversation) pane(rows *ui.Memo[[]Row], jump *ui.Signal[*Key], mount func()) {
+	v := c.view
+	// Keep the native surface at its final size even between folders.
+	// Cover both title and content until the same page is ready.
+	covered := func() bool { return c.displayedSubject.Get() == "" }
+	ui.Column().Style(full).Children(func() {
+		ui.Column().Style(full, s.PaddingX(18), s.PaddingY(12), s.Gap(10)).IgnoreInput(covered).AccessHidden(covered).Children(func() {
+			v.conversationHeader(rows, c)
+			mount()
+			c.watch(rows, jump)
+		})
+		ui.Show(covered, func() {
+			ui.Column().Style(full, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Background(s.Palette.Background)).Children(v.emptyReader)
 		})
 	})
 }
 
-func (v *View) conversationToolbar(size ui.Reader[ui.Size], b *Mailbox, r mc.Summary, m *mc.Message) {
-	k := b.Key(r)
-	respond := func(mode string) {
-		if m != nil && v.actions.Respond != nil {
-			v.actions.Respond(k, m, mode)
+func (v *View) conversationHeader(rows *ui.Memo[[]Row], c *conversation) {
+	v.conversationToolbar(rows.Get, c.expandAll, nil)
+	ui.Divider()
+	ui.Row().Label("邮件标题栏").Style(wide, s.Align(s.Center), s.Gap(6)).Children(func() {
+		subject := func() string {
+			if text := c.displayedSubject.Get(); text != "" {
+				return text
+			}
+			return "\u3000" // Reserve the title line under the empty-state cover.
 		}
+		ui.Text(subject).Label("邮件主题").Style(v.heading(), grow, s.MaxLines(1)).Tooltip(subject).Selectable()
+	})
+}
+
+var (
+	replyAllIcon    = glyph("M7 5 L1.5 11 7 17 M14 5 L8 11 14 17 V13 Q20 13 22 19 Q22 9 14 9 Z")
+	forwardIcon     = glyph("M14 5 L21 11 14 17 V13 Q6 13 3 19 Q3 9 14 9 Z")
+	listReplyIcon   = glyph("M9 3 L4 8 9 13 M4 8 H15 Q20 8 20 13 M4 17 H20 M4 21 H16")
+	moveMailIcon    = glyph("M3 17 V6 Q3 4 5 4 H10 L12 7 H19 Q21 7 21 9 V18 Q21 20 19 20 H15 M2 15 H13 M9 11 L13 15 9 19")
+	markUnreadIcon  = glyph("M3 5 H21 V19 H3 Z M3 6 L12 13 21 6")
+	markReadIcon    = glyph("M3 9 L12 3 21 9 V21 H3 Z M3 9 L12 15 21 9 M3 21 L10 14 M21 21 L14 14")
+	expandAllIcon   = glyph("M7 8 L12 3 17 8 M4 12 H20 M7 16 L12 21 17 16")
+	collapseAllIcon = glyph("M7 3 L12 8 17 3 M4 12 H20 M7 21 L12 16 17 21")
+	copySourceIcon  = glyph("M8 6 V3 H20 V17 H17 M4 7 H16 V21 H4 Z M7 12 H13 M7 16 H11")
+)
+
+type toolbarTarget struct {
+	key                         Key
+	message                     *mc.Message
+	seen, list, thread, reading bool
+}
+
+// Keep the native controls mounted. Bind only the properties that change,
+// and resolve the current target at activation, never at construction.
+func (v *View) conversationToolbar(rows func() []Row, expand func(bool), cached func(Key) *mc.Message) {
+	current := ui.NewMemo(func() toolbarTarget {
+		k, b := v.state.Chosen.Get(), v.state.Box.Get()
+		items := rows()
+		for _, r := range items {
+			if r.Key != k {
+				continue
+			}
+			m := v.state.Message.Get()
+			if m == nil || b.Key(m.Summary) != k {
+				m = nil
+				if cached != nil {
+					m = cached(k)
+				}
+			}
+			return toolbarTarget{key: k, message: m, seen: r.Seen, list: r.Headers.ListPostAddress() != "", thread: len(items) > 1, reading: v.state.StatusKind.Get() == StatusReading}
+		}
+		return toolbarTarget{}
+	})
+
+	// A click during a read belongs only to that selection. Never reuse the
+	// previous body, nor open a composer after cancellation or a failed read.
+	var pending Key
+	var mode string
+	ui.Watch(current.Get, func(t, _ toolbarTarget) {
+		if mode == "" {
+			return
+		}
+		if t.key == pending && t.reading && t.message == nil && !v.state.Locked.Peek() {
+			return
+		}
+		action := mode
+		mode = ""
+		if t.key == pending && t.message != nil && !v.state.Locked.Peek() && (action != "回复至邮件列表" || t.list) {
+			v.actions.Respond(t.key, t.message, action)
+		}
+	})
+	disabled := func() bool {
+		t := current.Get()
+		return v.actions.Respond == nil || (t.message == nil && !t.reading)
 	}
-	ui.Row().Label("邮件操作栏").Style(wide, s.Align(s.Center), s.Gap(4)).Disabled(v.state.Locked).Children(func() {
-		for _, op := range []struct{ icon, label, role string }{{"归档", "归档邮件", "archive"}, {"已删除", "移至废纸篓", "trash"}} {
-			iconAction(folderIcons[op.icon], op.label).OnClick(func() {
-				if v.actions.Move != nil {
-					v.actions.Move(k, "", op.role)
+	ui.Toolbar(func() {
+		respond := func(icon *ui.SVG, action string) ui.Element {
+			return iconAction(icon, action).Disabled(disabled).OnClick(func() {
+				t := current.Peek()
+				if t.message != nil {
+					v.actions.Respond(t.key, t.message, action)
+				} else if t.reading {
+					pending, mode = t.key, action
 				}
 			})
 		}
-		ui.MenuButton("移动到", func(menu *ui.Menu) { v.moveMenu(menu, b, k) }).Style(flat).Disabled(!canMove(b))
-		ui.Row().Style(grow)
-		ui.Button("回复").Style(flat, s.Background(s.Palette.Accent.Alpha(.1))).Disabled(m == nil).OnClick(func() { respond("回复") })
-		ui.DynamicOn(func() bool { return size.Get().Width < 560*TextSizeScale(v.state.TextSize.Get()) }, func(compact bool) {
-			modes := []string{"全部回复", "转发"}
-			if !compact {
-				for _, mode := range modes {
-					ui.Button(mode).Style(flat).Disabled(m == nil).OnClick(func() { respond(mode) })
+		respond(replyIcon, "回复")
+		respond(replyAllIcon, "全部回复")
+		respond(forwardIcon, "转发")
+
+		move := func(role string) func() {
+			return func() {
+				if v.actions.Move != nil {
+					v.actions.Move(current.Peek().key, "", role)
 				}
 			}
-			ui.MenuButton("…", func(menu *ui.Menu) {
-				if compact {
-					for _, mode := range modes {
-						menu.Item(mode).Disabled(m == nil).OnClick(func() { respond(mode) })
-					}
-				}
-				if act := v.listReply(b, r, m); act != nil {
-					menu.Item("回复至邮件列表").OnClick(act)
-				}
-				menu.Item(markLabel(r.Seen)).OnClick(func() {
-					if v.actions.SetSeen != nil {
-						v.actions.SetSeen(k, !r.Seen)
-					}
-				})
-				if v.actions.CopyMIME != nil {
-					menu.Item("复制原始 MIME").OnClick(func() { v.actions.CopyMIME(k) })
-				}
-			}).Style(flat).Label("更多操作").Tooltip("更多操作")
+		}
+		iconAction(folderIcons["归档"], "归档邮件").Style(s.MarginLeft(8)).OnClick(move("archive"))
+		iconAction(folderIcons["已删除"], "移至废纸篓").OnClick(move("trash"))
+		iconAction(moveMailIcon, "移动到").Disabled(func() bool { return !canMove(v.state.Box.Get()) }).Menu(func(menu *ui.Menu) {
+			v.moveMenu(menu, v.state.Box.Peek(), current.Peek().key)
 		})
-	})
+		label := func() string { return markLabel(current.Get().seen) }
+		ui.Button("").Label(label).Tooltip(label).Style(iconButton).OnClick(func() {
+			t := current.Peek()
+			if v.actions.SetSeen != nil {
+				v.actions.SetSeen(t.key, !t.seen)
+			}
+		}).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if current.Get().seen {
+					return markUnreadIcon
+				}
+				return markReadIcon
+			}).Style(s.FontSize(18))
+		})
+
+		if expand != nil {
+			ui.Show(func() bool { return current.Get().thread }, func() {
+				iconAction(expandAllIcon, "全部展开").Style(s.MarginLeft(8)).OnClick(func() { expand(true) })
+				iconAction(collapseAllIcon, "全部收起").OnClick(func() { expand(false) })
+			})
+		}
+		ui.Show(func() bool { return current.Get().list }, func() {
+			respond(listReplyIcon, "回复至邮件列表").Style(s.MarginLeft(8))
+		})
+		if v.actions.CopyMIME != nil {
+			iconAction(copySourceIcon, "复制原始 MIME").Style(s.MarginLeft(8)).Tooltip("复制原始 MIME（含邮件头、正文和附件）").OnClick(func() { v.actions.CopyMIME(current.Peek().key) })
+		}
+	}).Label("邮件操作栏").Style(wide, s.Padding(0), s.Gap(4)).Disabled(func() bool { return v.state.Locked.Get() || current.Get().key.UID == 0 })
 }
 
 func (v *View) conversationRows(groups *ui.Memo[[][]Row]) *ui.Memo[[]Row] {
@@ -142,12 +208,14 @@ type cardState struct {
 }
 
 type conversation struct {
-	view          *View
-	ctx           context.Context
-	cancel        context.CancelFunc
-	cards         []*cardState
-	selected      Key
-	nextID, focus int
+	resume           *readerAnchor
+	displayedSubject *ui.Signal[string]
+	view             *View
+	ctx              context.Context
+	cancel           context.CancelFunc
+	cards            []*cardState
+	selected         Key
+	nextID, focus    int
 	// A pointer selection inside a card changes the toolbar target without
 	// jumping the document to the beginning of that card.
 	local   Key
@@ -157,7 +225,17 @@ type conversation struct {
 }
 
 func newConversation(v *View) *conversation {
-	return &conversation{view: v, links: make(map[int][]string)}
+	return &conversation{view: v, links: make(map[int][]string), displayedSubject: ui.NewSignal("")}
+}
+
+// The native subject follows the displayed page. A delayed acknowledgment
+// for a discarded page must not change it or re-enable input.
+func (c *conversation) showSubject(thread int) bool {
+	if len(c.cards) == 0 || c.cards[0].id != thread {
+		return false
+	}
+	c.displayedSubject.Set(title(c.cards[0].row.Subject))
+	return true
 }
 
 func (c *conversation) find(k Key) *cardState {
@@ -205,14 +283,25 @@ func (c *conversation) watch(rows *ui.Memo[[]Row], jump *ui.Signal[*Key]) {
 			}
 			return
 		}
+		load := v.actions.LoadThread
+		changed := in.chosen != c.selected
 		c.reconcile(in.items, in.chosen, in.jump != nil && in.jump != prev.jump && *in.jump == in.chosen)
+		if changed {
+			c.resume = nil
+			v.state.BodyPosition.Set(Position{})
+			if saved := v.state.Resume; saved != nil && saved.Selected == in.chosen {
+				v.state.Resume = nil
+				load = v.actions.LoadCachedThread
+				c.restore(saved)
+			}
+		}
 		if m := in.message; m != nil && v.state.Box.Peek().Key(m.Summary) == in.chosen {
 			if card := c.find(in.chosen); card != nil {
 				card.message = m
 				card.failed = false
 			}
 		}
-		c.publish()
+		c.publishWith(load)
 	}, nil)
 }
 
@@ -257,30 +346,63 @@ func (c *conversation) reconcile(rows []Row, chosen Key, jump bool) {
 	}
 }
 
+func (c *conversation) restore(saved *ReadingSession) {
+	open := make(map[Key]bool, len(saved.Cards))
+	for _, r := range saved.Cards {
+		open[r.Key] = r.Open
+	}
+	for _, card := range c.cards {
+		k := card.row.Key
+		if value, ok := open[k]; ok && len(c.cards) > 1 {
+			card.open = value
+		}
+		if k == saved.Body.Key {
+			c.resume = &readerAnchor{ID: card.id, Offset: int(max(0, min(saved.Body.Offset, 1e7)))}
+			c.view.state.BodyPosition.Set(saved.Body)
+		}
+		if k != c.selected && card.open && !card.row.Cached {
+			card.failed = true
+		}
+	}
+}
+
 func (c *conversation) expandAll(open bool) {
+	c.resume = nil
+	c.view.state.BodyPosition.Set(Position{})
+	if !open {
+		// The old viewport may be deep inside a body that is about to
+		// disappear. Re-anchor to the selected header after the DOM shrinks.
+		c.focus++
+	}
 	for _, card := range c.cards {
 		card.open = open
 	}
 	c.publish()
 }
 
-func (c *conversation) publish() {
+func (c *conversation) publish() { c.publishWith(c.view.actions.LoadThread) }
+
+func (c *conversation) publishWith(load ThreadLoader) {
 	v := c.view
 	host := ui.Current()
 	cfg := v.state.Config.Peek()
 	snap := readerSnapshot{
+		resume: c.resume,
+		scope:  Key{Box: c.selected.Box, Folder: c.selected.Folder, Validity: c.selected.Validity},
 		Thread: c.cards[0].id, Focus: c.focus, Locked: v.state.Locked.Peek(),
 		Scale: TextSizeScale(v.state.TextSize.Peek()), Dark: host.Theme().Dark,
 	}
 	invalid := cfg.EffectiveImageProxy().Validate() != nil
 	var missing []Key
+	states := make([]CardState, 0, len(c.cards))
 	for _, card := range c.cards {
 		r := card.row
+		states = append(states, CardState{Key: r.Key, Open: card.open})
 		selected := r.Key == c.selected
 		if selected {
 			snap.Selected = card.id
 		}
-		if card.open && card.message == nil && !card.loading && !card.failed && !selected && v.actions.LoadThread != nil {
+		if card.open && card.message == nil && !card.loading && !card.failed && !selected && load != nil {
 			card.loading = true
 			missing = append(missing, r.Key)
 		}
@@ -295,10 +417,11 @@ func (c *conversation) publish() {
 		}
 		snap.Items = append(snap.Items, item)
 	}
+	v.state.OpenCards.Set(states)
 	c.send(snap)
 	if len(missing) > 0 {
 		ctx := c.ctx
-		v.actions.LoadThread(ctx, missing, func(k Key, m *mc.Message, err error) {
+		load(ctx, missing, func(k Key, m *mc.Message, err error) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -339,6 +462,13 @@ func (c *conversation) command(text string) {
 			continue
 		}
 		k, m := card.row.Key, card.message
+		if fields[2] == "position" {
+			if n <= 10000000 {
+				c.resume = nil
+				v.state.BodyPosition.Set(Position{Key: k, Offset: float32(n)})
+			}
+			return
+		}
 		if fields[2] == "toggle" || fields[2] == "select" {
 			if fields[2] == "toggle" && len(c.cards) > 1 {
 				card.open = !card.open
@@ -374,11 +504,6 @@ func (c *conversation) command(text string) {
 		case "save":
 			if n < len(m.Attachments) && v.actions.SaveAttachment != nil {
 				v.actions.SaveAttachment(m.Attachments[n])
-			}
-		case "respond":
-			modes := []string{"回复", "全部回复", "转发", "回复至邮件列表"}
-			if n < len(modes) && (n != 3 || card.row.Headers.ListPostAddress() != "") && v.actions.Respond != nil {
-				v.actions.Respond(k, m, modes[n])
 			}
 		case "images":
 			if !card.granted && v.actions.GrantImages != nil {

@@ -33,6 +33,9 @@ func (v *View) listStats() string {
 }
 
 func (v *View) listEmptyText() string {
+	if v.state.Restoring.Get() {
+		return "正在加载本地邮件…"
+	}
 	b := v.state.Box.Get()
 	if b.Account.ID == "" {
 		return "尚未添加邮箱"

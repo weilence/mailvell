@@ -24,6 +24,25 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 	folder := ui.NewMemoFunc(v.state.Box.Get, func(a, b *Mailbox) bool {
 		return a.Account.ID == b.Account.ID && a.Folder == b.Folder && slices.Equal(a.Folders, b.Folders)
 	})
+	saved := v.state.Resume
+	if saved != nil && saved.Selected != v.state.Chosen.Peek() {
+		saved = nil
+	}
+	initial := map[Key]bool{}
+	if saved != nil {
+		v.state.Resume = nil
+		for _, card := range saved.Cards {
+			initial[card.Key] = card.Open
+		}
+	}
+	expanded := ui.NewSet[Key]()
+	ui.WatchFunc(func() []CardState {
+		var states []CardState
+		for _, r := range rows.Get() {
+			states = append(states, CardState{Key: r.Key, Open: expanded.Has(r.Key)})
+		}
+		return states
+	}, func(states, _ []CardState) { v.state.OpenCards.Set(states) }, slices.Equal[[]CardState])
 	bodies := ui.NewSignalFunc(map[Key]threadBody{}, nil)
 	var cancel context.CancelFunc
 	ui.OnCleanup(func() {
@@ -31,11 +50,11 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 			cancel()
 		}
 	})
-	load := func(ctx context.Context, keys []Key) {
-		if len(keys) == 0 || v.actions.LoadThread == nil {
+	load := func(loader ThreadLoader, ctx context.Context, keys []Key) {
+		if len(keys) == 0 || loader == nil {
 			return
 		}
-		v.actions.LoadThread(ctx, keys, func(k Key, m *mc.Message, err error) {
+		loader(ctx, keys, func(k Key, m *mc.Message, err error) {
 			if ctx.Err() == nil {
 				next := maps.Clone(bodies.Peek())
 				next[k] = threadBody{message: m, err: err}
@@ -43,6 +62,7 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 			}
 		})
 	}
+	localOnly := saved != nil
 	var scope context.Context
 	ui.WatchFunc(func() []Key {
 		if rows := group.Get(); len(rows) > 0 {
@@ -65,9 +85,23 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 			}
 		}
 		bodies.Set(kept)
-		load(scope, missing)
+		loader := v.actions.LoadThread
+		if localOnly {
+			loader = v.actions.LoadCachedThread
+			localOnly = false
+		}
+		load(loader, scope, missing)
 	}, slices.Equal[[]Key])
 	expansion := ui.NewSignal(0)
+	expand := func(open bool) {
+		next := absExpansion(expansion.Peek()) + 1
+		if !open {
+			next = -next
+		}
+		expansion.Set(next)
+	}
+	v.conversationToolbar(rows.Get, expand, func(k Key) *mc.Message { return bodies.Get()[k].message })
+	ui.Divider()
 	ui.Row().Label("线程标题栏").Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(func() string {
 			if rows := group.Get(); len(rows) != 0 {
@@ -75,17 +109,29 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 			}
 			return ""
 		}).Style(v.heading(), grow).Selectable()
-		ui.Button("全部展开").Style(flat, v.muted()).OnClick(func() {
-			expansion.Set(absExpansion(expansion.Peek()) + 1)
-		})
-		ui.Button("全部收起").Style(flat, v.muted()).OnClick(func() {
-			expansion.Set(-absExpansion(expansion.Peek()) - 1)
-		})
 	})
-	ui.ScrollView().Label("线程邮件").Style(wide, grow).Children(func() {
+	scroll := ui.NewScrollState()
+	ui.Watch(func() Position {
+		items := rows.Get()
+		if len(items) == 0 {
+			return Position{}
+		}
+		return Position{Key: items[0].Key, Offset: scroll.Y()}
+	}, func(p, _ Position) {
+		if saved != nil && saved.Body.Key == p.Key && p.Key.UID != 0 {
+			p.Offset = max(0, saved.Body.Offset)
+			scroll.ScrollTo(0, p.Offset)
+			saved = nil
+		}
+		v.state.BodyPosition.Set(p)
+	})
+	ui.ScrollView().TrackScroll(scroll).Label("线程邮件").Style(wide, grow).Children(func() {
 		// A late target needs room below it even before its body arrives.
 		// Reserve that room at the end of a long conversation, never between messages.
 		minHeight := func() float32 {
+			if expansion.Get() < 0 {
+				return 0
+			}
 			items := rows.Get()
 			pane := size.Get().Height
 			step := v.threadHeaderHeight() + 1 // divider
@@ -117,11 +163,11 @@ func (v *View) threadReader(size ui.Reader[ui.Size], group *ui.Memo[[]Row], jump
 						v.threadResume[threadKey(current)] = k
 					}
 				}
-				v.threadCard(size, folder, row, body, jump, expansion, remember, func() {
+				v.threadCard(folder, row, body, jump, expansion, initial, expanded, remember, func() {
 					next := maps.Clone(bodies.Peek())
 					delete(next, k)
 					bodies.Set(next)
-					load(scope, []Key{k})
+					load(v.actions.LoadThread, scope, []Key{k})
 				})
 			})
 		})
@@ -135,9 +181,12 @@ func absExpansion(n int) int {
 	return n
 }
 
-func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], expansion *ui.Signal[int], remember, retry func()) {
+func (v *View) threadCard(folder *ui.Memo[*Mailbox], row *ui.Store[Row], body *ui.Memo[threadBody], jump *ui.Signal[*Key], expansion *ui.Signal[int], initial map[Key]bool, expanded *ui.Set[Key], remember, retry func()) {
 	k := row.Peek().Key
-	open := ui.NewSignal(v.state.Chosen.Peek() == k)
+	value, restored := initial[k]
+	delete(initial, k)
+	open := ui.NewSignal(value || !restored && v.state.Chosen.Peek() == k)
+	ui.Watch(open.Get, func(value, _ bool) { expanded.Set(k, value) })
 
 	details := ui.NewSignal(false)
 	var header ui.Element
@@ -146,6 +195,9 @@ func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], ro
 			open.Set(value > 0)
 			if value < 0 {
 				details.Set(false)
+				if v.state.Chosen.Peek() == k {
+					header.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start, NearestContainer: true})
+				}
 			}
 		}
 	})
@@ -170,6 +222,7 @@ func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], ro
 					open.Set(!open.Peek())
 					if open.Peek() {
 						remember()
+						v.state.Chosen.Set(k)
 					} else {
 						details.Set(false)
 					}
@@ -192,12 +245,9 @@ func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], ro
 				// The normal read and background thread load can supply the same
 				// immutable message. Keep its WebView mounted when the second copy arrives.
 				ui.DynamicOnFunc(body.Get, func(content threadBody) {
-					r := row.Peek().Summary
-					b := folder.Peek()
 					switch {
 					case content.message != nil:
 						v.messageContent(k, content.message)
-						v.responseActions(size, b, r, content.message)
 					case content.err != nil:
 						ui.Text("无法读取正文").Style(v.muted()).Tooltip(content.err.Error())
 						ui.Button("重试读取").Disabled(v.state.Locked).OnClick(retry)
@@ -216,6 +266,10 @@ func (v *View) threadCard(size ui.Reader[ui.Size], folder *ui.Memo[*Mailbox], ro
 		header.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start, NearestContainer: true})
 	}
 	ui.Watch(v.state.Chosen.Get, func(selected, _ Key) {
+		if restored {
+			restored = false
+			return
+		}
 		if selected == k {
 			reveal()
 		}

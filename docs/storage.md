@@ -60,7 +60,8 @@
 | 位置 | 内容 |
 | --- | --- |
 | `%APPDATA%\mailvell\mailboxes.json` | 邮箱的收发设置、额外发件身份、凭证引用、每账户的自动离线范围和正文缓存上限，以及全局 `Sync` 同步节奏和草稿防抖设置 |
-| `%APPDATA%\mailvell\layout.json` | 正常退出时保存的侧栏和邮件列表宽度、列表密度、字号和主题偏好，缺失时采用默认值，无需重新配置邮箱 |
+| `%APPDATA%\mailvell\layout.json` | 正常退出时保存的侧栏和邮件列表宽度、列表密度、字号、主题和启动偏好，缺失时采用默认值，无需重新配置邮箱 |
+| `%APPDATA%\mailvell\session.json` | 最近的账户作用域、账户 ID、文件夹、邮件键、展开状态及滚动偏移。仅用于本机恢复，不含主题、正文、附件、搜索词或凭证。退出后可删除以重置阅读位置，无需重配账户 |
 | Windows 凭据管理器 | IMAP 和 SMTP 的独立密码、授权码或 OAuth 刷新令牌 |
 | `%LOCALAPPDATA%\Mailvell\mail.db` | SQLite 索引、离线操作队列、待归档副本和本地草稿（含附件） |
 | 同目录下的 `mail.db-wal`、`mail.db-shm` | SQLite 工作文件，由 SQLite 管理 |

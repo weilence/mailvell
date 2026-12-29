@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -13,6 +14,14 @@ import (
 // loadThread reads the other bodies for a thread without marking
 // them read or superseding the currently selected message's normal read.
 func (a *app) loadThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error)) {
+	a.readThread(parent, keys, deliver, false)
+}
+
+func (a *app) loadCachedThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error)) {
+	a.readThread(parent, keys, deliver, true)
+}
+
+func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *mc.Message, error), localOnly bool) {
 	b := a.Box.Peek()
 	items := make([]mc.Summary, 0, len(keys))
 	for _, k := range keys {
@@ -65,6 +74,10 @@ func (a *app) loadThread(parent context.Context, keys []key, deliver func(key, *
 					post(item, &message, nil)
 					continue
 				}
+			}
+			if localOnly {
+				post(item, nil, errors.New("没有可用的本地正文"))
+				continue
 			}
 			missing = append(missing, item)
 		}

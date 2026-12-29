@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -335,6 +336,13 @@ func (p *SyncPanel) Parse() (mc.SyncSettings, error) {
 // windows. It contains no background workers; callbacks publish into it only
 // through the UI thread.
 type State struct {
+	Startup                    *ui.Signal[string]
+	Restoring                  *ui.Signal[bool]
+	Resume                     *ReadingSession
+	ListPosition, BodyPosition *ui.Signal[Position]
+	OpenCards                  *ui.Signal[[]CardState]
+	ExpandedThreads            *ui.Set[Key]
+
 	SideWidth, ListWidth *ui.Signal[float32]
 	SettingsID           *ui.Signal[string]
 	Expanded             map[string]*ui.Signal[bool]
@@ -380,6 +388,13 @@ type State struct {
 
 func NewState(c *mc.Config, box *Mailbox) *State {
 	return &State{
+		Startup:         ui.NewSignal(ResumeReading),
+		Restoring:       ui.NewSignal(false),
+		ListPosition:    ui.NewSignal(Position{}),
+		BodyPosition:    ui.NewSignal(Position{}),
+		OpenCards:       ui.NewSignalFunc([]CardState(nil), slices.Equal[[]CardState]),
+		ExpandedThreads: ui.NewSet[Key](),
+
 		SideWidth:            ui.NewSignal(float32(DefaultSide)),
 		ListWidth:            ui.NewSignal(float32(DefaultList)),
 		SettingsID:           ui.NewSignal(""),

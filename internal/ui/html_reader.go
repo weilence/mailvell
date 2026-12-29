@@ -25,7 +25,11 @@ var readerJS string
 
 // Snapshots contain immutable references. Only the wire types below are
 // serialized. In particular, raw MIME and attachment bytes never cross.
+type readerAnchor struct{ ID, Offset int }
+
 type readerSnapshot struct {
+	resume          *readerAnchor
+	scope           Key
 	Thread          int
 	Selected, Focus int
 	Dark, Locked    bool
@@ -46,11 +50,11 @@ type wireCard struct {
 	Body                                      *wireBody `json:",omitempty"`
 }
 type wireBody struct {
-	HTML                  string
-	Plain                 []wireBlock
-	Notice                string
-	Sender, List, CanLoad bool
-	Files                 []string
+	HTML            string
+	Plain           []wireBlock
+	Notice          string
+	Sender, CanLoad bool
+	Files           []string
 }
 type wireBlock struct {
 	Depth int
@@ -63,7 +67,7 @@ type wireRun struct {
 
 func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 	m := item.Message
-	body := &wireBody{List: item.Row.Headers.ListPostAddress() != ""}
+	body := &wireBody{}
 	for _, file := range m.Attachments {
 		body.Files = append(body.Files, file.Name+" · "+attachmentSize(len(file.Data)))
 	}
@@ -110,6 +114,8 @@ func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 // Order is sent only on structural changes. Cards holds replacements for
 // changed rows only. An omitted Body preserves the existing iframe.
 type readerPatch struct {
+	Resume          *readerAnchor `json:",omitempty"`
+	Reset           bool          `json:",omitempty"`
 	Selected, Focus int
 	Dark, Locked    bool
 	Scale           float32
@@ -118,6 +124,7 @@ type readerPatch struct {
 }
 
 type readerVersion struct {
+	scope           Key
 	order           []int
 	items           map[int]readerItem
 	dark, locked    bool
@@ -126,7 +133,7 @@ type readerVersion struct {
 }
 
 func sameReaderBody(a, b readerItem) bool {
-	if a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From || a.Row.Headers.ListPost != b.Row.Headers.ListPost {
+	if a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From {
 		return false
 	}
 	if a.Message == b.Message {
@@ -149,9 +156,13 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 	if prev == nil {
 		prev = &readerVersion{}
 	}
-	p := readerPatch{Selected: s.Selected, Focus: s.Focus, Dark: s.Dark, Locked: s.Locked, Scale: s.Scale}
+	p := readerPatch{Reset: s.scope != prev.scope, Selected: s.Selected, Focus: s.Focus, Dark: s.Dark, Locked: s.Locked, Scale: s.Scale}
+	if s.Focus != prev.focus {
+		p.Resume = s.resume
+	}
 	version := &readerVersion{
-		dark: s.Dark, locked: s.Locked, scale: s.Scale, selected: s.Selected, focus: s.Focus,
+		scope: s.scope,
+		dark:  s.Dark, locked: s.Locked, scale: s.Scale, selected: s.Selected, focus: s.Focus,
 		order: make([]int, 0, len(s.Items)), items: make(map[int]readerItem, len(s.Items)),
 	}
 	links := make(map[int][]string)
@@ -195,7 +206,7 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 }
 
 func (p readerPatch) unchanged(prev *readerVersion) bool {
-	return prev != nil && p.Order == nil && len(p.Cards) == 0 && p.Selected == prev.selected && p.Focus == prev.focus && p.Dark == prev.dark && p.Scale == prev.scale && p.Locked == prev.locked
+	return prev != nil && !p.Reset && p.Order == nil && len(p.Cards) == 0 && p.Selected == prev.selected && p.Focus == prev.focus && p.Dark == prev.dark && p.Scale == prev.scale && p.Locked == prev.locked
 }
 
 // Publish headers immediately. Only complete snapshots can supersede a
@@ -218,12 +229,21 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 	// until the new thread replaces the old DOM in one browser task.
 	active := ui.NewSignal(false)
 	thread := 0
+	var scope Key
 	inactive := func() bool { return !active.Get() }
 	ui.WebView(web).Label("邮件会话").Style(wide, grow).IgnoreInput(inactive).AccessHidden(inactive)
 	ui.OnCleanup(page.OnConsoleMessage(func(m mygo.ConsoleMessage) {
 		if strings.HasPrefix(m.Text, "mailvell:") {
 			host.Post(func() {
-				if life.Err() == nil && active.Peek() {
+				if life.Err() != nil {
+					return
+				}
+				if raw, ok := strings.CutPrefix(m.Text, "mailvell:shown:"); ok {
+					id, err := strconv.Atoi(raw)
+					if err == nil && id == thread && c.showSubject(id) {
+						active.Set(true)
+					}
+				} else if active.Peek() {
 					c.command(m.Text)
 				}
 			})
@@ -249,6 +269,12 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 		if thread != s.Thread {
 			thread = s.Thread
 			active.Set(false)
+		}
+		if scope != s.scope || s.Thread == 0 {
+			scope = s.scope
+			c.displayedSubject.Set("")
+		} else if active.Peek() {
+			c.showSubject(s.Thread)
 		}
 		queueReaderUpdate(updates, s)
 	}
@@ -291,7 +317,8 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 				return
 			case next := <-updates:
 				patch, versions, links := next.patch(previous)
-				if patch.unchanged(previous) {
+				// A newer complete snapshot may have arrived during HTML cleaning.
+				if len(updates) > 0 || patch.unchanged(previous) {
 					continue
 				}
 				data, err := json.Marshal(patch)
@@ -303,7 +330,6 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 					if life.Err() != nil || thread != next.Thread {
 						return
 					}
-					active.Set(next.Thread != 0)
 					for id := range c.links {
 						if versions.items[id].Message == nil {
 							delete(c.links, id)

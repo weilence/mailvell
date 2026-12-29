@@ -95,21 +95,27 @@ func (v *View) Root() {
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyComma, v.openSettings)
-	ui.Shortcut(ui.Ctrl, ui.KeyN, func() {
+	compose := func() {
 		if !v.state.Locked.Peek() && v.actions.NewMessage != nil {
 			v.actions.NewMessage()
 		}
-	})
-	ui.Shortcut(ui.Ctrl, ui.KeyR, func() {
+	}
+	refresh := func() {
 		if !v.state.Locked.Peek() && v.actions.Sync != nil {
 			v.actions.Sync(false)
 		}
-	})
+	}
+	ui.Shortcut(ui.Cmd, ui.KeyN, compose)
+	ui.Shortcut(ui.Cmd, ui.KeyR, refresh)
+	if ui.Cmd != ui.Ctrl {
+		ui.Shortcut(ui.Ctrl, ui.KeyN, compose)
+		ui.Shortcut(ui.Ctrl, ui.KeyR, refresh)
+	}
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
 		if CustomTitleBar {
 			v.windowBar()
 		}
-		v.inbox()
+		ui.Show(func() bool { return len(v.state.Config.Get().Accounts) > 0 }, v.inbox, v.welcome)
 	})
 }
 

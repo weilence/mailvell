@@ -88,15 +88,17 @@ func FolderLabels(fs []mc.Folder) map[string]string {
 	return labels
 }
 
+var iconButton = s.Of(flat, s.Width(34), s.Height(32))
+
 func iconAction(icon *ui.SVG, label string) ui.Element {
-	button := ui.Button("").Label(label).Tooltip(label).Style(flat, s.Height(32))
-	button.Children(func() { ui.Icon(icon).Style(s.FontSize(17)) })
+	button := ui.Button("").Label(label).Tooltip(label).Style(iconButton)
+	button.Children(func() { ui.Icon(icon).Style(s.FontSize(18)) })
 	return button
 }
 
 func (v *View) sidebar() {
 	ui.Column().Style(full, s.Background(s.Palette.Surface), s.Padding(12), s.Gap(10)).Children(func() {
-		ui.PrimaryButton("写邮件").Style(wide, s.Height(36)).Tooltip("Ctrl + N").Disabled(v.state.Locked).OnClick(func() {
+		ui.PrimaryButton("写邮件").Style(wide, s.Height(36)).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyN)).Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.NewMessage != nil {
 				v.actions.NewMessage()
 			}
@@ -225,7 +227,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 	// The latest mail can appear both as the thread head and as an
 	// expanded child, so the virtual list distinguishes their row keys.
 	listChoice := ui.NewSignal(messageListKey{})
-	expanded := ui.NewSet[Key]()
+	expanded := v.state.ExpandedThreads
 	var headerFocus Key
 	visibleChoice := func() messageListKey {
 		key := v.state.Chosen.Get()
@@ -293,6 +295,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			}
 			return threadRows(groups.Get(), expanded.Has)
 		}, func(_, _ []Row) bool { return false })
+		v.trackList(rows)
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
 		ui.Show(searching.Get, func() {
 			ui.Text(func() string { return v.listStats() }).Style(v.muted(), wide, s.MaxLines(2)).Tooltip(func() string {
@@ -313,12 +316,7 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			})
 			ui.Dynamic(func() {
 				comfortable := v.state.Density.Get() == DensityComfortable
-				rowHeight := float32(68)
-				if comfortable {
-					rowHeight = 86
-				}
-				scale := TextSizeScale(v.state.TextSize.Get())
-				rowHeight *= scale
+				rowHeight := messageRowHeight(v.state.Density.Get(), v.state.TextSize.Get())
 				scroll := v.state.ListScroll
 				if searching.Get() {
 					scroll = v.state.SearchScroll
