@@ -240,11 +240,15 @@
         doc.addEventListener(event, release, {capture:true, passive:true});
       }
       doc.addEventListener("pointerdown", () => send(card.id,"select"), true);
+      // Identify the message in native context menu requests.
+      for (const link of doc.querySelectorAll("a[href],area[href]")) {
+        link.hash = String(card.id);
+      }
       doc.addEventListener("click", e => {
         const a = e.target.closest("a,area");
         if (!a) return;
         e.preventDefault();
-        const match = /^https:\/\/mailvell-preview\.invalid\/link\/(\d+)$/.exec(a.getAttribute("href"));
+        const match = /^https:\/\/mailvell-preview\.invalid\/link\/(\d+)#\d+$/.exec(a.getAttribute("href"));
         if (match && e.isTrusted) send(card.id,"link",Number(match[1]));
       }, true);
       measure();
@@ -314,7 +318,7 @@
       for (const run of block.Runs) {
         if (!run.Link) { line.append(run.Text); continue; }
         const link = node("a",null,run.Text);
-        link.href = "#";
+        link.href = "https://mailvell-preview.invalid/link/"+(run.Link-1)+"#"+card.id;
         link.onclick = e => { e.preventDefault(); send(card.id,"link",run.Link-1); };
         line.append(link);
       }

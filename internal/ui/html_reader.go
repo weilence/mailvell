@@ -258,6 +258,13 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 	var scope Key
 	inactive := func() bool { return !active.Get() }
 	ui.WebView(web).Label("邮件会话").Style(wide, grow).IgnoreInput(inactive).AccessHidden(inactive)
+	ui.OnCleanup(page.OnContextMenu(func(e *mygo.ContextMenuEvent) {
+		if !active.Peek() {
+			e.PreventDefault()
+			return
+		}
+		c.readerMenu(host, e)
+	}))
 	ui.OnCleanup(page.OnConsoleMessage(func(m mygo.ConsoleMessage) {
 		if strings.HasPrefix(m.Text, "mailvell:") {
 			host.Post(func() {
@@ -377,4 +384,59 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 		}
 	}()
 	return send
+}
+
+// Link indices are local to a message. Resolve only current placeholders.
+func (c *conversation) readerLink(raw string) string {
+	ref, ok := strings.CutPrefix(raw, "https://mailvell-preview.invalid/link/")
+	if !ok {
+		return ""
+	}
+	index, card, ok := strings.Cut(ref, "#")
+	id, idErr := strconv.Atoi(card)
+	n, indexErr := strconv.Atoi(index)
+	if !ok || idErr != nil || indexErr != nil || n < 0 || n >= len(c.links[id]) {
+		return ""
+	}
+	return c.links[id][n]
+}
+
+func (c *conversation) readerMenu(host *ui.Context, e *mygo.ContextMenuEvent) {
+	var items []*mygo.MenuItem
+	// Keep native commands so selection and focus stay in the clicked frame.
+	native := func(id, label string) {
+		if item := e.Menu.ItemByID(id); item != nil && !item.Disabled && !item.Hidden && item.Submenu == nil {
+			item.Label = label
+			items = append(items, item)
+		}
+	}
+	if e.SelectionText != "" {
+		native(mygo.ContextMenuCopy, "复制")
+	}
+	ref := e.LinkURL
+	if url := c.readerLink(ref); url != "" {
+		action := func(label string, run func(string)) {
+			items = append(items, &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) {
+				host.Post(func() {
+					if c.readerLink(ref) == url {
+						run(url)
+					}
+				})
+			}})
+		}
+		action("打开链接", c.openURL)
+		action("复制链接地址", func(url string) {
+			host.WriteClipboardThen(url, func(err error) {
+				if err != nil {
+					host.AddToast(ui.Toast{Title: "写入剪贴板失败，请重试"})
+				}
+			})
+		})
+	}
+	native(mygo.ContextMenuSelectAll, "全选")
+	if len(items) == 0 {
+		e.PreventDefault()
+		return
+	}
+	e.Menu = mygo.NewMenu(items)
 }

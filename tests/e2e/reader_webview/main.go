@@ -254,7 +254,7 @@ func run() {
 				var err error
 				for j := 0; j < 60; j++ {
 					time.Sleep(150 * time.Millisecond)
-					got, err = eval(`document.readyState==='complete' && window.a?.complete && window.b?.complete && !document.querySelector('[data-mailvell-src]') && !!document.querySelector('#hero') && JSON.stringify([getComputedStyle(window.hero).color,getComputedStyle(window.hero).padding,getComputedStyle(document.documentElement).backgroundColor,window.cid.naturalWidth,window.a.naturalWidth,window.b.naturalWidth,!window.ran,!document.querySelector('iframe,object,script,form,base,link'),!window.local.hasAttribute('src') && window.local.naturalWidth===0,document.querySelector('a').href])`)
+					got, err = eval(`document.readyState==='complete' && window.a?.complete && window.b?.complete && !document.querySelector('[data-mailvell-src]') && !!document.querySelector('#hero') && JSON.stringify([getComputedStyle(window.hero).color,getComputedStyle(window.hero).padding,getComputedStyle(document.documentElement).backgroundColor,window.cid.naturalWidth,window.a.naturalWidth,window.b.naturalWidth,!window.ran,!document.querySelector('iframe,object,script,form,base,link'),!window.local.hasAttribute('src') && window.local.naturalWidth===0,document.querySelector('a').href.replace(/#[1-9][0-9]*$/, '#card')])`)
 					if err == nil && strings.Contains(fmt.Sprint(got), "mailvell-preview") {
 						break
 					}
@@ -263,7 +263,7 @@ func run() {
 				if allow {
 					width = 3
 				}
-				expected := fmt.Sprintf(`["rgb(12, 34, 56)","7px","rgb(24, 24, 27)",3,%d,%d,true,true,true,"https://mailvell-preview.invalid/link/0"]`, width, width)
+				expected := fmt.Sprintf(`["rgb(12, 34, 56)","7px","rgb(24, 24, 27)",3,%d,%d,true,true,true,"https://mailvell-preview.invalid/link/0#card"]`, width, width)
 				check(got == expected, "DOM", i, got, err)
 				time.Sleep(300 * time.Millisecond)
 				if i == 0 {

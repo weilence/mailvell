@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mail"
 )
 
@@ -117,5 +119,47 @@ func TestReaderSwapScope(t *testing.T) {
 		if err != nil || strings.Contains(string(data), scope.Box) || strings.Contains(string(data), scope.Folder) {
 			t.Fatal("mailbox identity crossed the bridge", err)
 		}
+	}
+}
+
+func TestReaderMenu(t *testing.T) {
+	var host *ui.Context
+	tt := ui.NewTester(func() { host = ui.Current() }, 360, 500)
+	defer tt.Close()
+	var opened string
+	const want = "https://example.org/second"
+	c := &conversation{links: map[int][]string{1: {"https://example.org/first"}, 2: {want}}, openURL: func(url string) { opened = url }}
+	menu := func(ref, selection string) []*mygo.MenuItem {
+		e := &mygo.ContextMenuEvent{LinkURL: ref, SelectionText: selection, Menu: mygo.NewMenu([]*mygo.MenuItem{
+			{ID: "reload"}, {ID: "copyLink"}, {ID: "copy"}, {ID: "print"}, {ID: "selectAll"},
+		})}
+		c.readerMenu(host, e)
+		return e.Menu.Items()
+	}
+	for _, ref := range []string{"", want, "https://mailvell-preview.invalid/link/0#3", "https://mailvell-preview.invalid/link/-1#2"} {
+		if items := menu(ref, ""); len(items) != 1 || items[0].Label != "全选" {
+			t.Fatal(ref, items)
+		}
+	}
+	items := menu("https://mailvell-preview.invalid/link/0#2", "selected")
+	if len(items) != 4 || items[0].ID != "copy" || items[1].Label != "打开链接" || items[2].Label != "复制链接地址" || items[3].ID != "selectAll" {
+		t.Fatal(items)
+	}
+	items[1].Click(nil, nil)
+	items[2].Click(nil, nil)
+	tt.Frame()
+	tt.Frame()
+	if opened != want || tt.Clipboard() != want {
+		t.Fatal(opened, tt.Clipboard())
+	}
+	opened = ""
+	delete(c.links, 2)
+	items[1].Click(nil, nil)
+	tt.Frame()
+	if opened != "" {
+		t.Fatal("opened stale link")
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }

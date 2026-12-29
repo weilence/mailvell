@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/emersion/go-imap/v2"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -45,7 +44,7 @@ func measureReader(host *ui.Context, web *mygo.WebView, state *view.State, ac ac
 	check(err == nil && ok == true, "reader warmup failed")
 	box := &view.Mailbox{Account: ac, Folder: "Archive"}
 	for i := 0; i < 27; i++ {
-		box.Items = append(box.Items, mail.Summary{UID: imap.UID(i + 100), Validity: 2, Parent: "performance", Subject: "Performance", Seen: true, From: "Test <user@example.org>"})
+		box.Items = append(box.Items, mail.Summary{UID: mail.LocalID(i + 100), Validity: 2, Parent: "performance", Subject: "Performance", Seen: true, From: "Test <user@example.org>"})
 	}
 	var timings [2][]time.Duration
 	for i, r := range box.Items {
