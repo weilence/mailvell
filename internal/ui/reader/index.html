@@ -65,7 +65,18 @@ a { color:var(--accent) }
 .notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
 .notice span { flex:1 1 auto }
 .notice button { color:inherit; font-weight:600 }
-.file { display:block; margin-bottom:8px; text-align:left; width:100%; background:var(--wash); padding:10px; color:var(--ink) }
+.attachments { margin-bottom:12px; font-size:.93rem }
+.filebar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; margin:-5px -6px 4px }
+.filebar button { padding:4px 6px }
+.filebar button:last-child,.download { color:var(--accent) }
+.files:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px }
+.file { display:flex; align-items:center; gap:9px; flex:1 1 12rem; max-width:min(100%,22rem); min-width:0; text-align:left; background:var(--wash); border:1px solid var(--edge); padding:6px 10px; color:var(--ink); border-radius:8px }
+.file:hover { border-color:var(--accent); background:var(--tint) }
+.paper { width:15px; height:19px; border:1.5px solid currentColor; color:var(--accent); border-radius:3px; flex:none }
+.paper::after { content:""; display:block; margin:7px 3px 0; height:3px; border-block:1px solid }
+.filename { display:grid; flex:1; min-width:0 }
+.size { font-size:.85em; color:var(--muted) }
+.download { font-size:1.2rem; line-height:1; border-bottom:1px solid; padding-bottom:2px }
 /* Keep later cards out of the first paint until the target
    has its initial layout. They still participate in scroll geometry. */
 article.selected.waiting ~ article { visibility:hidden; opacity:0; pointer-events:none }

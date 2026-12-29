@@ -173,7 +173,8 @@ func run() {
 		check(err == nil, "decode GBK", err)
 		return &msg
 	}
-	v := view.NewView(state, view.Actions{LoadThread: func(_ context.Context, keys []view.Key, done func(view.Key, *mc.Message, error)) {
+	saved := make(chan []mc.Attachment, 1)
+	v := view.NewView(state, view.Actions{SaveAttachments: func(files []mc.Attachment) { saved <- files }, LoadThread: func(_ context.Context, keys []view.Key, done func(view.Key, *mc.Message, error)) {
 		for _, k := range keys {
 			if i := state.Box.Peek().Find(k); i >= 0 {
 				done(k, threadMail(state.Box.Peek().Items[i]), nil)
@@ -352,13 +353,13 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(box)
 				state.Chosen.Set(box.Key(item))
-				state.Message.Set(&mc.Message{Summary: item, RemoteImagesAllowed: true, Attachments: []mc.Attachment{{Name: "report.txt"}}, HTML: `<img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
+				state.Message.Set(&mc.Message{Summary: item, RemoteImagesAllowed: true, InlineImages: map[string][]byte{"logo": pic.Bytes()}, Attachments: []mc.Attachment{{Name: "logo.png", ContentID: "logo", Data: pic.Bytes()}, {Name: "report.txt"}}, HTML: `<img src="cid:logo"><img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
 			})
 			layout()
 			waitFor(`document.querySelector('iframe')?.contentDocument?.querySelector('#mark')!=null && document.querySelector('iframe').clientHeight>=1700`)
 			waitFor(`(() => {
  const body = document.querySelector("article.selected .body");
- return body.firstElementChild.matches("button.file") && body.firstElementChild.textContent.includes("report.txt")
+ return body.querySelectorAll(".file").length===1 && body.firstElementChild.matches(".attachments") && body.firstElementChild.textContent.includes("report.txt")
   && !!body.lastElementChild.querySelector("iframe") && !body.querySelector(".actions");
 })()`)
 			select {
@@ -406,10 +407,20 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(sample)
 				state.Chosen.Set(sample.Key(later))
-				state.Message.Set(&mc.Message{Summary: later, Body: "大家好，\n\n评审时间改到周五下午三点。请查看附件里的最新设计稿。\n\n> 上周讨论的两个问题已经解决。", Attachments: []mc.Attachment{{Name: "设计稿.pdf", Data: []byte("example")}}})
+				state.Message.Set(&mc.Message{Summary: later, Body: "大家好，\n\n评审时间改到周五下午三点。请查看附件里的最新设计稿。\n\n> 上周讨论的两个问题已经解决。", Attachments: []mc.Attachment{{Name: "设计稿.pdf", Data: []byte("example")}, {Name: "说明.txt"}, {Name: "示例.png"}, {Name: "notes.md"}}})
 			})
 			waitFor(`document.querySelectorAll('article').length===2 && document.querySelector('iframe')===null && !!document.querySelector('.plain details')`)
 			waitFor(`(document.querySelector('.plain summary').click(),true)`)
+			waitFor(`document.querySelector(".files").hidden && document.querySelector(".filebar").innerText.includes("4 个附件 · 7 B")`)
+			waitFor(`(document.querySelector(".filebar button").click(),true)`)
+			waitFor(`document.querySelectorAll(".file").length===4 && !document.querySelector(".files").hidden`)
+			waitFor(`(document.querySelector(".filebar button:last-child").click(),true)`)
+			select {
+			case files := <-saved:
+				check(len(files) == 4 && files[0].Name == "设计稿.pdf", "wrong files")
+			case <-time.After(2 * time.Second):
+				check(false, "missing save all")
+			}
 			waitFor(`document.querySelector('.plain details').open && document.querySelector('.file').innerText.includes("设计稿.pdf")`)
 			if dir := os.Getenv("MAILVELL_READER_PREVIEW"); dir != "" {
 				layout()

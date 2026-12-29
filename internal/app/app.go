@@ -133,6 +133,7 @@ func (a *app) actions() view.Actions {
 		AbandonQueue:     a.abandonQueue,
 		RetryArchive:     a.retryArchive,
 		SaveAttachment:   a.saveFile,
+		SaveAttachments:  a.saveFiles,
 		CopyMIME:         a.copyMIME,
 		NewReaderView:    mailhtml.NewView,
 		SetImageSender:   a.setImageSender,

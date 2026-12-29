@@ -283,12 +283,51 @@
     return plain;
   }
 
+  function attachments(card, data) {
+    const files = data.Files;
+    if (!files?.length) return;
+    const section = node("section","attachments");
+    section.setAttribute("aria-label","附件");
+    const list = node("div","files");
+    if (files.length > 1) {
+      const bar = node("div","filebar");
+      const summary = files.length+" 个附件 · "+data.Total;
+      const toggle = button("", () => {
+        card.filesOpen = list.hidden;
+        sync();
+      });
+      function sync() {
+        list.hidden = !(card.filesOpen ?? files.length < 4);
+        toggle.textContent = (list.hidden ? "▸ " : "▾ ")+summary;
+        toggle.setAttribute("aria-expanded",String(!list.hidden));
+      }
+      sync();
+      bar.append(toggle, button("全部另存为", () => send(card.id,"saveall")));
+      section.append(bar);
+    }
+    for (const file of files) {
+      const save = button("", () => send(card.id,"save",file.Index),"file");
+      save.title = "另存为 · "+file.Name;
+      save.setAttribute("aria-label",save.title+" · "+file.Size);
+      const icon = node("span","paper");
+      const download = node("span","download","↓");
+      icon.ariaHidden = download.ariaHidden = "true";
+      const text = node("span","filename");
+      text.append(node("bdi","cut",file.Name),node("span","size",file.Size));
+      save.append(icon,text,download);
+      list.append(save);
+    }
+    section.append(list);
+    card.body.append(section);
+  }
+
   function body(card, data) {
     const view = card.body;
     card.el.classList.toggle("waiting", !!data.HTML);
     const previousHeight = view.querySelector("iframe")?.offsetHeight;
     card.cleanup?.();
     view.replaceChildren();
+    attachments(card,data);
     if (data.Notice) {
       const notice = node("div","notice");
       notice.append(node("span",null,data.Notice));
@@ -304,7 +343,6 @@
       }
       view.append(notice);
     }
-    data.Files?.forEach((file,i) => view.append(button("另存为 · "+file, () => send(card.id,"save",i),"file")));
     view.append(data.HTML ? frameBody(card,data.HTML,previousHeight) : plainBody(card,data.Plain));
   }
 

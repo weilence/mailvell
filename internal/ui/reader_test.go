@@ -17,6 +17,41 @@ import (
 	"github.com/weilence/mailvell/internal/mailhtml"
 )
 
+func TestAttachmentList(t *testing.T) {
+	files := []mc.Attachment{{Name: "a.txt", Data: []byte("abc")}, {Name: "b.txt"}, {Name: "c.txt"}, {Name: "d.txt"}}
+	for _, count := range []int{2, 3, 4} {
+		saved := 0
+		v := NewView(NewState(&mc.Config{}, &Mailbox{}), Actions{SaveAttachments: func(f []mc.Attachment) { saved = len(f) }})
+		tt := ui.NewTester(func() { ui.Column().Style(wide).Children(func() { v.attachmentList(files[:count]) }) }, 460, 400)
+		defer tt.Close()
+		tt.Frame()
+		if tt.HasText("a.txt") != (count < 4) {
+			t.Fatal(tt.Texts())
+		}
+		if err := tt.Click("全部另存为"); err != nil || saved != count {
+			t.Fatal(err, saved)
+		}
+		if count == 4 {
+			if err := tt.Click("▸ 4 个附件 · 3 B"); err != nil || !tt.HasText("d.txt") {
+				t.Fatal(err, tt.Texts())
+			}
+		}
+		a, ok := tt.Find("a.txt")
+		b, found := tt.Find("b.txt")
+		if !ok || !found || a.Y != b.Y || a.X >= b.X {
+			t.Fatal(a, b)
+		}
+		if count >= 3 {
+			if c, ok := tt.Find("c.txt"); !ok || c.Y <= a.Y {
+				t.Fatal(c)
+			}
+		}
+		if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+			t.Fatal(tt.Untracked(), tt.StaticEffects())
+		}
+	}
+}
+
 func TestReaderLayoutPreview(t *testing.T) {
 	ac := mc.Account{ID: "preview", Email: "developer@example.org"}
 	date := time.Date(2026, 12, 28, 14, 30, 0, 0, time.Local)
@@ -191,7 +226,8 @@ func TestReaderLayoutPreview(t *testing.T) {
 					}
 					click("收起邮件 Release planning")
 					collapsed, ok := tt.Find("展开邮件 Release planning")
-					if !ok || collapsed != expanded {
+					// Scroll layout can round fractional Y positions differently after reflow.
+					if !ok || collapsed.X != expanded.X || collapsed.W != expanded.W || collapsed.H != expanded.H || math.Abs(float64(collapsed.Y-expanded.Y)) > 0.001 {
 						t.Fatalf("thread header height differs at %s: expanded=%v collapsed=%v", textSize, expanded, collapsed)
 					}
 					click("展开邮件 Release planning")

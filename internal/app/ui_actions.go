@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,16 +43,70 @@ func (a *app) selectionChanged(k, prev key) {
 
 func (a *app) saveFile(f mc.Attachment) {
 	a.run("保存附件", true, func(ctx context.Context) (func(), error) {
-		name := filepath.Base(f.Name)
-		if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, "\\/:\r\n") {
-			name = "attachment.bin"
-		}
+		name := attachmentName(f.Name)
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "保存附件", DefaultPath: name})
 		if err != nil || path == "" {
 			return func() { a.setStatus(statusPlain, "") }, err
 		}
 		return nil, os.WriteFile(path, f.Data, 0600)
 	})
+}
+
+func attachmentName(raw string) string {
+	name := strings.TrimRight(strings.TrimSpace(filepath.Base(strings.ReplaceAll(raw, "\\", "/"))), ". ")
+	if name == "" || !filepath.IsLocal(name) || strings.ContainsAny(name, "\\/:\x00<>\"|?*\r\n") {
+		return "attachment.bin"
+	}
+	return name
+}
+
+func (a *app) saveFiles(files []mc.Attachment) {
+	a.run("保存附件", true, func(ctx context.Context) (func(), error) {
+		dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "选择附件保存位置", Directory: true, CreateDirectories: true})
+		if err != nil {
+			return nil, err
+		}
+		if len(dirs) == 0 {
+			return func() { a.setStatus(statusPlain, "") }, nil
+		}
+		for i, file := range files {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err := writeAttachment(dirs[0], file); err != nil {
+				return nil, fmt.Errorf("已保存 %d/%d 个附件，请检查文件名、目录权限和可用空间", i, len(files))
+			}
+		}
+		return func() { a.setStatus(statusPlain, fmt.Sprintf("已保存 %d 个附件", len(files))) }, nil
+	})
+}
+
+// Reserve a new name atomically, including when two MIME parts share a name.
+func writeAttachment(dir string, file mc.Attachment) error {
+	name := attachmentName(file.Name)
+	ext := filepath.Ext(name)
+	for n := 1; ; n++ {
+		candidate := name
+		if n > 1 {
+			candidate = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
+		}
+		path := filepath.Join(dir, candidate)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(file.Data)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+		}
+		return err
+	}
 }
 
 // Saving a decision must survive navigation without interrupting active reads.

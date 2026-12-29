@@ -54,7 +54,13 @@ type wireBody struct {
 	Plain           []wireBlock
 	Notice          string
 	Sender, CanLoad bool
-	Files           []string
+	Files           []wireFile
+	Total           string `json:",omitempty"`
+	embedded        map[string]bool
+}
+type wireFile struct {
+	Index      int
+	Name, Size string
 }
 type wireBlock struct {
 	Depth int
@@ -65,18 +71,35 @@ type wireRun struct {
 	Link int // one-based, zero means ordinary text
 }
 
+func embeddedFile(m *mc.Message, file mc.Attachment, embedded map[string]bool) bool {
+	return embedded[file.ContentID] && bytes.Equal(file.Data, m.InlineImages[file.ContentID])
+}
+
+func (body *wireBody) addFiles(m *mc.Message) {
+	total := 0
+	for i, file := range m.Attachments {
+		if embeddedFile(m, file, body.embedded) {
+			continue
+		}
+		total += len(file.Data)
+		body.Files = append(body.Files, wireFile{i, file.Name, attachmentSize(len(file.Data))})
+	}
+	if len(body.Files) > 1 {
+		body.Total = attachmentSize(total)
+	}
+}
+
 func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 	m := item.Message
 	body := &wireBody{}
-	for _, file := range m.Attachments {
-		body.Files = append(body.Files, file.Name+" · "+attachmentSize(len(file.Data)))
-	}
 	if item.Plain {
 		body.Notice = "HTML 预览不可用，显示纯文本"
 	} else if m.HTML != "" {
 		doc, err := mailhtml.Render(m.HTML, m.InlineImages, item.Allow, dark)
 		if err == nil {
 			body.HTML = doc.HTML
+			body.embedded = doc.Embedded
+			body.addFiles(m)
 			if doc.Remote && !item.Allow {
 				body.Notice = "远程图片未加载"
 				body.CanLoad = !item.Invalid
@@ -94,6 +117,7 @@ func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 		}
 		body.Notice = "HTML 预览不可用，显示纯文本"
 	}
+	body.addFiles(m)
 	var links []string
 	budget := 512
 	for _, block := range plainBlocks(m.Body) {
@@ -148,7 +172,7 @@ func sameReaderBody(a, b readerItem) bool {
 		maps.EqualFunc(x.InlineImages, y.InlineImages, bytes.Equal) &&
 		slices.EqualFunc(x.Attachments, y.Attachments, func(left, right mc.Attachment) bool {
 			// The page receives only names and sizes. Saving uses the current Go object.
-			return left.Name == right.Name && len(left.Data) == len(right.Data)
+			return left.Name == right.Name && left.ContentID == right.ContentID && len(left.Data) == len(right.Data)
 		})
 }
 
@@ -333,10 +357,16 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) {
 					for id := range c.links {
 						if versions.items[id].Message == nil {
 							delete(c.links, id)
+							delete(c.embedded, id)
 						}
 					}
 					for id, urls := range links {
 						c.links[id] = urls
+					}
+					for _, r := range patch.Cards {
+						if r.Body != nil {
+							c.embedded[r.ID] = r.Body.embedded
+						}
 					}
 				})
 				previous = versions

@@ -146,28 +146,60 @@ func (v *View) messageContent(k Key, m *mc.Message) {
 		})
 		return
 	}
-	if len(m.Attachments) > 0 {
-		ui.Text(fmt.Sprintf("附件 · %d", len(m.Attachments))).Style(v.muted(), s.FontWeight(s.Bold))
-		for _, file := range m.Attachments {
-			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8), s.Padding(9), s.Radius(8),
-				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
-				ui.Icon(clipIcon).Style(v.muted(), s.FontSize(20))
-				ui.Column().Style(grow, s.Gap(2)).Children(func() {
-					ui.Text(file.Name).Style(wide, s.MaxLines(1), s.FontWeight(s.Bold)).Tooltip(file.Name)
-					ui.Text(attachmentSize(len(file.Data))).Style(v.muted())
-				})
-				iconAction(offlineIcon, "另存为 · "+file.Name).OnClick(func() {
-					if v.actions.SaveAttachment != nil {
-						v.actions.SaveAttachment(file)
-					}
-				})
-			})
-		}
-	}
+	v.attachmentList(m.Attachments)
 	if m.HTML != "" {
 		ui.Text("HTML 预览不可用，显示纯文本").Style(v.muted())
 	}
 	v.plainBody(m.Body)
+}
+
+func (v *View) attachmentList(files []mc.Attachment) {
+	if len(files) == 0 {
+		return
+	}
+	list := func() {
+		ui.Row().Style(wide, s.Wrap(true), s.Gap(6)).Children(func() {
+			for _, file := range files {
+				ui.Row().Style(s.Basis(178), grow, s.MaxWidth(310), s.Align(s.Center), s.Gap(6),
+					s.Padding(8), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+					ui.Icon(clipIcon).Style(s.TextColor(s.Palette.Accent), s.FontSize(18))
+					ui.Column().Style(grow).Children(func() {
+						ui.Text(file.Name).Style(wide, s.MaxLines(1)).Tooltip(file.Name)
+						ui.Text(attachmentSize(len(file.Data))).Style(v.muted())
+					})
+					iconAction(offlineIcon, "另存为 · "+file.Name).Disabled(v.state.Locked).OnClick(func() {
+						if v.actions.SaveAttachment != nil {
+							v.actions.SaveAttachment(file)
+						}
+					})
+				})
+			}
+		})
+	}
+	if len(files) == 1 {
+		list()
+		return
+	}
+	total := 0
+	for _, file := range files {
+		total += len(file.Data)
+	}
+	expanded := ui.NewSignal(len(files) < 4)
+	summary := fmt.Sprintf("%d 个附件 · %s", len(files), attachmentSize(total))
+	ui.Row().Style(wide, s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+		ui.Button(func() string {
+			if expanded.Get() {
+				return "▾ " + summary
+			}
+			return "▸ " + summary
+		}).Style(grow).OnClick(func() { expanded.Set(!expanded.Peek()) })
+		ui.Button("全部另存为").Disabled(v.state.Locked).OnClick(func() {
+			if v.actions.SaveAttachments != nil {
+				v.actions.SaveAttachments(files)
+			}
+		})
+	})
+	ui.Show(expanded.Get, list)
 }
 
 func attachmentSize(n int) string {

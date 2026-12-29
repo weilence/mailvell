@@ -43,6 +43,12 @@ func TestDecodeHTMLAlternativesAndInlinePictures(t *testing.T) {
 	if err != nil || !strings.Contains(msg.Body, "Plain version") || !strings.Contains(msg.HTML, "<b>Rich version</b>") || len(msg.InlineImages["logo"]) != 3 || len(msg.Attachments) != 0 {
 		t.Fatalf("unexpected decoded MIME %v %+v", err, msg)
 	}
+	// Some clients mark referenced images as attachments. Keep the ID so
+	// the reader can hide only images it managed to embed.
+	attached, err := DecodeMessage(Summary{}, []byte(strings.Replace(raw, "Disposition: inline", "Disposition: attachment; filename=logo.png", 1)))
+	if err != nil || len(attached.Attachments) != 1 || attached.Attachments[0].ContentID != "logo" || len(attached.InlineImages["logo"]) != 3 {
+		t.Fatal("lost attachment Content-ID", err)
+	}
 	plain, err := DecodeMessage(Summary{}, []byte("Content-Type: text/plain\r\n\r\nJust plain"))
 	if err != nil || plain.HTML != "" || plain.Body != "Just plain" {
 		t.Fatalf("plain MIME %v %+v", err, plain)

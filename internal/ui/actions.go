@@ -52,6 +52,7 @@ type Actions struct {
 	AbandonQueue     func()
 	RetryArchive     func()
 	SaveAttachment   func(mc.Attachment)
+	SaveAttachments  func([]mc.Attachment)
 	CopyMIME         func(Key)
 	NewReaderView    func(mc.ImageProxySettings) (*mygo.WebView, error)
 	SetImageSender   func(string, string, bool)

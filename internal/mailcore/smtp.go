@@ -21,8 +21,9 @@ import (
 )
 
 type Attachment struct {
-	Name string
-	Data []byte
+	Name      string
+	Data      []byte
+	ContentID string `json:"-"`
 }
 
 type Draft struct {

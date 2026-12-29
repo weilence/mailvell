@@ -108,10 +108,11 @@ func parseBody(raw []byte) (string, string, map[string][]byte, []Attachment, err
 			if e != nil {
 				return "", "", nil, nil, e
 			}
-			if cid := strings.Trim(strings.TrimSpace(h.Get("Content-ID")), "<>"); cid != "" {
+			cid := strings.Trim(strings.TrimSpace(h.Get("Content-ID")), "<>")
+			if cid != "" {
 				inline[cid] = data
 			}
-			attachments = append(attachments, Attachment{n, data})
+			attachments = append(attachments, Attachment{Name: n, Data: data, ContentID: cid})
 		}
 	}
 	if len(plain) > 0 {

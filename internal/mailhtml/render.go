@@ -25,10 +25,11 @@ const maxImage = 5 << 20
 const maxDocument = 900 << 10
 
 type Document struct {
-	HTML   string
-	Remote bool
-	Quotes int
-	Links  map[string]string
+	HTML     string
+	Remote   bool
+	Quotes   int
+	Links    map[string]string
+	Embedded map[string]bool
 }
 
 const policy = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:%s; connect-src 'none'; frame-src 'none'; object-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>:where(html){%s}:where(body){margin:0;overflow-wrap:anywhere;display:flow-root}:where(img){max-width:100%%}</style>`
@@ -134,6 +135,12 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			return ""
 		}
 		remaining -= len(data)
+		if data != "" {
+			if d.Embedded == nil {
+				d.Embedded = make(map[string]bool)
+			}
+			d.Embedded[id] = true
+		}
 		return data
 	}
 	css := func(raw string) string {

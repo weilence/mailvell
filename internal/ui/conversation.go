@@ -218,14 +218,15 @@ type conversation struct {
 	nextID, focus    int
 	// A pointer selection inside a card changes the toolbar target without
 	// jumping the document to the beginning of that card.
-	local   Key
-	send    func(readerSnapshot)
-	openURL func(string)
-	links   map[int][]string
+	local    Key
+	send     func(readerSnapshot)
+	openURL  func(string)
+	links    map[int][]string
+	embedded map[int]map[string]bool
 }
 
 func newConversation(v *View) *conversation {
-	return &conversation{view: v, links: make(map[int][]string), displayedSubject: ui.NewSignal("")}
+	return &conversation{view: v, links: make(map[int][]string), embedded: make(map[int]map[string]bool), displayedSubject: ui.NewSignal("")}
 }
 
 // The native subject follows the displayed page. A delayed acknowledgment
@@ -279,6 +280,7 @@ func (c *conversation) watch(rows *ui.Memo[[]Row], jump *ui.Signal[*Key]) {
 				c.cards = nil
 				c.selected, c.local = Key{}, Key{}
 				clear(c.links)
+				clear(c.embedded)
 				c.send(readerSnapshot{})
 			}
 			return
@@ -317,6 +319,7 @@ func (c *conversation) reconcile(rows []Row, chosen Key, jump bool) {
 		c.ctx, c.cancel = context.WithCancel(context.Background())
 		clear(old)
 		clear(c.links)
+		clear(c.embedded)
 	}
 	c.cards = make([]*cardState, 0, len(rows))
 	for _, r := range rows {
@@ -502,8 +505,18 @@ func (c *conversation) command(text string) {
 			card.plain = true
 			c.publish()
 		case "save":
-			if n < len(m.Attachments) && v.actions.SaveAttachment != nil {
+			if n < len(m.Attachments) && !embeddedFile(m, m.Attachments[n], c.embedded[id]) && v.actions.SaveAttachment != nil {
 				v.actions.SaveAttachment(m.Attachments[n])
+			}
+		case "saveall":
+			var files []mc.Attachment
+			for _, file := range m.Attachments {
+				if !embeddedFile(m, file, c.embedded[id]) {
+					files = append(files, file)
+				}
+			}
+			if len(files) > 1 && v.actions.SaveAttachments != nil {
+				v.actions.SaveAttachments(files)
 			}
 		case "images":
 			if !card.granted && v.actions.GrantImages != nil {
