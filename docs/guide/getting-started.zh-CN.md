@@ -8,13 +8,16 @@
 
 ```powershell
 $env:CGO_ENABLED = '0'
-go run .
+go run ./cmd/mailvell-desktop
 ```
 
-构建 `build/windows-amd64/Mailvell.exe` 时运行以下命令。
+构建 `build/windows-amd64/mailvell-desktop.exe` 时运行以下命令。
 
 ```powershell
 go tool mygo build -skip-installer .
+if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
+Move-Item build/windows-amd64/Mailvell.exe build/windows-amd64/mailvell-desktop.exe -Force
+go build -o build/windows-amd64/mailvell.exe ./cmd/mailvell
 ```
 
 ## 首次启动
@@ -22,6 +25,18 @@ go tool mygo build -skip-installer .
 首次启动时，Mailvell 默认在系统钥匙串中创建加密密钥。新安装创建失败时可以重试，也可以确认使用明文存储。已有加密数据必须先用原密钥解锁。详见[存储模式与备份](offline.zh-CN.md)。
 
 点击「添加邮箱」，按[账户配置](accounts.zh-CN.md)完成验证。首次同步需要联网。准备[离线使用](offline.zh-CN.md)前打开需要缓存的邮件。重启后默认继续阅读，可在「设置 → 阅读与外观 → 启动时」修改。
+
+## 本地命令行
+
+在「设置 → 邮件隐私」启用命令行访问，再为目标邮箱点击「允许查询」。停用总开关会保留选择。撤销某个邮箱的查询权限后，该邮箱的旧邮件 ID 也无法使用。查询时可关闭桌面应用，加密模式仍需要系统钥匙串解锁。
+
+```powershell
+go run ./cmd/mailvell account list --json
+go run ./cmd/mailvell mail search "invoice" --limit 5 --json
+go run ./cmd/mailvell skills get search
+```
+
+将搜索结果的 ID 传给 `mail read <ID> --json`。查询只覆盖本地索引，正文未缓存时请先在桌面端打开邮件。把 CLI 加入 PATH 后，可用 `mailvell install-skills --target codex` 或 `--target claude` 安装用户级入口，追加 `--project` 则安装到当前项目。所有调用者共享授权，外部 AI 服务可能接收命令输出。不要向不可信程序授予本机文件或钥匙串访问权限。
 
 ## 深色阅读
 

@@ -1,5 +1,6 @@
 {
   "name": "Mailvell",
+  "main": "./cmd/mailvell-desktop",
   "identifier": "io.github.weilence.mailvell",
   "version": "0.1.0",
   "out": "build",

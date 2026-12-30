@@ -171,6 +171,8 @@ func (s SyncSettings) Validate() error {
 }
 
 type Config struct {
+	CLIEnabled   bool       `json:"CLIEnabled,omitempty"`
+	CLIQuery     []CLIGrant `json:"CLIQuery,omitempty"`
 	Accounts     []account.Account
 	Identities   []account.Identity
 	Sync         *SyncSettings       `json:"Sync,omitempty"`
@@ -298,6 +300,10 @@ func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, e
 		}
 		staged = append(staged, w.key)
 	}
+	next.CLIQuery = slices.DeleteFunc(slices.Clone(next.CLIQuery), func(g CLIGrant) bool {
+		a, ok := next.AccountByID(g.ID)
+		return !ok || GrantFor(a) != g
+	})
 	if err := s.saveUnlocked(next); err != nil {
 		return rollback(err)
 	}
@@ -337,6 +343,7 @@ func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refr
 		// Keep concurrently saved global settings even when the caller holds
 		// an older configuration snapshot.
 		c.Sync = latest.Sync
+		c.CLIEnabled, c.CLIQuery = latest.CLIEnabled, latest.CLIQuery
 		c.ImageSenders = latest.ImageSenders
 		c.ImageProxy = latest.ImageProxy
 	}
@@ -489,6 +496,7 @@ func (s Store) PutIdentity(c Config, i account.Identity, secret string) (Config,
 		return c, err
 	} else if exists {
 		c.Sync = latest.Sync
+		c.CLIEnabled, c.CLIQuery = latest.CLIEnabled, latest.CLIQuery
 		c.ImageSenders = latest.ImageSenders
 		c.ImageProxy = latest.ImageProxy
 	}

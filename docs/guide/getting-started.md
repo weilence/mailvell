@@ -8,13 +8,16 @@ Use Go 1.27.3 or later. The project pins MyGo in `go.mod`. There is no installer
 
 ```powershell
 $env:CGO_ENABLED = '0'
-go run .
+go run ./cmd/mailvell-desktop
 ```
 
-To build `build/windows-amd64/Mailvell.exe`, run
+To build `build/windows-amd64/mailvell-desktop.exe`, run
 
 ```powershell
 go tool mygo build -skip-installer .
+if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
+Move-Item build/windows-amd64/Mailvell.exe build/windows-amd64/mailvell-desktop.exe -Force
+go build -o build/windows-amd64/mailvell.exe ./cmd/mailvell
 ```
 
 ## First launch
@@ -22,6 +25,18 @@ go tool mygo build -skip-installer .
 By default Mailvell creates an encryption key in the system keyring. If creation fails on a fresh installation, retry or explicitly choose plaintext storage. Existing encrypted profiles require the original key. See [storage modes and backup](offline.md).
 
 Select **添加邮箱** (Add mailbox) and follow [account setup](accounts.md). The first sync needs network access. Open a message to cache it before going [offline](offline.md). On restart, the default is to resume reading. Change this under **设置 → 阅读与外观 → 启动时**.
+
+## Local CLI
+
+In **设置 → 邮件隐私**, select **启用命令行访问**, then **允许查询** for each mailbox. Disabling the master switch keeps your choices. Revocation also blocks old message IDs. The desktop app can be closed. Encrypted data still requires the system keyring.
+
+```powershell
+go run ./cmd/mailvell account list --json
+go run ./cmd/mailvell mail search "invoice" --limit 5 --json
+go run ./cmd/mailvell skills get search
+```
+
+Pass a result ID to `mail read <ID> --json`. Searches cover the local index only. Open missing bodies in the desktop app first. With the CLI on PATH, run `mailvell install-skills --target codex` or `--target claude` for your user, or add `--project` for the current project. All callers share access. External AI services may receive command output. Restrict access to local files and the system keyring.
 
 ## Reading in dark mode
 

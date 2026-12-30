@@ -6,19 +6,21 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/gofrs/flock"
 	"github.com/weilence/mailvell/internal/mail"
 	mailhtml "github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/profile"
 	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
 	"github.com/weilence/mailvell/internal/vault"
 )
 
 type startupData struct {
-	profile         profile
+	profile         profile.Profile
 	store           mc.Store
 	cfg             mc.Config
 	disk            *storage.Cache
@@ -44,26 +46,27 @@ var errDatabase = errors.New("无法打开邮件数据库，请检查存储空�
 var errConfig = errors.New("无法读取账户配置，请检查文件权限或恢复原始配置")
 
 type launcher struct {
-	root        profile
+	root        profile.Profile
+	session     *profile.Session
 	lock        *flock.Flock
 	verify      bool
 	initialMode string
 }
 
 func (l *launcher) open(action startupAction, progress func(int, int)) (*startupData, error) {
-	if l.root.config == "" {
-		p, err := defaultProfile()
+	if l.root.Config == "" {
+		p, err := profile.Default()
 		if err != nil {
 			return nil, err
 		}
 		l.root = p
 	}
 	if l.lock == nil {
-		dir := filepath.Dir(l.root.config)
+		dir := filepath.Dir(l.root.Config)
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, err
 		}
-		lock := flock.New(filepath.Join(dir, "storage.lock"))
+		lock := l.root.DesktopLock()
 		ok, err := lock.TryLock()
 		if err != nil {
 			return nil, err
@@ -73,75 +76,142 @@ func (l *launcher) open(action startupAction, progress func(int, int)) (*startup
 		}
 		l.lock = lock
 	}
-	p, err := l.root.active()
+	if l.session != nil {
+		if err := l.session.Close(); err != nil {
+			return nil, err
+		}
+		l.session = nil
+	}
+	// A long-running reader can defer routine startup maintenance. Never
+	// skip a requested mode change, first initialization or recovery.
+	maintenanceErr := l.maintain(action, progress)
+	if maintenanceErr != nil && (!errors.Is(maintenanceErr, profile.ErrBusy) || l.verify || action != retryStartup) {
+		return nil, maintenanceErr
+	}
+	session, err := l.root.OpenExisting()
+	if err != nil && maintenanceErr != nil {
+		return nil, maintenanceErr
+	}
 	if err != nil {
 		return nil, err
 	}
+	data, err := loadStartup(session.Profile, session.Keys)
+	if err != nil {
+		session.Close()
+		return nil, err
+	}
+	l.session = session
+	return data, nil
+}
+
+func (l *launcher) close() {
+	if l.session != nil {
+		l.session.Close()
+		l.session = nil
+	}
+	if l.lock != nil {
+		l.lock.Unlock()
+		l.lock = nil
+	}
+}
+
+// No database handle survives the handoff from exclusive maintenance to
+// shared access. A new session resolves the active profile again.
+func (l *launcher) maintain(action startupAction, progress func(int, int)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	lock, err := l.root.Exclusive(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	return l.prepare(action, progress)
+}
+
+func (l *launcher) prepare(action startupAction, progress func(int, int)) error {
+	p, err := l.root.Active()
+	if err != nil {
+		return err
+	}
 	// An environment setting may initialize a new profile, never convert an existing one.
-	if l.initialMode != "" && !p.plain() && p.empty() && p.other().empty() {
-		if _, e := os.Stat(p.modePath()); errors.Is(e, os.ErrNotExist) {
+	if l.initialMode != "" && !p.Plain() && p.Empty() && p.Other().Empty() {
+		if _, e := os.Stat(p.ModePath()); errors.Is(e, os.ErrNotExist) {
 			switch l.initialMode {
 			case "plain":
 				action = choosePlain
 			case "encrypted":
 			default:
-				return nil, errors.New("MAILVELL_STORAGE_MODE 只支持 plain 或 encrypted")
+				return errors.New("MAILVELL_STORAGE_MODE 只支持 plain 或 encrypted")
 			}
 		}
 	}
 	if action == choosePlain {
-		if p.plain() || !p.empty() || !p.other().empty() {
-			return nil, vault.ErrLocked
+		if p.Plain() || !p.Empty() || !p.Other().Empty() {
+			return vault.ErrLocked
 		}
-		p = p.other()
-		if err = p.selectMode(); err != nil {
-			return nil, err
+		p = p.Other()
+		if err = p.SelectMode(); err != nil {
+			return err
 		}
 	}
-	keys, err := p.keys()
+	keys, err := p.Keys()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	id, err := p.pending(keys)
+	id, err := p.Pending(keys)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if l.verify {
 		l.verify = false
 		if id == "" {
-			return nil, errRequest
+			return errRequest
 		}
 	}
 	if id != "" {
 		switch action {
 		case cancelMigration:
-			if err = p.cancel(id); err != nil {
-				return nil, err
+			if err = p.Cancel(id); err != nil {
+				return err
 			}
 		case migrateProfile:
-			if err = p.migrate(keys, id, progress); err != nil {
-				return nil, &migrationFailure{err}
+			if err = p.Migrate(keys, id, progress); err != nil {
+				return &migrationFailure{err}
 			}
-			return l.open(retryStartup, progress)
+			return l.prepare(retryStartup, progress)
 		default:
-			return nil, errMigration
+			return errMigration
 		}
 	}
-	st := p.store(keys)
+	cfg, err := p.Store(keys).Load()
+	if err != nil {
+		return errConfig
+	}
+	disk, err := storage.OpenCurrent(p.Cache, keys)
+	if err != nil {
+		return errDatabase
+	}
+	defer disk.Close()
+	disk.SetCacheLimits(cacheLimits(cfg))
+	if err = disk.Trim(context.Background()); err != nil {
+		log.Print("无法清理邮件缓存")
+	}
+	return p.Finish(keys)
+}
+
+func loadStartup(p profile.Profile, keys *vault.Keys) (*startupData, error) {
+	st := p.Store(keys)
 	cfg, err := st.Load()
 	if err != nil {
 		return nil, errConfig
 	}
-	disk, err := storage.OpenCurrent(p.cache, keys)
+	disk, err := storage.OpenExisting(p.Cache, keys, false)
 	if err != nil {
 		return nil, errDatabase
 	}
 	d := &startupData{profile: p, store: st, cfg: cfg, disk: disk, folders: make(map[string][]mail.Folder)}
 	ctx := context.Background()
 	disk.SetCacheLimits(cacheLimits(cfg))
-	if err = disk.Trim(ctx); err != nil {
-		log.Print("无法清理邮件缓存")
-	}
 	for _, ac := range cfg.Accounts {
 		if folders, e := disk.Folders(ctx, ac); e == nil {
 			d.folders[ac.ID] = folders
@@ -152,12 +222,8 @@ func (l *launcher) open(action startupAction, progress func(int, int)) (*startup
 		disk.Close()
 		return nil, errDatabase
 	}
-	if err = p.finish(keys); err != nil {
-		disk.Close()
-		return nil, err
-	}
-	d.layout, _ = keys.ReadFile(filepath.Join(p.config, "layout.json"))
-	d.session, _ = keys.ReadFile(filepath.Join(p.config, "session.json"))
+	d.layout, _ = keys.ReadFile(filepath.Join(p.Config, "layout.json"))
+	d.session, _ = keys.ReadFile(filepath.Join(p.Config, "session.json"))
 	return d, nil
 }
 
@@ -193,7 +259,7 @@ func (a *app) shutdown() {
 	a.disk.Close()
 }
 
-// Run keeps exclusive ownership through shutdown. MyGo spawns a replacement
+// Run holds the desktop instance lock through shutdown. MyGo spawns a replacement
 // immediately after OnQuit, before App.Run returns.
 func Run() {
 	l := &launcher{initialMode: os.Getenv("MAILVELL_STORAGE_MODE")}
@@ -219,15 +285,12 @@ func Run() {
 		if current != nil {
 			current.shutdown()
 			if current.switchMode {
-				p := profile{config: filepath.Dir(current.store.Path)}
-				if p.request(current.store.Keys) != nil {
+				if l.session.Request(current.store.Keys) != nil {
 					log.Print("无法保存加密切换请求")
 				}
 			}
 		}
-		if l.lock != nil {
-			l.lock.Unlock()
-		}
+		l.close()
 	})
 	if err = mygo.App.Run(); err != nil {
 		log.Fatal(err)

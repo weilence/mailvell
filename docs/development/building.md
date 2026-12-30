@@ -9,7 +9,12 @@
 ```powershell
 $env:CGO_ENABLED = '0'
 go tool mygo build -skip-installer .
+if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
+Move-Item build/windows-amd64/Mailvell.exe build/windows-amd64/mailvell-desktop.exe -Force
+go build -o build/windows-amd64/mailvell.exe ./cmd/mailvell
 ```
+
+MyGo 根据应用展示名生成 `Mailvell.exe`，在不区分大小写的文件系统上必须先重命名桌面产物，避免覆盖。重建后再加入 CLI。
 
 ## 隔离启动
 
@@ -17,7 +22,7 @@ go tool mygo build -skip-installer .
 
 ```powershell
 $dir = New-Item -ItemType Directory -Path ("build/session-" + [guid]::NewGuid().ToString("N"))
-Start-Process -FilePath (Resolve-Path build/windows-amd64/Mailvell.exe) -Environment @{
+Start-Process -FilePath (Resolve-Path build/windows-amd64/mailvell-desktop.exe) -Environment @{
     APPDATA = $dir.FullName
     LOCALAPPDATA = $dir.FullName
 }

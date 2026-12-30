@@ -30,6 +30,7 @@
 
 - [账户与发件身份管理](design/accounts.md)
 - [写邮件、回复与转发](design/composer.md)
+- [命令行与 AI 技能](design/cli.md)
 - [主窗口与阅读位置](design/layout.md)
 - [邮件列表](design/message-list.md)
 - [邮箱导航](design/navigation.md)
@@ -42,6 +43,7 @@
 ### 技术架构
 
 - [邮箱后端与认证](architecture/backends.md)
+- [命令行与桌面共享数据](architecture/cli.md)
 - [应用架构](architecture/overview.md)
 - [阅读器与会话定位](architecture/reader.md)
 - [授权与内容安全](architecture/security.md)

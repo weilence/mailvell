@@ -1,4 +1,5 @@
-package app
+// Package profile manages the shared local storage layout and mode changes.
+package profile
 
 import (
 	"bytes"
@@ -17,35 +18,35 @@ import (
 const plainDir = "plain-v1"
 const switchFile = "switch-mode"
 
-type profile struct {
-	config, cache string
-	ring          vault.Keyring
+type Profile struct {
+	Config, Cache string
+	Ring          vault.Keyring
 }
 
-func defaultProfile() (profile, error) {
+func Default() (Profile, error) {
 	config, err := mc.DefaultConfigDir()
 	if err != nil {
-		return profile{}, err
+		return Profile{}, err
 	}
 	cache, err := storage.DefaultDir()
-	return profile{config, cache, mc.Keyring{}}, err
+	return Profile{config, cache, mc.Keyring{}}, err
 }
-func (p profile) modePath() string { return filepath.Join(filepath.Dir(p.config), "storage-mode") }
-func (p profile) plain() bool      { return filepath.Base(p.config) == plainDir }
-func (p profile) other() profile {
+func (p Profile) ModePath() string { return filepath.Join(filepath.Dir(p.Config), "storage-mode") }
+func (p Profile) Plain() bool      { return filepath.Base(p.Config) == plainDir }
+func (p Profile) Other() Profile {
 	name := plainDir
-	if p.plain() {
+	if p.Plain() {
 		name = vault.Directory
 	}
-	return profile{filepath.Join(filepath.Dir(p.config), name), filepath.Join(filepath.Dir(p.cache), name), p.ring}
+	return Profile{filepath.Join(filepath.Dir(p.Config), name), filepath.Join(filepath.Dir(p.Cache), name), p.Ring}
 }
-func (p profile) dirs() []string {
-	if strings.EqualFold(p.cache, p.config) {
-		return []string{p.config}
+func (p Profile) dirs() []string {
+	if strings.EqualFold(p.Cache, p.Config) {
+		return []string{p.Config}
 	}
-	return []string{p.config, p.cache}
+	return []string{p.Config, p.Cache}
 }
-func (p profile) checkDirs() error {
+func (p Profile) checkDirs() error {
 	for _, dir := range p.dirs() {
 		info, err := os.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -61,7 +62,7 @@ func (p profile) checkDirs() error {
 	return nil
 }
 
-func (p profile) empty() bool {
+func (p Profile) Empty() bool {
 	for _, dir := range p.dirs() {
 		entries, e := os.ReadDir(dir)
 		if len(entries) != 0 || (e != nil && !errors.Is(e, os.ErrNotExist)) {
@@ -70,16 +71,16 @@ func (p profile) empty() bool {
 	}
 	return true
 }
-func (p profile) active() (profile, error) {
+func (p Profile) Active() (Profile, error) {
 	if err := p.checkDirs(); err != nil {
 		return p, err
 	}
-	if err := p.other().checkDirs(); err != nil {
+	if err := p.Other().checkDirs(); err != nil {
 		return p, err
 	}
-	data, err := os.ReadFile(p.modePath())
+	data, err := os.ReadFile(p.ModePath())
 	if errors.Is(err, os.ErrNotExist) {
-		if !p.other().empty() && p.empty() {
+		if !p.Other().Empty() && p.Empty() {
 			return p, errors.New("缺少本地存储模式记录，请恢复配置目录")
 		}
 		return p, nil
@@ -89,12 +90,12 @@ func (p profile) active() (profile, error) {
 	}
 	switch string(data) {
 	case plainDir:
-		if p.other().empty() && !p.empty() {
+		if p.Other().Empty() && !p.Empty() {
 			return p, vault.ErrLocked
 		}
-		return p.other(), nil
+		return p.Other(), nil
 	case vault.Directory:
-		if p.empty() && !p.other().empty() {
+		if p.Empty() && !p.Other().Empty() {
 			return p, vault.ErrLocked
 		}
 		return p, nil
@@ -103,23 +104,23 @@ func (p profile) active() (profile, error) {
 	}
 }
 
-func (p profile) selectMode() error {
-	return vault.Plain().WriteFile(p.modePath(), []byte(filepath.Base(p.config)))
+func (p Profile) SelectMode() error {
+	return vault.Plain().WriteFile(p.ModePath(), []byte(filepath.Base(p.Config)))
 }
 
-func (p profile) keys() (*vault.Keys, error) {
-	if p.plain() {
+func (p Profile) Keys() (*vault.Keys, error) {
+	if p.Plain() {
 		return vault.Plain(), nil
 	}
-	return vault.Unlock(p.config, p.cache, p.ring)
+	return vault.Unlock(p.Config, p.Cache, p.Ring)
 }
 
-func (p profile) request(keys *vault.Keys) error {
-	return keys.WriteFile(filepath.Join(p.config, switchFile), []byte(mc.NewID()))
+func (p Profile) Request(keys *vault.Keys) error {
+	return keys.WriteFile(filepath.Join(p.Config, switchFile), []byte(mc.NewID()))
 }
 
-func (p profile) pending(keys *vault.Keys) (string, error) {
-	data, err := keys.ReadFile(filepath.Join(p.config, switchFile))
+func (p Profile) Pending(keys *vault.Keys) (string, error) {
+	data, err := keys.ReadFile(filepath.Join(p.Config, switchFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -132,29 +133,29 @@ func (p profile) pending(keys *vault.Keys) (string, error) {
 	return string(data), nil
 }
 
-func (p profile) cancel(id string) error {
+func (p Profile) Cancel(id string) error {
 	// Never leave partially decrypted mail after canceling a transfer.
-	if dst := p.other(); !dst.empty() {
-		if b, err := os.ReadFile(filepath.Join(dst.config, "transfer-id")); err == nil && string(b) == "staging-"+id {
+	if dst := p.Other(); !dst.Empty() {
+		if b, err := os.ReadFile(filepath.Join(dst.Config, "transfer-id")); err == nil && string(b) == "staging-"+id {
 			if err = dst.removeCopy("staging-" + id); err != nil {
 				return err
 			}
 		}
 	}
-	return os.Remove(filepath.Join(p.config, switchFile))
+	return os.Remove(filepath.Join(p.Config, switchFile))
 }
 
-func (p profile) store(keys *vault.Keys) mc.Store {
-	st := mc.Store{Keys: keys, Secrets: p.ring, Path: filepath.Join(p.config, "mailboxes.json")}
-	if p.plain() {
-		st.Secrets = vault.NewFileSecrets(p.config)
+func (p Profile) Store(keys *vault.Keys) mc.Store {
+	st := mc.Store{Keys: keys, Secrets: p.Ring, Path: filepath.Join(p.Config, "mailboxes.json")}
+	if p.Plain() {
+		st.Secrets = vault.NewFileSecrets(p.Config)
 	}
 	return st
 }
 
 // Only remove an inactive copy made by this particular transfer. A separate
 // random ID in each directory distinguishes it from an unrelated profile.
-func (p profile) removeCopy(id string) error {
+func (p Profile) removeCopy(id string) error {
 	for _, dir := range p.dirs() {
 		b, err := os.ReadFile(filepath.Join(dir, "transfer-id"))
 		if errors.Is(err, os.ErrNotExist) {
@@ -173,7 +174,7 @@ func (p profile) removeCopy(id string) error {
 	}
 	return nil
 }
-func (p profile) mark(id string) error {
+func (p Profile) mark(id string) error {
 	for _, dir := range p.dirs() {
 		if err := vault.Plain().WriteFile(filepath.Join(dir, "transfer-id"), []byte(id)); err != nil {
 			return err
@@ -184,8 +185,8 @@ func (p profile) mark(id string) error {
 
 // A single atomic mode change commits both directories. If interrupted after
 // that change, finish retiring the previous copy before accepting new writes.
-func (p profile) finish(keys *vault.Keys) error {
-	path := filepath.Join(p.config, "retire")
+func (p Profile) Finish(keys *vault.Keys) error {
+	path := filepath.Join(p.Config, "retire")
 	data, err := keys.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -196,18 +197,18 @@ func (p profile) finish(keys *vault.Keys) error {
 	if err = p.mark("active-" + string(data)); err != nil {
 		return err
 	}
-	if err = p.other().removeCopy("previous-" + string(data)); err != nil {
+	if err = p.Other().removeCopy("previous-" + string(data)); err != nil {
 		return err
 	}
 	return os.Remove(path)
 }
 
-func (p profile) migrate(from *vault.Keys, id string, progress func(int, int)) (err error) {
-	dst := p.other()
+func (p Profile) Migrate(from *vault.Keys, id string, progress func(int, int)) (err error) {
+	dst := p.Other()
 	if err = p.checkContents(); err != nil {
 		return err
 	}
-	if !dst.empty() {
+	if !dst.Empty() {
 		if err = dst.removeCopy("staging-" + id); err != nil {
 			return err
 		}
@@ -219,11 +220,11 @@ func (p profile) migrate(from *vault.Keys, id string, progress func(int, int)) (
 	defer func() {
 		if !committed {
 			for _, key := range staged {
-				if e := dst.ring.Delete(key); e != nil {
+				if e := dst.Ring.Delete(key); e != nil {
 					err = errors.Join(err, errors.New("未能清理新建的钥匙串凭证"))
 				}
 			}
-			err = errors.Join(err, to.DiscardNewKey(dst.ring))
+			err = errors.Join(err, to.DiscardNewKey(dst.Ring))
 			for _, dir := range dst.dirs() {
 				err = errors.Join(err, os.RemoveAll(dir))
 			}
@@ -232,23 +233,23 @@ func (p profile) migrate(from *vault.Keys, id string, progress func(int, int)) (
 	if err = dst.mark("staging-" + id); err != nil {
 		return err
 	}
-	if dst.plain() {
+	if dst.Plain() {
 		to = vault.Plain()
 	} else {
-		to, err = vault.Create(dst.config, dst.ring)
+		to, err = vault.Create(dst.Config, dst.Ring)
 		if err != nil {
 			return err
 		}
 	}
 	for _, name := range []string{"mailboxes.json", "layout.json", "session.json"} {
-		b, e := from.ReadFile(filepath.Join(p.config, name))
+		b, e := from.ReadFile(filepath.Join(p.Config, name))
 		if errors.Is(e, os.ErrNotExist) {
 			continue
 		}
 		if e != nil {
 			return e
 		}
-		path := filepath.Join(dst.config, name)
+		path := filepath.Join(dst.Config, name)
 		if e = to.WriteFile(path, b); e != nil {
 			return e
 		}
@@ -257,14 +258,14 @@ func (p profile) migrate(from *vault.Keys, id string, progress func(int, int)) (
 			return fmt.Errorf("文件校验失败 %s", name)
 		}
 	}
-	if err = copyCredentials(p.store(from), dst.store(to), &staged); err != nil {
+	if err = copyCredentials(p.Store(from), dst.Store(to), &staged); err != nil {
 		return err
 	}
-	if err = storage.CopyCache(p.cache, dst.cache, from, to, progress); err != nil {
+	if err = storage.CopyCache(p.Cache, dst.Cache, from, to, progress); err != nil {
 		return err
 	}
 	// Reopen through the same connection path used on ordinary startup.
-	check, e := storage.OpenCurrent(dst.cache, to)
+	check, e := storage.OpenCurrent(dst.Cache, to)
 	if e != nil {
 		return e
 	}
@@ -274,10 +275,10 @@ func (p profile) migrate(from *vault.Keys, id string, progress func(int, int)) (
 	if err = p.mark("previous-" + id); err != nil {
 		return err
 	}
-	if err = to.WriteFile(filepath.Join(dst.config, "retire"), []byte(id)); err != nil {
+	if err = to.WriteFile(filepath.Join(dst.Config, "retire"), []byte(id)); err != nil {
 		return err
 	}
-	if err = dst.selectMode(); err != nil {
+	if err = dst.SelectMode(); err != nil {
 		return err
 	}
 	committed = true
@@ -286,7 +287,7 @@ func (p profile) migrate(from *vault.Keys, id string, progress func(int, int)) (
 
 // Refuse to retire unrelated files, links or nested backups along with a
 // managed profile. Nothing outside the two application directories is copied.
-func (p profile) checkContents() error {
+func (p Profile) checkContents() error {
 	for _, dir := range p.dirs() {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
@@ -316,7 +317,7 @@ func (p profile) checkContents() error {
 			if !d.IsDir() {
 				switch rel {
 				case vault.CredentialsFile:
-					if p.plain() && dir == p.config {
+					if p.Plain() && dir == p.Config {
 						return nil
 					}
 				case "mail.db", "mail.db-shm", "mail.db-wal", "mail.db-journal", "keyref", "mailboxes.json", "layout.json", "session.json", switchFile, "transfer-id":

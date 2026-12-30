@@ -178,7 +178,20 @@ func (a *app) actions() view.Actions {
 		CacheAvailable: func() bool {
 			return a.disk != nil
 		},
-		PlainStorage:               a.store.Keys.IsPlain(),
+		PlainStorage: a.store.Keys.IsPlain(),
+		SetCLI: func(grant *mc.CLIGrant, enable bool) {
+			store := a.store
+			a.run("保存命令行访问权限", true, func(ctx context.Context) (func(), error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				next, err := store.PutCLI(grant, enable)
+				if err != nil {
+					return nil, err
+				}
+				return func() { a.updateConfig(next) }, nil
+			})
+		},
 		SwitchEncryption:           a.restartForMigration,
 		RefreshCacheUsage:          a.refreshCacheUsage,
 		QueueCacheSave:             a.queueCacheSave,

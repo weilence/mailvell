@@ -12,6 +12,7 @@ Mailvell 是一款使用 Go 和 MyGo 构建的原生桌面邮件客户端。你�
 - 管理多个邮箱及独立 SMTP 发件身份。Google 登录默认使用 Gmail API，新添加的 Outlook.com 和 Microsoft 365 账号默认使用 Microsoft Graph，也可选 IMAP 和 SMTP。Graph 分目录增量同步，同一封邮件移动后复用本地缓存。已有 IMAP 账号可在账号管理中切换并重新授权。
 - 连续阅读会话、搜索缓存邮件，离线标记、移动或归档邮件，联网后自动同步。
 - 写信、回复与转发支持附件。本地草稿重启后自动恢复。远程图片需要授权。
+- 在「设置 → 邮件隐私」按账户授权后，可用独立命令行离线搜索并阅读缓存邮件。用 `go run ./cmd/mailvell --help` 查看命令。
 
 ## 从源码运行
 
@@ -19,7 +20,7 @@ Mailvell 是一款使用 Go 和 MyGo 构建的原生桌面邮件客户端。你�
 
 ```powershell
 $env:CGO_ENABLED = '0'
-go run .
+go run ./cmd/mailvell-desktop
 ```
 
 点击「添加邮箱」。浏览器登录需要[配置 OAuth](docs/guide/oauth.zh-CN.md)。构建和阅读器修复见[快速开始](docs/guide/getting-started.zh-CN.md)。

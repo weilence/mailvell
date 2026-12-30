@@ -30,6 +30,7 @@ Start with domain rules and interaction scenarios. Architecture covers implement
 
 - [Accounts and senders](design/accounts.md)
 - [Composer](design/composer.md)
+- [CLI and AI skills](design/cli.md)
 - [Layout and session restore](design/layout.md)
 - [Message list](design/message-list.md)
 - [Folder navigation](design/navigation.md)
@@ -42,6 +43,7 @@ Start with domain rules and interaction scenarios. Architecture covers implement
 ### Architecture
 
 - [Mail backends](architecture/backends.md)
+- [CLI and desktop data sharing](architecture/cli.md)
 - [Overview](architecture/overview.md)
 - [Reader](architecture/reader.md)
 - [Security](architecture/security.md)

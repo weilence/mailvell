@@ -92,6 +92,7 @@ type Actions struct {
 
 	// Cache settings.
 	PlainStorage      bool
+	SetCLI            func(*mc.CLIGrant, bool)
 	SwitchEncryption  func()
 	CacheAvailable    func() bool
 	RefreshCacheUsage func()

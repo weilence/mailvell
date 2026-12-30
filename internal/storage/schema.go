@@ -34,7 +34,7 @@ func DefaultDir() (string, error) {
 	return filepath.Join(d, "Mailvell", vault.Directory), nil
 }
 
-var errSchema = errors.New("unsupported cache schema")
+var ErrSchema = errors.New("缓存版本不兼容，请核对命令行与桌面应用的版本")
 
 // OpenCurrent keeps incompatible caches (including unsaved sent copies and
 // local drafts) separate from this build's index and message files.
@@ -46,7 +46,7 @@ func OpenCurrent(dir string, keys *vault.Keys) (*Cache, error) {
 		return nil, err
 	}
 	c, err := Open(dir, keys)
-	if errors.Is(err, errSchema) {
+	if errors.Is(err, ErrSchema) {
 		return Open(separate, keys)
 	}
 	return c, err
@@ -66,17 +66,51 @@ func setDBKey(conn *sqlite3.Conn, keys *vault.Keys) error {
 }
 
 func openDatabase(dir string, keys *vault.Keys) (*sql.DB, error) {
+	return connect(dir, keys, "rwc")
+}
+
+// OpenExisting opens the selected database without creating a file, running
+// schema initialization or changing the journal mode.
+func OpenExisting(dir string, keys *vault.Keys, readOnly bool) (*Cache, error) {
+	separate := filepath.Join(dir, "cache-v6")
+	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
+		dir = separate
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	mode := "rw"
+	if readOnly {
+		mode = "ro"
+	}
+	db, err := connect(dir, keys, mode)
+	if err != nil {
+		return nil, err
+	}
+	var version int
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err == nil && version != 6 {
+		err = ErrSchema
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Cache{keys: keys, db: db, root: dir, limits: map[string]int64{}}, nil
+}
+
+func connect(dir string, keys *vault.Keys, mode string) (*sql.DB, error) {
 	if keys == nil {
 		return nil, vault.ErrLocked
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+	if mode == "rwc" {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	path, err := filepath.Abs(filepath.Join(dir, "mail.db"))
 	if err != nil {
 		return nil, err
 	}
-	uri := fileURI(path) + "?_txlock=deferred"
+	uri := fileURI(path) + "?_txlock=deferred&mode=" + mode
 	if !keys.IsPlain() {
 		uri += "&vfs=adiantum"
 	}
@@ -169,7 +203,7 @@ func initSchema(db *sql.DB) error {
 		return err
 	}
 	if v != 0 && v != 6 {
-		return fmt.Errorf("%w %d", errSchema, v)
+		return fmt.Errorf("%w %d", ErrSchema, v)
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return err
@@ -186,7 +220,7 @@ func initSchema(db *sql.DB) error {
 		return tx.Commit()
 	}
 	if v != 0 {
-		return fmt.Errorf("%w %d", errSchema, v)
+		return fmt.Errorf("%w %d", ErrSchema, v)
 	}
 	_, err = tx.Exec(`
  CREATE TABLE folders (

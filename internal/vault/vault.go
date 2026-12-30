@@ -106,6 +106,23 @@ func keyID(id []byte) string { return "local-v1-" + hex.EncodeToString(id) }
 // Unlock never replaces an existing reference or guesses that a failed
 // keyring lookup means this is a new profile.
 func Unlock(config, cache string, ring Keyring) (*Keys, error) {
+	if _, err := os.Lstat(filepath.Join(config, "keyref")); !errors.Is(err, os.ErrNotExist) {
+		return UnlockExisting(config, ring)
+	}
+	for _, dir := range []string{config, cache} {
+		entries, e := os.ReadDir(dir)
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
+		if len(entries) != 0 {
+			return nil, ErrReference
+		}
+	}
+	return Create(config, ring)
+}
+
+// UnlockExisting never provisions a key, even if both directories are empty.
+func UnlockExisting(config string, ring Keyring) (*Keys, error) {
 	path := filepath.Join(config, "keyref")
 	ref, err := os.ReadFile(path)
 	if err == nil {
@@ -123,19 +140,10 @@ func Unlock(config, cache string, ring Keyring) (*Keys, error) {
 		}
 		return derive(master), nil
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrReference
 	}
-	for _, dir := range []string{config, cache} {
-		entries, e := os.ReadDir(dir)
-		if e != nil && !errors.Is(e, os.ErrNotExist) {
-			return nil, e
-		}
-		if len(entries) != 0 {
-			return nil, ErrReference
-		}
-	}
-	return Create(config, ring)
+	return nil, err
 }
 
 // Create provisions a brand new key slot without replacing a key reference.

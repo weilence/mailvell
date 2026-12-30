@@ -42,7 +42,7 @@ func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	must(t, err)
 	must(t, c.StorePage(t.Context(), a, "INBOX", Page{Folders: []mail.Folder{{Name: "Archive"}}}, true))
 	must(t, c.Close())
-	if _, err := Open(dir, testutil.Keys); !errors.Is(err, errSchema) {
+	if _, err := Open(dir, testutil.Keys); !errors.Is(err, ErrSchema) {
 		t.Fatalf("original schema replaced: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cache-v6", "mail.db")); err != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/profile"
 	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/vault"
@@ -19,11 +20,9 @@ import (
 
 func newLauncher(t *testing.T, ring vault.Keyring) *launcher {
 	t.Helper()
-	l := &launcher{root: profile{filepath.Join(t.TempDir(), vault.Directory), filepath.Join(t.TempDir(), vault.Directory), ring}}
+	l := &launcher{root: profile.Profile{Config: filepath.Join(t.TempDir(), vault.Directory), Cache: filepath.Join(t.TempDir(), vault.Directory), Ring: ring}}
 	t.Cleanup(func() {
-		if l.lock != nil {
-			l.lock.Unlock()
-		}
+		l.close()
 	})
 	return l
 }
@@ -46,6 +45,8 @@ func TestProfileRoundTrip(t *testing.T) {
 	grant := oauth.Grant{Provider: oauth.Google, ID: "grant"}
 	alias := account.Identity{AccountID: ac.ID, ID: "alias"}
 	cfg := mc.Config{Accounts: []account.Account{ac, {ID: "second", Grant: grant}}, Identities: []account.Identity{alias}}
+	cfg.CLIEnabled = true
+	cfg.CLIQuery = []mc.CLIGrant{mc.GrantFor(ac)}
 	must(d.store.Secrets.Set(grant.Key(), "refresh"))
 	must(d.store.Secrets.Set(alias.SecretKey(), "independent"))
 	wantIn := "in-test"
@@ -61,24 +62,27 @@ func TestProfileRoundTrip(t *testing.T) {
 	id, err := d.disk.QueueSent(ctx, ac, ac.DefaultSender(), raw)
 	must(err)
 	for _, file := range []string{"layout.json", "session.json"} {
-		must(d.store.Keys.WriteFile(filepath.Join(d.profile.config, file), []byte(marker)))
+		must(d.store.Keys.WriteFile(filepath.Join(d.profile.Config, file), []byte(marker)))
 	}
 	for _, plain := range []bool{true, false} {
 		old := d.profile
 		must(d.disk.Close())
-		must(old.request(d.store.Keys))
+		must(old.Request(d.store.Keys))
 		if _, err = l.open(retryStartup, nil); !errors.Is(err, errMigration) {
 			t.Fatal("no request", err)
 		}
 		d, err = l.open(migrateProfile, nil)
 		must(err)
-		if d.store.Keys.IsPlain() != plain || !old.empty() {
+		if d.store.Keys.IsPlain() != plain || !old.Empty() {
 			t.Fatal("mode or cleanup")
 		}
 		if len(d.cfg.Accounts) != 2 || d.cfg.Accounts[0].Email != ac.Email || string(d.session) != marker || string(d.layout) != marker {
 			t.Fatal("config lost")
 		}
 		savedAc := d.cfg.Accounts[0]
+		if !d.cfg.AllowsQuery(savedAc) || d.cfg.AllowsQuery(d.cfg.Accounts[1]) {
+			t.Fatal("migration changed CLI authorization")
+		}
 		if v, e := d.store.Secrets.Get(savedAc.SecretKey()); e != nil || v != wantIn {
 			t.Fatal("IMAP credential lost", e)
 		}
@@ -96,7 +100,7 @@ func TestProfileRoundTrip(t *testing.T) {
 			t.Setenv("MAILVELL_SECRET_IN", wantIn)
 			must(d.store.Secrets.(*vault.FileSecrets).SetPassword(savedAc.SecretKey(), "env:MAILVELL_SECRET_IN"))
 		}
-		db, err := os.ReadFile(filepath.Join(d.profile.cache, "mail.db"))
+		db, err := os.ReadFile(filepath.Join(d.profile.Cache, "mail.db"))
 		must(err)
 		if bytes.HasPrefix(db, []byte("SQLite format 3")) != plain {
 			t.Fatal("database mode")
@@ -144,18 +148,18 @@ func TestFailedMigrationKeepsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.disk.Close()
-	paths, _ := filepath.Glob(filepath.Join(d.profile.cache, "messages", "*", "*", "*.eml.zst"))
+	paths, _ := filepath.Glob(filepath.Join(d.profile.Cache, "messages", "*", "*", "*.eml.zst"))
 	if len(paths) != 1 {
 		t.Fatal("fixture missing")
 	}
 	if err = os.WriteFile(paths[0], []byte("damaged"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.profile.request(d.store.Keys); err != nil {
+	if err = d.profile.Request(d.store.Keys); err != nil {
 		t.Fatal(err)
 	}
 	var failure *migrationFailure
-	if _, err = l.open(migrateProfile, nil); !errors.As(err, &failure) || !d.profile.other().empty() {
+	if _, err = l.open(migrateProfile, nil); !errors.As(err, &failure) || !d.profile.Other().Empty() {
 		t.Fatal("partial destination", err)
 	}
 	d, err = l.open(cancelMigration, nil)
@@ -187,7 +191,7 @@ func TestStartupPlainChoice(t *testing.T) {
 	cacheClick(t, tt, "详细信息")
 	cacheClick(t, tt, "使用明文存储")
 	cacheClick(t, tt, "取消")
-	if !l.root.empty() {
+	if !l.root.Empty() {
 		t.Fatal("cancel wrote data")
 	}
 	cacheClick(t, tt, "使用明文存储")
@@ -232,7 +236,7 @@ func TestLockedProfileDoesNotDowngrade(t *testing.T) {
 	}
 	d.disk.Close()
 	l.initialMode = "plain"
-	l.root.ring = offlineRing{}
+	l.root.Ring = offlineRing{}
 	_, err = l.open(retryStartup, nil)
 	if !errors.Is(err, vault.ErrLocked) || promptFor(err).plain {
 		t.Fatal("unsafe fallback", err)
@@ -250,24 +254,33 @@ func TestInterruptedTransferRestarts(t *testing.T) {
 	}
 	p, k := d.profile, d.store.Keys
 	d.disk.Close()
-	if err = p.request(k); err != nil {
+	if err = p.Request(k); err != nil {
 		t.Fatal(err)
 	}
-	id, err := p.pending(k)
+	id, err := p.Pending(k)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = p.other().mark("staging-" + id); err != nil {
+	for _, dir := range []string{p.Other().Config, p.Other().Cache} {
+		if err = vault.Plain().WriteFile(filepath.Join(dir, "transfer-id"), []byte("staging-"+id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = os.WriteFile(filepath.Join(p.Other().Cache, "mail.db"), []byte("partial"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(p.other().cache, "mail.db"), []byte("partial"), 0600); err != nil {
-		t.Fatal(err)
+	l.close()
+	exclusive, e := l.root.Exclusive(t.Context())
+	if e != nil {
+		t.Fatal(e)
 	}
-	if err = p.migrate(k, id, nil); err != nil {
+	err = p.Migrate(k, id, nil)
+	exclusive.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a crash after selecting the destination but before retiring the source.
-	if p.empty() {
+	if p.Empty() {
 		t.Fatal("source removed before commit")
 	}
 	d, err = l.open(retryStartup, nil)
@@ -275,7 +288,7 @@ func TestInterruptedTransferRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.disk.Close()
-	if !d.store.Keys.IsPlain() || !p.empty() {
+	if !d.store.Keys.IsPlain() || !p.Empty() {
 		t.Fatal("did not complete cleanup")
 	}
 }
@@ -287,7 +300,7 @@ func TestStartupMigrationFailureCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.disk.Close()
-	if err = d.profile.request(d.store.Keys); err != nil {
+	if err = d.profile.Request(d.store.Keys); err != nil {
 		t.Fatal(err)
 	}
 	var opened *startupData
@@ -310,7 +323,7 @@ func TestPlainStartupAndCredentialRollback(t *testing.T) {
 	l := newLauncher(t, nil)
 	l.initialMode = "plain"
 	d, err := l.open(retryStartup, nil)
-	if err != nil || !d.profile.plain() {
+	if err != nil || !d.profile.Plain() {
 		t.Fatal("plain startup", err)
 	}
 	ac := cacheTestAccount()
@@ -323,10 +336,10 @@ func TestPlainStartupAndCredentialRollback(t *testing.T) {
 	if err = d.disk.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.profile.request(d.store.Keys); err != nil {
+	if err = d.profile.Request(d.store.Keys); err != nil {
 		t.Fatal(err)
 	}
-	l.root.ring = ring
+	l.root.Ring = ring
 	var failure *migrationFailure
 	if _, err = l.open(migrateProfile, nil); !errors.As(err, &failure) || len(ring) != 0 {
 		t.Fatal("missing SMTP must roll back", err, len(ring))

@@ -4,7 +4,7 @@
 
 每行描述一个交付目标。「部分完成」表示已有可用能力，仍有未满足的验收条件。「待实施」指该项的新增范围。
 
-目标是让 Mailvell 成为可靠的日常邮件客户端，继续采用 Go + MyGo 原生界面、多邮箱、离线优先及独立 SMTP 发件身份。日历、联系人管理、AI、MCP 集成及收费功能不属于这一阶段。
+目标是让 Mailvell 成为可靠的日常邮件客户端，继续采用 Go + MyGo 原生界面、多邮箱、离线优先及独立 SMTP 发件身份。日历、联系人管理、内置 AI、MCP 集成及收费功能不属于这一阶段。
 
 ## 第一优先级（P0）：可靠性、后台同步、全局检索
 
@@ -54,3 +54,13 @@ P0-2 和 P0-3 应共享后台同步调度，不做两套同步实现。P0-4 可�
 - [IMAP4rev2 RFC 9051](https://www.rfc-editor.org/rfc/rfc9051.html) 和 [离线 IMAP 同步 RFC 4549](https://www.rfc-editor.org/info/rfc4549/)：UID、IDLE、对账；[SQLite FTS5](https://www.sqlite.org/fts5.html)：索引及 trigram 局限。
 - [Thunderbird 全局搜索](https://support.mozilla.org/en-US/kb/global-search)、[快速筛选](https://support.mozilla.org/en-US/kb/quick-filter-toolbar)、[邮件规则](https://support.mozilla.org/en-US/kb/organize-your-messages-using-filters)、[会话分组](https://support.mozilla.org/en-US/kb/message-threading-thunderbird)；[Apple Mail 会话阅读](https://support.apple.com/guide/mail/read-and-respond-to-emails-mlhlp1010/mac)：交互参考，而非照搬。
 - [Gmail OAuth 2.0/XOAUTH2](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol)、[Microsoft IMAP/SMTP OAuth](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)：提供商认证参考；实际可用性需验证注册、权限和策略。
+
+## 命令行与 AI 技能
+
+外部 AI 客户端和用户通过同一套命令查询邮件、准备草稿，人工发送。参见[命令与验收](design/cli.md)和[共享数据与故障边界](architecture/cli.md)。以下按依赖顺序实施。
+
+1. 已提取共享存储管理逻辑。分开桌面初始化与 CLI 打开已有数据的路径，验证[共享锁、单实例与独占迁移](architecture/cli.md#存储锁与模式切换)、两种模式的解锁行为和失败恢复。
+2. 已拆分桌面和命令行入口，继续跨平台验证纯 Go 构建、桌面包名称、独立启动和钥匙串访问。提供无需解锁的帮助及按需读取的内嵌技能。
+3. 已实现桌面查询授权、账户隔离、稳定 ID 和只读本地查询。与 P0-4 共用搜索能力，验证离线运行、撤权和模式切换后授权不扩大。
+4. 验证跨进程同步、缓存操作、OAuth 刷新和明文凭证写入互斥后，接入收件箱拉取、正文按需读取及独立授权的附件下载。与 P0-2、P0-3 共用同步机制。
+5. 实现本地草稿、桌面审核和接管。用双进程验收覆盖并发更新、重启恢复及用户手动发送边界。

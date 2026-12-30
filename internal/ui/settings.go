@@ -100,7 +100,7 @@ func (v *View) settingsCategories() {
 			})
 		})
 		ui.Dynamic(func() {
-			el := ui.Button("").Label("邮件隐私").Tooltip("远程图片与可信发件人例外").Style(item).Disabled(v.state.Locked).OnClick(func() {
+			el := ui.Button("").Label("邮件隐私").Tooltip("命令行访问与远程图片例外").Style(item).Disabled(v.state.Locked).OnClick(func() {
 				v.state.PrefsOpen.Set(false)
 				v.state.StorageOpen.Set(false)
 				v.state.SyncOpen.Set(false)
