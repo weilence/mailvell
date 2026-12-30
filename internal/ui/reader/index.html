@@ -64,15 +64,31 @@ iframe { display:block; width:100%; border:none; height:1px; visibility:hidden }
 .quote { border-left:2px solid #7893bb; padding-left:10px; color:var(--muted) }
 a { color:var(--accent) }
 .notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
-.trackers { color:var(--warn); background:var(--notice); border-radius:8px; margin-bottom:12px; padding:8px 10px }
-.trackers summary,.trackers button { color:inherit }
-.trackers summary strong { margin-inline-start:12px }
-.tracker-row,.tracker-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px }
-.tracker-row bdi { overflow-wrap:anywhere }
-.tracker-row span { flex:1 1 150px }
-.tracker-actions { display:flex; gap:8px; flex-wrap:wrap }
-.tracker-confirm,.tracker-purpose,.tracker-scope { flex-basis:100%; overflow-wrap:anywhere }
-.tracker-purpose button { text-decoration:underline }
+.trackers,.image-failure { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; color:var(--muted); font-size:.93rem }
+.trackers button,.image-failure button { color:var(--accent) }
+.tracker-dialog { width:min(420px,calc(100% - 24px)); max-height:calc(100% - 24px); padding:18px; border:1px solid var(--edge); border-radius:12px; background:var(--paper); color:var(--ink); font-size:1rem; box-shadow:0 10px 36px #0002; overscroll-behavior:contain }
+.tracker-dialog[open] { display:flex; flex-direction:column }
+.tracker-dialog::backdrop { background:#10182852 }
+.tracker-dialog h2 { margin:0; font-size:1.15rem }
+.tracker-dialog p { margin:6px 0 12px; color:var(--muted) }
+.tracker-list { overflow:auto; overscroll-behavior:contain; border-block:1px solid var(--edge) }
+.tracker-row { padding:12px 4px; overflow-wrap:anywhere }
+.tracker-row + .tracker-row { border-top:1px solid var(--edge) }
+.tracker-row .row { justify-content:space-between }
+.tracker-row .row bdi { font-weight:600 }
+.tracker-row .row span { color:var(--muted); flex:none }
+.tracker-row p button { padding:0 4px }
+.tracker-actions:not([hidden]),.tracker-dialog footer { display:flex; justify-content:flex-end; align-items:center }
+.tracker-actions button { background:var(--tint) }
+.tracker-actions button:hover { text-decoration:underline }
+.tracker-actions button + button { margin-left:2px }
+.tracker-options:not([hidden]) { display:grid; margin:6px 0 0 auto; padding:4px; width:fit-content; background:var(--wash); border-radius:8px }
+.tracker-options button { text-align:start; color:var(--ink) }
+.tracker-options button:hover { background:var(--paper) }
+.tracker-confirm { text-align:end }
+.tracker-confirm p { text-align:start }
+.tracker-dialog footer { padding-top:12px; gap:8px }
+.tracker-dialog footer button:last-child { color:var(--ink); background:var(--wash) }
 .notice span { flex:1 1 auto }
 .notice button { color:inherit; font-weight:600 }
 .attachments { margin-bottom:12px; font-size:.93rem }

@@ -39,18 +39,18 @@ Go 统一下载邮件正文中的远程资源。宿主页和正文的 CSP 仅允
 | [Mailchimp 打开回执样例](https://bengtan.com/blog/whats-in-email-tracking-links-and-pixels/) | `list-manage.com` 或其子域下的 `/track/open.php`。其他资源路径保留。 |
 | [SendGrid 回执机制](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/tracking)与[品牌域名样例](https://academy.insiderone.com/docs/faq-about-email-analytics-1) | 路径为 `/wf/open`，且域名为 `sendgrid.net` 或其子域，或带有非空 `upn` 参数。品牌域名可以不同，单独的参数名不足以判断。 |
 | [Postmark 回执样例](https://www.gblock.app/articles/is-postmark-tracking-your-email-block-2026) | `ea.pstmrk.it/open` 且含非空 `m` 参数，限定到打开回执，不涉及点击链接。 |
-| 离线规则包 | [EasyPrivacy 邮件像素](https://github.com/easylist/easylist/blob/15016199c58c59ef454b487c0c0b1aaa18b239df/easyprivacy/easyprivacy_general_emailtrackers.txt)和 [Trocker 打开跟踪](https://github.com/trockerapp/trocker/blob/079679ccc46a3fd8b4dc2c6db624d3131e4a6853/chrome/tracker-data.js)只选取有明确主机与路径的规则。内置判断未命中时按此顺序匹配，详情标明来源。 |
+| 离线规则包 | [EasyPrivacy 邮件像素](https://github.com/easylist/easylist/blob/15016199c58c59ef454b487c0c0b1aaa18b239df/easyprivacy/easyprivacy_general_emailtrackers.txt)和 [Trocker 打开跟踪](https://github.com/trockerapp/trocker/blob/079679ccc46a3fd8b4dc2c6db624d3131e4a6853/chrome/tracker-data.js)只选取有明确主机与路径的规则。在服务商回执判断之后、隐藏像素判断之前按此顺序匹配。 |
 | 隐藏像素 | 同一元素宽高都不超过 1 像素，且带有 `hidden` 属性，或行内样式指定不显示、不可见或完全透明。尺寸来自 HTML 属性或行内样式。行内声明按 `!important` 和声明顺序判断，注释与字符串内容不作为隐藏证据。单独的小尺寸、隐藏样式、跨域或长参数不足以定性。 |
 
 同一邮件中，去掉片段后相同的地址共用检测结果。普通图片、候选图和 CSS 背景图指向同一地址时，任意一处符合隐藏像素条件即拦截该地址。不会把不同元素的尺寸和隐藏属性拼成一次命中。样式表选择器、父元素隐藏以及使用普通商品图片记录打开行为的情况仍可能漏判。规则随版本发布，不在线更新。
 
 首次需要额外规则时，下载线程读取两个独立数据文件，进程内复用只读域名索引。缺失、格式错误或超过 256 KiB 的文件单独跳过，保留其他规则和内置判断。主机名忽略大小写及末尾的点。`example.org` 只匹配自身，`.example.org` 只匹配子域，`*.example.org` 两者都匹配。路径区分大小写，末尾为 `/` 时按此前缀匹配，否则完整匹配。规则末尾的 `?` 要求查询串非空，不搜索参数内容。规则来源和维护方式见[构建指南](../development/building.md#离线跟踪规则)。
 
-用途规则只为已拦截的图片补充说明。按发件地址、HTTPS 图片主机及路径前缀匹配。规则缺失、格式错误或版本不支持时保留通用提示。官方链接必须使用 HTTPS，主机限定为规则主机或其子域。页面只收到临时编号、原因、域名、可授权的发件地址及说明文本。系统浏览器只在用户点击后打开由 Go 按当前命中编号取得的文档地址，邮件参数不传给文档站点。
+用途规则只为已拦截的图片补充说明。按发件地址、HTTPS 图片主机及路径前缀匹配。规则缺失、格式错误或版本不支持时保留通用提示。官方链接必须使用 HTTPS，主机限定为规则主机或其子域。页面只收到临时编号、域名、可授权的发件地址、用途说明及是否有官方文档的标记。系统浏览器只在用户点击后打开由 Go 按当前命中编号取得的文档地址，邮件参数不传给文档站点。
 
-「始终允许此来源」按邮箱、单一发件地址和精确图片主机授权，不包含子域。每次重定向重新判断。保存成功后重试匹配项，撤销时取消旧请求并更新受影响卡片。地址由来信声明，无法据此验证身份。用途规则不参与授权决策。
+「始终允许此来源（所有用途）」按邮箱、单一发件地址和精确图片主机授权，不包含子域。每次重定向重新判断。保存成功后重试匹配项，撤销时取消旧请求并更新受影响卡片。地址由来信声明，无法据此验证身份。用途规则不参与授权决策。
 
-用户确认「仅本次加载」后，Go 核验当前卡片及命中编号，为选中地址签发新本地编号，直接重试该地址，仅首跳豁免跟踪判断。网络限制和后续重定向检查仍然有效。关闭邮件、撤权或重建正文时丢弃临时状态，不写入配置或图片授权。
+「允许加载」和「全部加载」仅提交打开弹窗时列出的相应图片编号。Go 逐个核验当前卡片及命中编号，为选中地址签发新本地编号，直接重试该地址，仅首跳豁免跟踪判断。网络限制和后续重定向检查仍然有效。关闭邮件、撤权或重建正文时丢弃临时状态，不写入配置或图片授权。
 
 ## 本地隐私
 

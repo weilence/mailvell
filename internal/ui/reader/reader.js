@@ -339,6 +339,7 @@
   }
 
   function dispose(card) {
+    card.body?.querySelector(".tracker-dialog[open]")?.close();
     card.cleanup?.();
     for (const child of card.children) child.cleanup?.();
     card.children.clear();
@@ -451,50 +452,94 @@
     }
   }
 
-  function trackerRow(card, item) {
-    const row = node("div","tracker-row");
-    row.append(node("bdi",null,item.Domain),node("span",null,item.Reason));
-    const actions = node("div","tracker-actions");
-    function ask(always, trigger) {
-      if (locked) return;
-      const warning = node("div","tracker-confirm");
-      if (item.Purpose) {
-        const info = node("div","tracker-purpose",item.Purpose+" ");
-        info.append(button("官方说明 ↗",()=>send(card.id,"tracker-help",item.ID)));
-        warning.append(info);
-      }
-      if (always) {
-        const scope = node("div","tracker-scope","仅对当前邮箱生效。允许加载来自 ");
-        scope.append(node("bdi",null,item.Sender)," 的邮件中由 ",node("bdi",null,item.Domain),
-          " 提供的所有跟踪图片。发件地址可能被冒用。可在「设置 → 邮件隐私」中移除。");
-        warning.append(scope);
-      }
-      warning.append(node("span",null,"加载后，发件人可能获知你的 IP 地址和阅读时间。"));
-      const cancel = button("取消",()=>{
-        warning.replaceWith(actions);
-        trigger.focus();
-      });
-      const confirm = button(always ? "确认始终允许" : "确认加载",()=>{
-        if (locked) return;
-        confirm.disabled = true;
-        send(card.id,always ? "tracker-source" : "tracker",item.ID);
-      });
-      warning.onkeydown = e => {
-        if (e.key === "Escape") { e.stopPropagation(); cancel.click(); }
-      };
-      warning.append(cancel,confirm);
-      actions.replaceWith(warning);
-      cancel.focus();
+  // Grant only the IDs visible when the dialog opened. New hits, including
+  // further redirects, must be reviewed separately.
+  function trackerDetails(card, panel, items) {
+    if (locked) return;
+    const dialog = node("dialog","tracker-dialog");
+    dialog.setAttribute("aria-label","已拦截的图片");
+    dialog.onclose = () => dialog.remove();
+    dialog.onpointerdown = e => e.stopPropagation();
+    const title = node("h2",null,"已拦截的图片");
+    const list = node("div","tracker-list");
+    const footer = node("footer");
+    const close = button("关闭",()=>dialog.close());
+    close.autofocus = true;
+    const load = group => {
+      if (locked || !dialog.open) return;
+      dialog.close();
+      for (const item of group) send(card.id,"tracker",item.ID);
+    };
+    const groups = new Map();
+    for (const item of items) {
+      const key = JSON.stringify([item.Domain,item.Purpose]);
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(item);
     }
-    const once = button("仅本次加载",()=>ask(false,once));
-    actions.append(once);
-    if (item.Sender) {
-      const always = button("始终允许此来源",()=>ask(true,always));
-      actions.append(always);
+    for (const group of groups.values()) {
+      const first = group[0], domain = first.Domain;
+      const row = node("section","tracker-row");
+      const heading = node("div","row");
+      heading.append(node("bdi",null,domain),node("span",null,group.length+" 张"));
+      const info = node("p",null,first.Purpose);
+      info.id = "tracker-purpose-"+card.id+"-"+first.ID;
+      const help = group.find(item=>item.HasHelp);
+      if (help) info.append(button("官方说明 ↗",()=>send(card.id,"tracker-help",help.ID)));
+      row.append(heading,info);
+      const actions = node("div","tracker-actions");
+      const once = button("允许加载",()=>load(group));
+      once.title = "仅本次加载";
+      once.setAttribute("aria-label","仅本次加载 "+domain+" 的图片");
+      once.setAttribute("aria-describedby",info.id);
+      actions.append(once);
+      if (first.Sender) {
+        const options = node("div","tracker-options");
+        const more = button("▾",()=>expand(options.hidden));
+        more.setAttribute("aria-label","更多加载选项");
+        function expand(open) {
+          options.hidden = !open;
+          more.setAttribute("aria-expanded",String(open));
+        }
+        expand(false);
+        actions.append(more);
+        const always = button("始终允许此来源（所有用途）",()=>{
+          expand(false);
+          actions.hidden = true;
+          const confirm = node("div","tracker-confirm");
+          const scope = node("p");
+          scope.append("仅在当前邮箱中，始终允许来自 ",node("bdi",null,first.Sender),
+            " 的邮件加载 ",node("bdi",null,domain)," 的所有跟踪图片。发件地址可能被冒用。可在「设置 → 邮件隐私」中移除。");
+          const cancel = button("取消",()=>{
+            confirm.remove();
+            actions.hidden = false;
+            more.focus();
+          });
+          confirm.append(scope,cancel,button("确认始终允许",()=>{
+            if (locked || !dialog.open) return;
+            dialog.close();
+            send(card.id,"tracker-source",first.ID);
+          }));
+          row.append(confirm);
+          cancel.focus();
+        });
+        options.append(button("仅本次加载",()=>load(group)),always);
+        row.append(actions,options);
+        row.onkeydown = e => {
+          if (e.key !== "Escape") return;
+          const cancel = row.querySelector(".tracker-confirm button");
+          if (!cancel && options.hidden) return;
+          e.preventDefault();
+          if (cancel) cancel.click();
+          else { expand(false); more.focus(); }
+        };
+      } else row.append(actions);
+      list.append(row);
     }
-    for (const action of actions.children) action.disabled = locked;
-    row.append(actions);
-    return row;
+    if (groups.size > 1) footer.append(button("全部加载",()=>load(items)));
+    footer.append(close);
+    dialog.append(title,node("p",null,"加载图片后，发件人可能获知你的 IP 地址和阅读时间。"),list,footer);
+    panel.append(dialog);
+    dialog.showModal();
   }
 
   window.updateTrackers = updates => {
@@ -510,11 +555,11 @@
       let failure = card.body.querySelector(":scope > .image-failure");
       if (update.Failed) {
         if (!failure) {
-          failure = node("div","notice image-failure");
+          failure = node("div","image-failure");
           failure.append(node("span"),button("重试加载", () => send(card.id,"retry-images")));
           card.body.querySelector("iframe.main").parentElement.before(failure);
         }
-        failure.firstChild.textContent = update.Failed+" 张远程图片加载失败，"+update.Failure+"。";
+        failure.firstChild.textContent = update.Failed+" 张图片加载失败";
       } else if (failure) {
         if (failure.contains(document.activeElement)) card.more.focus({preventScroll:true});
         failure.remove();
@@ -527,26 +572,16 @@
         continue;
       }
       if (!panel) {
-        panel = node("details","trackers");
-        const summary = node("summary");
-        summary.append(node("span"),node("strong",null,"详情"));
-        panel.append(summary);
+        panel = node("div","trackers");
+        const details = button("详情",()=>trackerDetails(card,panel,panel.items));
+        details.setAttribute("aria-label","查看已拦截的图片详情");
+        details.setAttribute("aria-haspopup","dialog");
+        details.disabled = locked;
+        panel.append(node("span"),details);
         card.body.querySelector("iframe.main").parentElement.before(panel);
       }
-      panel.querySelector("summary span").textContent = "已拦截 "+update.Blocked.length+" 个疑似跟踪器";
-      const keep = new Set(update.Blocked.map(item=>String(item.ID)));
-      for (const row of panel.querySelectorAll(".tracker-row")) {
-        if (!keep.has(row.dataset.id)) {
-          if (row.contains(document.activeElement)) panel.firstChild.focus({preventScroll:true});
-          row.remove();
-        }
-      }
-      for (const item of update.Blocked) {
-        if (panel.querySelector('[data-id="'+item.ID+'"]')) continue;
-        const row = trackerRow(card,item);
-        row.dataset.id = item.ID;
-        panel.append(row);
-      }
+      panel.items = update.Blocked;
+      panel.firstChild.textContent = "已拦截 "+panel.items.length+" 张图片";
       restore();
     }
     return true;
@@ -702,6 +737,7 @@
     const restore = anchor();
     const lockChanged = locked !== state.Locked;
     locked = state.Locked;
+    if (locked || focus !== state.Focus) root.querySelector(".tracker-dialog[open]")?.close();
     document.documentElement.classList.toggle("dark",state.Dark);
     if (scale !== state.Scale) {
       scale = state.Scale;

@@ -49,6 +49,8 @@ func hiddenPixel(n *html.Node, props map[string]cssProperty) bool {
 	return hidden && tinyDimension(width) && tinyDimension(height)
 }
 
+const hiddenPixelReason = "图片尺寸不超过 1×1 像素且被显式隐藏"
+
 // These identify open receipts, not every image served by a mail provider.
 // Sources and example formats are documented in docs/architecture/security.md.
 func trackerReason(u *url.URL, pixel bool) string {
@@ -68,8 +70,11 @@ func trackerReason(u *url.URL, pixel bool) string {
 			return "Postmark 邮件打开回执"
 		}
 	}
-	if pixel {
-		return "图片尺寸不超过 1×1 像素且被显式隐藏"
+	if reason := bundledRules().match(host, u); reason != "" {
+		return reason
 	}
-	return bundledRules().match(host, u)
+	if pixel {
+		return hiddenPixelReason
+	}
+	return ""
 }

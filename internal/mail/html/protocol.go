@@ -74,7 +74,7 @@ type imageCard struct {
 	bytes              int
 	keys               map[string]struct{}
 	pixels             map[string]bool
-	failed             map[string]string
+	failed             map[string]struct{}
 	blocked            map[string]*blockedImage
 	changed            bool
 	retry              map[string]string
@@ -255,7 +255,7 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if hit, ok := err.(*trackerHit); ok {
 				s.block(card, key, hit)
 			} else {
-				s.fail(card, key, err)
+				s.fail(card, key)
 			}
 			return
 		}
@@ -267,7 +267,7 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.bytes += n
 			item.result = result
 		} else if card.ctx.Err() == nil && item.kind == imageKind {
-			s.failLocked(card, key, errBlocked)
+			s.failLocked(card, key)
 		}
 	})
 	if card.ctx.Err() != nil || item.result.data == nil {

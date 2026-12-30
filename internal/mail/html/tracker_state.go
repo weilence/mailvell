@@ -2,8 +2,6 @@ package mailhtml
 
 import (
 	"crypto/rand"
-	"errors"
-	"net"
 	"slices"
 
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -12,11 +10,12 @@ import (
 // The UI receives display text and opaque identifiers only. Keep original and
 // redirect URLs in the reader's ephemeral image session.
 type Tracker struct {
-	ID             int
-	Domain, Reason string
-	Sender         string `json:",omitempty"`
-	Purpose        string `json:",omitempty"`
-	Documentation  string `json:"-"`
+	ID            int
+	Domain        string
+	HasHelp       bool   `json:",omitempty"`
+	Sender        string `json:",omitempty"`
+	Purpose       string `json:",omitempty"`
+	Documentation string `json:"-"`
 }
 
 type TrackerUpdate struct {
@@ -24,7 +23,6 @@ type TrackerUpdate struct {
 	Card           int
 	Blocked        []Tracker
 	Failed         int
-	Failure        string
 	Retry          map[string]string `json:",omitempty"`
 }
 
@@ -57,7 +55,13 @@ func (s *Images) block(card *imageCard, key string, hit *trackerHit) {
 	b := card.blocked[hit.target]
 	if b == nil {
 		s.nextTracker++
-		t := Tracker{ID: s.nextTracker, Domain: hit.domain, Reason: hit.reason, Purpose: info.Description, Documentation: info.Documentation}
+		t := Tracker{ID: s.nextTracker, Domain: hit.domain, HasHelp: info.Documentation != "", Purpose: info.Description, Documentation: info.Documentation}
+		if t.Purpose == "" {
+			t.Purpose = "这些图片通常用于统计邮件打开情况。"
+			if hit.reason == hiddenPixelReason {
+				t.Purpose = "这些图片可能用于了解你是否打开了邮件。"
+			}
+		}
 		if mc.ValidTrackerHost(hit.domain) {
 			t.Sender = card.sender
 		}
@@ -72,27 +76,20 @@ func (s *Images) block(card *imageCard, key string, hit *trackerHit) {
 	s.notify(card)
 }
 
-// Only expose fixed messages. Transport errors may contain private URLs.
-func (s *Images) fail(card *imageCard, key string, err error) {
+// Keep only retry identifiers. Transport errors can contain private URLs.
+func (s *Images) fail(card *imageCard, key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if card.ctx.Err() == nil {
-		s.failLocked(card, key, err)
+		s.failLocked(card, key)
 	}
 }
 
-func (s *Images) failLocked(card *imageCard, key string, err error) {
-	reason := "请检查网络或代理设置"
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
-		reason = "域名解析失败，请检查网络或 DNS 设置"
-	} else if errors.Is(err, errBlocked) {
-		reason = "地址、响应或图片不符合加载要求"
-	}
+func (s *Images) failLocked(card *imageCard, key string) {
 	if card.failed == nil {
-		card.failed = map[string]string{}
+		card.failed = map[string]struct{}{}
 	}
-	card.failed[key] = reason
+	card.failed[key] = struct{}{}
 	s.notify(card)
 }
 
@@ -178,13 +175,6 @@ func (s *Images) TrackerUpdates() []TrackerUpdate {
 			s.retryStyles(card)
 		}
 		u := TrackerUpdate{Remote: card.remote, Sender: card.sender != "", Card: id, Retry: card.retry, Failed: len(card.failed)}
-		for _, reason := range card.failed {
-			if u.Failure != "" && u.Failure != reason {
-				u.Failure = "部分图片无法连接或不符合加载要求"
-				break
-			}
-			u.Failure = reason
-		}
 		for _, b := range card.blocked {
 			u.Blocked = append(u.Blocked, b.tracker)
 		}

@@ -134,8 +134,8 @@ func TestTrackerRedirectAndException(t *testing.T) {
 		t.Fatal(changes)
 	}
 	data, _ := json.Marshal(changes)
-	if strings.Contains(string(data), "secret") {
-		t.Fatal("leaked tracking query")
+	if changes[0].Blocked[0].Purpose != "这些图片通常用于统计邮件打开情况。" || strings.Contains(string(data), "Reason") || strings.Contains(string(data), "secret") {
+		t.Fatal("expected a plain-language explanation without technical details")
 	}
 	id := changes[0].Blocked[0].ID
 	s.AllowTracker(2, id)

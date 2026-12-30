@@ -34,7 +34,7 @@ func TestPurposeRules(t *testing.T) {
 	}
 	hit := updates[0].Blocked[0]
 	info := matchPurpose(rules, sender, target)
-	if hit.Purpose != info.Description || hit.Sender != sender || hit.Documentation != info.Documentation {
+	if !hit.HasHelp || hit.Purpose != info.Description || hit.Sender != sender || hit.Documentation != info.Documentation {
 		t.Fatal("missing purpose")
 	}
 

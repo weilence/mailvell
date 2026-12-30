@@ -204,6 +204,7 @@ func run() {
 <p id=hero class=brand style="padding:7px">Synthetic</p>
 <div style="width:3px;height:2px;background:url(HOST/pixel?private=token)"></div>
 <img id=pixel width=1 height=1 style="display:/**/none!important;display:block" src="HOST/pixel?private=token">
+<img id=pixel2 hidden width=1 height=1 src="HOST/pixel?private=second">
 <img id=recover width=3 height=2 src="HOST/retry?private=token">
 <img id=cid src="cid:logo"><img id=vector width=3 height=2 src="cid:vector">
 <img id=a width=3 height=2 src="HOST/a">
@@ -346,7 +347,7 @@ func run() {
 				if i == 1 {
 					retry, err := m.web.Page().Eval(`(()=>{
  const p=document.querySelector(".image-failure");
- if(!p||!p.textContent.includes("1 张远程图片加载失败")||p.textContent.includes("private"))return false;
+ if(!p||p.firstChild.textContent!=="1 张图片加载失败")return false;
  p.querySelector("button").click();
  return true;
  })()`)
@@ -364,39 +365,72 @@ func run() {
 					fmt.Println("smart mode retried only failed image")
 					panel, err := m.web.Page().Eval(`(()=>{
  const p=document.querySelector(".trackers");
- if(!p)return false;
- p.querySelector("summary").click();
- const always=p.querySelector(".tracker-actions button:last-child");
- if(!always||always.textContent!=="始终允许此来源")return false;
- always.click();
- const confirm=p.querySelector(".tracker-confirm");
+ if(!p||p.textContent!=="已拦截 2 张图片详情")return false;
+ const details=p.querySelector("button");
+ details.focus();
+ details.click();
+ const d=p.querySelector("dialog[open]");
+ if(!d||d.querySelectorAll(".tracker-row").length!==1||!d.textContent.includes("2 张")||
+    !d.textContent.includes("可能用于了解")||d.textContent.includes("显式隐藏")||
+    d.textContent.includes("private")||!d.textContent.includes("阅读时间"))return false;
+ const more=d.querySelector(".tracker-actions button:last-child");
+ more.click();
+ d.querySelector(".tracker-options button:last-child").click();
+ const confirm=d.querySelector(".tracker-confirm");
  if(!confirm.textContent.includes("ada@example.org")||!confirm.textContent.includes("发件地址可能被冒用"))return false;
  confirm.querySelector("button").click();
- const load=p.querySelector("button");
- load.click();
- p.querySelector(".tracker-confirm button").click();
- if (!p.open || !p.contains(load)) return false;
- load.click();
- return p.textContent.includes("已拦截 1 个疑似跟踪器") &&
- p.textContent.includes("显式隐藏") && !p.textContent.includes("private") &&
- p.textContent.includes("阅读时间");
+ if(document.activeElement!==more)return false;
+ d.querySelector("footer button:last-child").click();
+ if(d.open||document.activeElement!==details)return false;
+ // Exercise a separate snapshot without issuing synthetic grants to Go.
+ const Card=Number(p.closest("article").dataset.card), original=p.items;
+ const mock=[{ID:41,Domain:"github.com",Purpose:"同步站内通知已读状态",HasHelp:true},
+             {ID:42,Domain:"github.com",Purpose:"可能用于统计"},
+             {ID:43,Domain:"b.example",Purpose:"可能用于统计"}];
+ const update=Blocked=>window.updateTrackers([{Card,Blocked}]);
+ update(mock);
+ details.click();
+ const rows=p.querySelectorAll("dialog[open] .tracker-row");
+ if(rows.length!==3||!rows[0].querySelector("p button")||rows[1].querySelector("p button")||
+    rows[0].querySelector(".tracker-options"))return false;
+ const log=console.log, sent=[];
+ try {
+   console.log=msg=>sent.push(msg);
+   rows[0].querySelector(".tracker-actions button").click();
+   if(sent.length!==1||sent[0]!=="mailvell:"+Card+":tracker:41")return false;
+   sent.length=0;
+   details.click();
+   const bulk=p.querySelector("dialog[open]");
+   update([...mock,{ID:44,Domain:"github.com",Purpose:"可能用于统计"}]);
+   bulk.querySelector("footer button").click();
+ } finally {console.log=log;}
+ if(sent.join()!==[41,42,43].map(id=>"mailvell:"+Card+":tracker:"+id).join())return false;
+ update(original);
+ details.click();
+ return !!p.querySelector("dialog[open]");
  })()`)
 					check(err == nil && panel == true && pixelRequests.Load() == 0, "tracker details or cancellation", panel, err, pixelRequests.Load())
-					_, err = m.web.Page().Eval(`document.querySelector(".tracker-confirm button:last-child").click()`)
+					if dir := os.Getenv("MAILVELL_READER_PREVIEW"); dir != "" {
+						layout()
+						data, err := m.web.CapturePage()
+						check(err == nil, "capture", err)
+						check(os.WriteFile(filepath.Join(dir, "blocked-images.png"), data, 0600) == nil, "save dialog preview")
+					}
+					_, err = m.web.Page().Eval(`document.querySelector("dialog[open] .tracker-actions button").click()`)
 					check(err == nil, err)
 					for attempt := 0; attempt < 100; attempt++ {
-						ok, _ := eval(`window.pixel.naturalWidth===3`)
+						ok, _ := eval(`window.pixel.naturalWidth===3 && window.pixel2.naturalWidth===3`)
 						if ok == true {
 							break
 						}
 						time.Sleep(20 * time.Millisecond)
 					}
-					loaded, err := eval(`window.pixel.naturalWidth===3`)
-					check(err == nil && loaded == true && pixelRequests.Load() == 1, "single tracker exception", loaded, err, pixelRequests.Load())
-					fmt.Println("hidden and background pixel blocked once, loaded only after confirmation")
+					loaded, err := eval(`window.pixel.naturalWidth===3 && window.pixel2.naturalWidth===3`)
+					check(err == nil && loaded == true && pixelRequests.Load() == 2, "grouped tracker exception", loaded, err, pixelRequests.Load())
+					fmt.Println("grouped images loaded once each after explicit permission")
 				} else {
 					absent, err := m.web.Page().Eval(`!document.querySelector(".trackers")`)
-					check(err == nil && absent == true && pixelRequests.Load() == int32(i/2), "unexpected tracking notice or request", i)
+					check(err == nil && absent == true && pixelRequests.Load() == int32(i), "unexpected tracking notice or request", i)
 				}
 				if i == 2 {
 					break

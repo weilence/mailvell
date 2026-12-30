@@ -88,7 +88,7 @@ func TestStylesheetRedirectAndImageRetry(t *testing.T) {
 	if !strings.Contains(sheet.Body.String(), key) {
 		t.Fatal(sheet)
 	}
-	s.fail(s.cards[1], key, errBlocked)
+	s.fail(s.cards[1], key)
 	s.RetryFailed(1)
 	updates := s.TrackerUpdates()
 	if len(updates) != 1 || len(updates[0].Retry) != 3 {

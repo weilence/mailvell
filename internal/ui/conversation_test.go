@@ -152,6 +152,7 @@ func TestConversationReader(t *testing.T) {
 	if source != (mc.TrackerSource{AccountID: ac.ID, Sender: "grace@example.org", Host: "images.example.org"}) {
 		t.Fatal(source)
 	}
+	source = mc.TrackerSource{}
 	var released []int
 	c.allowTracker = func(cardID, tracker int) {
 		if cardID != id {
@@ -161,7 +162,8 @@ func TestConversationReader(t *testing.T) {
 	}
 	action("tracker", 0)
 	action("tracker", 7)
-	if !slices.Equal(released, []int{7}) {
+	action("tracker", 8) // Same source, separate opaque IDs.
+	if source.Host != "" || !slices.Equal(released, []int{7, 8}) {
 		t.Fatal("invalid tracker command", released)
 	}
 	nested := next.Cards[0].Body.Files[0].Message
@@ -204,8 +206,8 @@ func TestConversationReader(t *testing.T) {
 	}
 	click("送达")
 	saved = ""
-	action("tracker", 8)
-	if !slices.Equal(released, []int{7}) {
+	action("tracker", 9)
+	if !slices.Equal(released, []int{7, 8}) {
 		t.Fatal("stale tracker grant")
 	}
 	action("save", 0)
