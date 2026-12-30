@@ -100,7 +100,7 @@ func (v *View) settingsCategories() {
 			})
 		})
 		ui.Dynamic(func() {
-			el := ui.Button("").Label("邮件隐私").Tooltip("命令行访问与远程图片例外").Style(item).Disabled(v.state.Locked).OnClick(func() {
+			el := ui.Button("").Label("邮件隐私").Tooltip("远程图片模式、发件人例外与命令行访问").Style(item).Disabled(v.state.Locked).OnClick(func() {
 				v.state.PrefsOpen.Set(false)
 				v.state.StorageOpen.Set(false)
 				v.state.SyncOpen.Set(false)
@@ -113,7 +113,7 @@ func (v *View) settingsCategories() {
 			el.Children(func() {
 				ui.Column().Style(grow, s.Gap(0)).Children(func() {
 					ui.Text("邮件隐私").Style(wide, s.MaxLines(1))
-					ui.Text("远程图片与可信发件人").Style(v.muted(), wide, s.MaxLines(1))
+					ui.Text("远程图片模式与可信发件人").Style(v.muted(), wide, s.MaxLines(1))
 				})
 			})
 		})

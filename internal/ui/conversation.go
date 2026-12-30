@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -205,11 +206,14 @@ type conversation struct {
 	nextID, focus    int
 	// A pointer selection inside a card changes the toolbar target without
 	// jumping the document to the beginning of that card.
-	local    Key
-	send     func(readerSnapshot)
-	openURL  func(string)
-	links    map[int][]string
-	embedded map[int]map[string]bool
+	local        Key
+	send         func(readerSnapshot)
+	openURL      func(string)
+	allowTracker func(int, int)
+	trackerFor   func(int, int) (mailhtml.Tracker, bool)
+	retryImages  func(int)
+	links        map[int][]string
+	embedded     map[int]map[string]bool
 }
 
 func newConversation(v *View) *conversation {
@@ -399,14 +403,18 @@ func (c *conversation) publishWith(load ThreadLoader) {
 			card.loading = true
 			missing = append(missing, r.Key)
 		}
-		allow := card.granted || cfg.AllowsRemoteImages(r.Key.Box, r.From) || card.message != nil && card.message.RemoteImagesAllowed
+		mode := cfg.ImageMode(r.Key.Box)
+		allow := mode != mc.ImageStrict || card.granted || cfg.AllowsRemoteImages(r.Key.Box, r.From) || card.message != nil && card.message.RemoteImagesAllowed
 		item := readerItem{
 			ID: card.id, Plain: card.plain, Open: card.open, Row: r.Summary,
-			Invalid: invalid && allow, Allow: allow && !invalid,
+			ImageMode: mode, Invalid: invalid && allow, Allow: allow && !invalid,
 			Retry: card.failed || selected && card.message == nil && !card.loading && v.state.StatusKind.Peek() != StatusReading,
 		}
 		if card.open {
 			item.Message = card.message
+			if item.Allow {
+				item.TrackerHosts = cfg.TrackerHosts(r.Key.Box, mc.ImageSenderAddress(r.From))
+			}
 		}
 		snap.Items = append(snap.Items, item)
 	}
@@ -518,6 +526,29 @@ func (c *conversation) dispatch(id int, action string, n int) {
 			}
 			if len(files) > 1 && v.actions.SaveAttachments != nil {
 				v.actions.SaveAttachments(files)
+			}
+		case "retry-images":
+			if c.retryImages != nil && !card.plain {
+				c.retryImages(id)
+			}
+		case "tracker-source", "tracker-help":
+			if c.trackerFor == nil || card.plain || n <= 0 {
+				return
+			}
+			hit, ok := c.trackerFor(id, n)
+			if !ok || hit.Sender == "" || hit.Sender != mc.ImageSenderAddress(card.row.From) {
+				return
+			}
+			if action == "tracker-help" {
+				if hit.Documentation != "" && c.openURL != nil {
+					c.openURL(hit.Documentation)
+				}
+			} else if v.actions.SetTrackerSource != nil {
+				v.actions.SetTrackerSource(mc.TrackerSource{AccountID: k.Box, Sender: hit.Sender, Host: hit.Domain}, true)
+			}
+		case "tracker":
+			if c.allowTracker != nil && !card.plain && n > 0 {
+				c.allowTracker(id, n)
 			}
 		case "images":
 			if !card.granted && v.actions.GrantImages != nil {

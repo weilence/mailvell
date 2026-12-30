@@ -64,6 +64,15 @@ iframe { display:block; width:100%; border:none; height:1px; visibility:hidden }
 .quote { border-left:2px solid #7893bb; padding-left:10px; color:var(--muted) }
 a { color:var(--accent) }
 .notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
+.trackers { color:var(--warn); background:var(--notice); border-radius:8px; margin-bottom:12px; padding:8px 10px }
+.trackers summary,.trackers button { color:inherit }
+.trackers summary strong { margin-inline-start:12px }
+.tracker-row,.tracker-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px }
+.tracker-row bdi { overflow-wrap:anywhere }
+.tracker-row span { flex:1 1 150px }
+.tracker-actions { display:flex; gap:8px; flex-wrap:wrap }
+.tracker-confirm,.tracker-purpose,.tracker-scope { flex-basis:100%; overflow-wrap:anywhere }
+.tracker-purpose button { text-decoration:underline }
 .notice span { flex:1 1 auto }
 .notice button { color:inherit; font-weight:600 }
 .attachments { margin-bottom:12px; font-size:.93rem }

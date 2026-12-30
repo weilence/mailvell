@@ -22,7 +22,7 @@
 | profile | 当前数据目录、存储锁、解锁、模式切换与凭证迁移 | mailcore、storage、vault |
 | vault | 本地密钥初始化、派生、文件存储模式与明文凭证 | 无 |
 | storage | SQLite 索引、正文对象与待办持久化 | account、mail、mail/codec、mailcore、protocol、vault |
-| mail/html | 邮件 HTML 清理、渲染、远程图片下载与本地协议交付 | mailcore |
+| mail/html | 邮件 HTML 清理、渲染、跟踪器识别、远程图片下载与本地协议交付 | mailcore |
 | mailcore | 配置写入与凭证事务、后端选择与收发路由 | account、account/oauth、mail、mail/codec、protocol、protocol/gmail、protocol/imap、protocol/smtp、vault |
 | protocol | 会话与可选能力契约、连接依赖、协议错误 | account、account/oauth、mail |
 | protocol/imap | IMAP 会话、Gmail 扩展、同步和归档 | account、mail、mail/codec、protocol |

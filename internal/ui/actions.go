@@ -61,6 +61,8 @@ type Actions struct {
 	SaveAttachments  func([]mail.Attachment)
 	CopyMIME         func(Key)
 	NewReaderView    ReaderFactory
+	SaveImageMode    func(string, string, *ui.Signal[string])
+	SetTrackerSource func(mc.TrackerSource, bool)
 	SetImageSender   func(string, string, bool)
 	GrantImages      func(Key)
 	SaveImageProxy   func(mc.ImageProxySettings, *ui.Signal[string])

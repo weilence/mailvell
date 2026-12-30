@@ -129,3 +129,71 @@ func TestNetworkProxySettings(t *testing.T) {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }
+
+func TestImageModeSettings(t *testing.T) {
+	ac := account.Account{ID: "one", Email: "one@example.org"}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac, {ID: "two", Email: "two@example.org"}}}, &Mailbox{Account: ac})
+	v := NewView(state, Actions{SaveImageMode: func(id, mode string, note *ui.Signal[string]) {
+		c := *state.Config.Peek()
+		c.ImageModes = map[string]string{id: mode}
+		state.Config.Set(&c)
+		note.Set("已保存")
+	}})
+	tt := ui.NewTester(v.settings, 920, 720)
+	defer tt.Close()
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("邮件隐私")
+	click("远程图片模式 two@example.org")
+	click("智能加载")
+	for _, mode := range []string{mc.ImageSmart, mc.ImageAll, mc.ImageStrict} {
+		click("远程图片模式 " + ac.Email)
+		click(imageModeName(mode))
+		if state.Config.Peek().ImageMode(ac.ID) == mode {
+			t.Fatal("changed before save")
+		}
+		click("保存远程图片模式 " + ac.Email)
+		if state.Config.Peek().ImageMode(ac.ID) != mode || !tt.HasText("已保存") {
+			t.Fatal(mode, tt.Texts())
+		}
+	}
+	if state.Config.Peek().ImageMode("two") != mc.ImageStrict {
+		t.Fatal("other account changed")
+	}
+	click("保存远程图片模式 two@example.org")
+	if state.Config.Peek().ImageMode("two") != mc.ImageSmart {
+		t.Fatal("draft lost")
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) > 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestTrackerSourceSettings(t *testing.T) {
+	ac := account.Account{ID: "one", Email: "one@example.org"}
+	rule := mc.TrackerSource{AccountID: ac.ID, Sender: "sender@example.org", Host: "images.example.org"}
+	state := NewState(&mc.Config{Accounts: []account.Account{ac}, TrackerSources: []mc.TrackerSource{rule}}, &Mailbox{Account: ac})
+	v := NewView(state, Actions{SetTrackerSource: func(r mc.TrackerSource, allow bool) {
+		if allow || r != rule {
+			t.Fatal(r)
+		}
+		next := *state.Config.Peek()
+		next.TrackerSources = nil
+		state.Config.Set(&next)
+	}})
+	tt := ui.NewTester(v.settings, 920, 720)
+	defer tt.Close()
+	if err := tt.Click("邮件隐私"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("移除跟踪来源 " + ac.Email + " " + rule.Sender + " " + rule.Host); err != nil || len(state.Config.Peek().TrackerSources) != 0 {
+		t.Fatal(err, tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}

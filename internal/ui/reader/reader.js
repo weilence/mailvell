@@ -434,6 +434,127 @@
     card.body.append(section);
   }
 
+  // Change only the blocked local references, including candidates not
+  // restored yet. A retry must not navigate the iframe or reload other mail.
+  function retryImages(card, retry) {
+    const doc = card.body.querySelector("iframe.main")?.contentDocument;
+    if (!doc) return;
+    const replace = value => {
+      for (const [oldURL,newURL] of Object.entries(retry)) value = value.replaceAll(oldURL,newURL);
+      return value;
+    };
+    for (const el of doc.querySelectorAll("style,[style],img,source,[background],[data-mailvell-background]")) {
+      if (el.localName === "style") {
+        const next = replace(el.textContent);
+        if (next !== el.textContent) el.textContent = next;
+      }
+      for (const key of ["style","srcset","src","background","data-mailvell-srcset","data-mailvell-src","data-mailvell-background"]) {
+        const value = el.getAttribute(key);
+        if (!value) continue;
+        const next = replace(value);
+        if (next !== value) el.setAttribute(key,next);
+      }
+    }
+  }
+
+  function trackerRow(card, item) {
+    const row = node("div","tracker-row");
+    row.append(node("bdi",null,item.Domain),node("span",null,item.Reason));
+    const actions = node("div","tracker-actions");
+    function ask(always, trigger) {
+      if (locked) return;
+      const warning = node("div","tracker-confirm");
+      if (item.Purpose) {
+        const info = node("div","tracker-purpose",item.Purpose+" ");
+        info.append(button("官方说明 ↗",()=>send(card.id,"tracker-help",item.ID)));
+        warning.append(info);
+      }
+      if (always) {
+        const scope = node("div","tracker-scope","仅对当前邮箱生效。允许加载来自 ");
+        scope.append(node("bdi",null,item.Sender)," 的邮件中由 ",node("bdi",null,item.Domain),
+          " 提供的所有跟踪图片。发件地址可能被冒用。可在「设置 → 邮件隐私」中移除。");
+        warning.append(scope);
+      }
+      warning.append(node("span",null,"加载后，发件人可能获知你的 IP 地址和阅读时间。"));
+      const cancel = button("取消",()=>{
+        warning.replaceWith(actions);
+        trigger.focus();
+      });
+      const confirm = button(always ? "确认始终允许" : "确认加载",()=>{
+        if (locked) return;
+        confirm.disabled = true;
+        send(card.id,always ? "tracker-source" : "tracker",item.ID);
+      });
+      warning.onkeydown = e => {
+        if (e.key === "Escape") { e.stopPropagation(); cancel.click(); }
+      };
+      warning.append(cancel,confirm);
+      actions.replaceWith(warning);
+      cancel.focus();
+    }
+    const once = button("仅本次加载",()=>ask(false,once));
+    actions.append(once);
+    if (item.Sender) {
+      const always = button("始终允许此来源",()=>ask(true,always));
+      actions.append(always);
+    }
+    for (const action of actions.children) action.disabled = locked;
+    row.append(actions);
+    return row;
+  }
+
+  window.updateTrackers = updates => {
+    for (const update of updates) {
+      const card = cards.get(update.Card);
+      if (!card || card.content.hidden) continue;
+      const restore = anchor();
+      let panel = card.body.querySelector(":scope > .trackers");
+      if (update.Retry) retryImages(card,update.Retry);
+      let failure = card.body.querySelector(":scope > .image-failure");
+      if (update.Failed) {
+        if (!failure) {
+          failure = node("div","notice image-failure");
+          failure.append(node("span"),button("重试加载", () => send(card.id,"retry-images")));
+          card.body.querySelector("iframe.main").parentElement.before(failure);
+        }
+        failure.firstChild.textContent = update.Failed+" 张远程图片加载失败，"+update.Failure+"。";
+      } else if (failure) {
+        if (failure.contains(document.activeElement)) card.more.focus({preventScroll:true});
+        failure.remove();
+      }
+      if (!update.Blocked?.length) {
+        const focused = panel?.contains(document.activeElement);
+        panel?.remove();
+        if (focused) card.more.focus({preventScroll:true});
+        restore();
+        continue;
+      }
+      if (!panel) {
+        panel = node("details","trackers");
+        const summary = node("summary");
+        summary.append(node("span"),node("strong",null,"详情"));
+        panel.append(summary);
+        card.body.querySelector("iframe.main").parentElement.before(panel);
+      }
+      panel.querySelector("summary span").textContent = "已拦截 "+update.Blocked.length+" 个疑似跟踪器";
+      const keep = new Set(update.Blocked.map(item=>String(item.ID)));
+      for (const row of panel.querySelectorAll(".tracker-row")) {
+        if (!keep.has(row.dataset.id)) {
+          if (row.contains(document.activeElement)) panel.firstChild.focus({preventScroll:true});
+          row.remove();
+        }
+      }
+      for (const item of update.Blocked) {
+        if (panel.querySelector('[data-id="'+item.ID+'"]')) continue;
+        const row = trackerRow(card,item);
+        row.dataset.id = item.ID;
+        panel.append(row);
+      }
+      restore();
+    }
+    return true;
+  };
+
   function body(card, data) {
     const view = card.body;
     card.el.classList.toggle("waiting", !!data.HTML);

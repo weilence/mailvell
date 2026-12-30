@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	mailmodel "github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -69,6 +70,16 @@ func TestConversationReader(t *testing.T) {
 	if len(snap.Items) != 2 || snap.Items[0].Open || !snap.Items[1].Open || pending != nil {
 		t.Fatal("wrong initial expansion")
 	}
+	for _, mode := range []string{mc.ImageSmart, mc.ImageAll, mc.ImageStrict} {
+		cfg := *state.Config.Peek()
+		cfg.ImageModes = map[string]string{ac.ID: mode}
+		state.Config.Set(&cfg)
+		tt.Frame()
+		item := snap.Items[1]
+		if item.Allow != (mode != mc.ImageStrict) || item.ImageMode != mode || item.Message != notification || grant != (Key{}) {
+			t.Fatal("live image mode", mode, item.Allow, item.ImageMode)
+		}
+	}
 	id := snap.Selected
 	action := func(verb string, index int) { cmd = fmt.Sprintf("mailvell:%d:%s:%d", id, verb, index); click("调用") }
 	click("展开")
@@ -111,6 +122,42 @@ func TestConversationReader(t *testing.T) {
 	if grant != k || len(next.Cards) != 1 || next.Cards[0].ID != id || len(next.Cards[0].Body.resources) != 1 || strings.Contains(next.Cards[0].Body.HTML, "https://example.org/pixel") {
 		t.Fatal("policy change leaked or rebuilt sibling")
 	}
+	var source mc.TrackerSource
+	v.actions.SetTrackerSource = func(r mc.TrackerSource, allow bool) {
+		if !allow {
+			t.Fatal("unexpected removal")
+		}
+		source = r
+	}
+	c.trackerFor = func(cardID, tracker int) (mailhtml.Tracker, bool) {
+		return mailhtml.Tracker{Domain: "images.example.org", Sender: "grace@example.org", Documentation: "https://images.example.org/help"}, cardID == id && tracker == 7
+	}
+	action("tracker-help", 9)
+	action("tracker-source", 9)
+	if opened != "" || source.Host != "" {
+		t.Fatal("accepted stale command")
+	}
+	action("tracker-help", 7)
+	if opened != "https://images.example.org/help" || source.Host != "" {
+		t.Fatal("help must not grant access")
+	}
+	opened = ""
+	action("tracker-source", 7)
+	if source != (mc.TrackerSource{AccountID: ac.ID, Sender: "grace@example.org", Host: "images.example.org"}) {
+		t.Fatal(source)
+	}
+	var released []int
+	c.allowTracker = func(cardID, tracker int) {
+		if cardID != id {
+			t.Fatal("tracker directed to wrong card")
+		}
+		released = append(released, tracker)
+	}
+	action("tracker", 0)
+	action("tracker", 7)
+	if !slices.Equal(released, []int{7}) {
+		t.Fatal("invalid tracker command", released)
+	}
 	nested := next.Cards[0].Body.Files[0].Message
 	if nested == nil || nested.Subject != "Inner" || nested.From != "alice@example.org" || nested.To != "bob@example.org" || nested.Date == "" {
 		t.Fatal("invalid attached message headers")
@@ -142,6 +189,10 @@ func TestConversationReader(t *testing.T) {
 	}
 	click("送达")
 	saved = ""
+	action("tracker", 8)
+	if !slices.Equal(released, []int{7}) {
+		t.Fatal("stale tracker grant")
+	}
 	action("save", 0)
 	if saved != "" || len(snap.Items) != 1 {
 		t.Fatal("stale action or body")

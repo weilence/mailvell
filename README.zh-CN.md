@@ -11,7 +11,7 @@ Mailvell 是一款面向 Windows 和 macOS、使用 Go 和 MyGo 构建的原生�
 - 从本机删除邮箱及其邮件缓存，保留本地草稿和服务器邮件。
 - 管理多个邮箱及独立 SMTP 发件身份。Google 登录默认使用 Gmail API，新添加的 Outlook.com 和 Microsoft 365 账号默认使用 Microsoft Graph，也可选 IMAP 和 SMTP。Graph 分目录增量同步，同一封邮件移动后复用本地缓存。已有 IMAP 账号可在账号管理中切换并重新授权。
 - 连续阅读会话、搜索缓存邮件，离线标记、移动或归档邮件，联网后自动同步。
-- 写信、回复与转发支持附件。本地草稿重启后自动恢复。远程图片需要授权。
+- 写信、回复与转发支持附件。本地草稿重启后自动恢复。远程图片默认阻止。可在「设置 → 邮件隐私」按邮箱选择严格保护、智能加载或全部加载。
 - 在「设置 → 邮件隐私」按账户授权后，可用独立命令行离线搜索并阅读缓存邮件。用 `go run ./cmd/mailvell --help` 查看命令。
 
 ## 从源码运行
@@ -35,4 +35,4 @@ go run ./cmd/mailvell-desktop
 
 ## 许可证
 
-[MIT](LICENSE)
+Mailvell 代码采用 [MIT](LICENSE) 许可。随应用分发的规则单独授权。改编自 The EasyList authors 的 [EasyPrivacy 规则](resources/tracking/easyprivacy/rules.txt)采用 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)，[Trocker 规则](resources/tracking/trocker/rules.txt)采用 [Apache 2.0](resources/tracking/trocker/LICENSE.txt)。

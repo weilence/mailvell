@@ -27,7 +27,7 @@ const maxDocument = 900 << 10
 type Document struct {
 	HTML      string
 	Remote    bool
-	Resources map[string]string `json:"-"`
+	Resources map[string]ImageResource `json:"-"`
 	Quotes    int
 	Links     map[string]string
 	Embedded  map[string]bool
@@ -70,7 +70,13 @@ func imageURL(data []byte) string {
 		return ""
 	}
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || !validImage(cfg, kind) {
+	if err != nil {
+		if svg := svgImage(data); svg != nil && len(svg) <= 350<<10 {
+			return "data:" + svgMIME + ";base64," + base64.StdEncoding.EncodeToString(svg)
+		}
+		return ""
+	}
+	if !validImage(cfg, kind) {
 		return ""
 	}
 	if len(data) > 220<<10 {
@@ -139,11 +145,11 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		}
 		return data
 	}
-	css := func(raw string) string {
+	css := func(raw string, pixel bool) string {
 		if cssImage.MatchString(raw) {
 			d.Remote = true
 			if allow {
-				raw = resources.background(raw)
+				raw = resources.background(raw, pixel)
 			}
 		}
 		return cssCID.ReplaceAllStringFunc(raw, func(match string) string { return "url(" + cid(cssCID.FindStringSubmatch(match)[1]) + ")" })
@@ -175,9 +181,10 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			case "style":
 				linkify = false
 				if n.FirstChild != nil {
-					n.FirstChild.Data = css(n.FirstChild.Data)
+					n.FirstChild.Data = css(n.FirstChild.Data, false)
 				}
 			}
+			pixel := allow && hiddenPixel(n)
 			attrs := n.Attr[:0]
 			for _, a := range n.Attr {
 				if a.Namespace != "" || strings.HasPrefix(a.Key, "on") || strings.HasPrefix(a.Key, "data-mailvell-") {
@@ -198,7 +205,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 					}
 					a.Val = strings.Join(kept, " ")
 				case "style":
-					a.Val = css(a.Val)
+					a.Val = css(a.Val, pixel)
 				case "href":
 					dest, ok := linkTarget(a.Val)
 					if !ok || (tag != "a" && tag != "area") {
@@ -213,7 +220,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 					if strings.Contains(lower, "https://") || strings.Contains(lower, "http://") {
 						d.Remote = true
 						if allow {
-							a.Val = resources.candidates(a.Val)
+							a.Val = resources.candidates(a.Val, pixel)
 							if a.Val == "" {
 								continue
 							}
@@ -241,7 +248,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 						// The reader restores only these sanitized image attributes after
 						// first layout. Sender-supplied data-mailvell-* attributes are stripped.
 						if allow {
-							a.Val = resources.register(u)
+							a.Val = resources.register(u, pixel)
 							if a.Val == "" {
 								continue
 							}

@@ -2,12 +2,61 @@ package mailcore
 
 import (
 	"errors"
+	"maps"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/weilence/mailvell/internal/account"
 )
+
+const (
+	ImageStrict = "strict"
+	ImageSmart  = "smart"
+	ImageAll    = "all"
+)
+
+// Unknown settings must never grant network access.
+func (c Config) ImageMode(id string) string {
+	mode := c.ImageModes[id]
+	if id != "" && (mode == ImageSmart || mode == ImageAll) {
+		if _, ok := c.AccountByID(id); ok {
+			return mode
+		}
+	}
+	return ImageStrict
+}
+
+func (s Store) PutImageMode(c Config, id, mode string) (Config, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	next := c
+	if latest, exists, err := s.loadExisting(); err != nil {
+		return c, err
+	} else if exists {
+		next = latest
+	}
+	if _, ok := next.AccountByID(id); !ok || id == "" {
+		return c, errors.New("找不到要设置的邮箱")
+	}
+	next.ImageModes = maps.Clone(next.ImageModes)
+	switch mode {
+	case ImageStrict:
+		delete(next.ImageModes, id)
+	case ImageSmart, ImageAll:
+		if next.ImageModes == nil {
+			next.ImageModes = make(map[string]string)
+		}
+		next.ImageModes[id] = mode
+	default:
+		return c, errors.New("远程图片模式无效")
+	}
+	if err := s.saveUnlocked(next); err != nil {
+		return c, err
+	}
+	return next, nil
+}
 
 // ImageSender is a user-granted privacy exception, not an assertion of
 // authenticated identity. Scope each exception to one receiving account.
@@ -57,6 +106,57 @@ func (s Store) PutImageSender(c Config, accountID, from string, allow bool) (Con
 	next.ImageSenders = slices.DeleteFunc(next.ImageSenders, func(r ImageSender) bool { return r == rule })
 	if allow {
 		next.ImageSenders = append(next.ImageSenders, rule)
+	}
+	if err := s.saveUnlocked(next); err != nil {
+		return c, err
+	}
+	return next, nil
+}
+
+// TrackerSource only exempts an already authorized image from tracker checks.
+type TrackerSource struct {
+	AccountID, Sender, Host string
+}
+
+func TrackerHost(host string) string { return strings.TrimSuffix(strings.ToLower(host), ".") }
+
+var trackerHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+func ValidTrackerHost(host string) bool {
+	return len(host) <= 253 && trackerHostPattern.MatchString(host)
+}
+
+func (c Config) TrackerHosts(id, sender string) []string {
+	var hosts []string
+	if id == "" || sender == "" {
+		return nil
+	}
+	for _, rule := range c.TrackerSources {
+		if rule.AccountID == id && rule.Sender == sender && ValidTrackerHost(rule.Host) {
+			hosts = append(hosts, rule.Host)
+		}
+	}
+	return hosts
+}
+
+func (s Store) PutTrackerSource(c Config, rule TrackerSource, allow bool) (Config, error) {
+	configWriteMu.Lock()
+	defer configWriteMu.Unlock()
+	next := c
+	if latest, exists, err := s.loadExisting(); err != nil {
+		return c, err
+	} else if exists {
+		next = latest
+	}
+	if allow {
+		if _, ok := next.AccountByID(rule.AccountID); !ok || rule.AccountID == "" || rule.Sender == "" || ImageSenderAddress(rule.Sender) != rule.Sender || !ValidTrackerHost(rule.Host) {
+			return c, errors.New("跟踪图片来源无效")
+		}
+	}
+	next.TrackerSources = slices.Clone(next.TrackerSources)
+	next.TrackerSources = slices.DeleteFunc(next.TrackerSources, func(r TrackerSource) bool { return r == rule })
+	if allow {
+		next.TrackerSources = append(next.TrackerSources, rule)
 	}
 	if err := s.saveUnlocked(next); err != nil {
 		return c, err

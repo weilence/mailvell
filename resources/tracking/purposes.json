@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "revision": 1,
+  "rules": [
+    {
+      "sender": "notifications@github.com",
+      "host": "github.com",
+      "pathPrefix": "/notifications/beacon/",
+      "description": "如果你同时接收 GitHub 站内和邮件通知，加载这张图片可能会将对应的站内通知标为已读。拦截后，邮件仍可正常阅读，但站内通知可能保持未读。",
+      "documentation": "https://docs.github.com/zh/subscriptions-and-notifications/get-started/configuring-notifications"
+    }
+  ]
+}

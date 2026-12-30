@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -172,13 +173,15 @@ func (s SyncSettings) Validate() error {
 }
 
 type Config struct {
-	CLIEnabled   bool       `json:"CLIEnabled,omitempty"`
-	CLIQuery     []CLIGrant `json:"CLIQuery,omitempty"`
-	Accounts     []account.Account
-	Identities   []account.Identity
-	Sync         *SyncSettings       `json:"Sync,omitempty"`
-	ImageSenders []ImageSender       `json:"ImageSenders,omitempty"`
-	ImageProxy   *ImageProxySettings `json:"ImageProxy,omitempty"`
+	CLIEnabled     bool       `json:"CLIEnabled,omitempty"`
+	CLIQuery       []CLIGrant `json:"CLIQuery,omitempty"`
+	Accounts       []account.Account
+	Identities     []account.Identity
+	Sync           *SyncSettings       `json:"Sync,omitempty"`
+	ImageModes     map[string]string   `json:"ImageModes,omitempty"`
+	TrackerSources []TrackerSource     `json:"TrackerSources,omitempty"`
+	ImageSenders   []ImageSender       `json:"ImageSenders,omitempty"`
+	ImageProxy     *ImageProxySettings `json:"ImageProxy,omitempty"`
 }
 
 // EffectiveSync returns the safe global synchronization settings, applying
@@ -356,6 +359,8 @@ func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refr
 		c.Sync = latest.Sync
 		c.CLIEnabled, c.CLIQuery = latest.CLIEnabled, latest.CLIQuery
 		c.ImageSenders = latest.ImageSenders
+		c.ImageModes = latest.ImageModes
+		c.TrackerSources = latest.TrackerSources
 		c.ImageProxy = latest.ImageProxy
 	}
 	if err := account.ValidateEmail(a.Email); err != nil {
@@ -524,6 +529,8 @@ func (s Store) PutIdentity(c Config, i account.Identity, secret string) (Config,
 		c.Sync = latest.Sync
 		c.CLIEnabled, c.CLIQuery = latest.CLIEnabled, latest.CLIQuery
 		c.ImageSenders = latest.ImageSenders
+		c.ImageModes = latest.ImageModes
+		c.TrackerSources = latest.TrackerSources
 		c.ImageProxy = latest.ImageProxy
 	}
 	if i.Grant != (oauth.Grant{}) {
@@ -590,6 +597,9 @@ func (s Store) RemoveAccount(c Config, id string, forget bool) (Config, error) {
 	}
 	next.Accounts = slices.DeleteFunc(slices.Clone(next.Accounts), func(a account.Account) bool { return a.ID == id })
 	next.Identities = slices.DeleteFunc(slices.Clone(next.Identities), func(i account.Identity) bool { return i.AccountID == id })
+	next.ImageModes = maps.Clone(next.ImageModes)
+	delete(next.ImageModes, id)
+	next.TrackerSources = slices.DeleteFunc(slices.Clone(next.TrackerSources), func(r TrackerSource) bool { return r.AccountID == id })
 	next.ImageSenders = slices.DeleteFunc(slices.Clone(next.ImageSenders), func(r ImageSender) bool { return r.AccountID == id })
 	return s.commit(c, next, writes...)
 }

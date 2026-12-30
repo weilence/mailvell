@@ -146,6 +146,8 @@ func (a *app) actions() view.Actions {
 		SaveAttachments:  a.saveFiles,
 		CopyMIME:         a.copyMIME,
 		SetImageSender:   a.setImageSender,
+		SetTrackerSource: a.setTrackerSource,
+		SaveImageMode:    a.saveImageMode,
 		GrantImages:      a.grantImages,
 		SaveImageProxy:   a.saveImageProxy,
 		OpenFolder:       a.open,

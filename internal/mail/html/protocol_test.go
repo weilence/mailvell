@@ -35,8 +35,8 @@ func TestImageProtocol(t *testing.T) {
 		s.ServeHTTP(w, httptest.NewRequest("GET", "mailvell-resource://localhost/"+key, nil))
 		return w
 	}
-	grant := s.Select(1, map[int]bool{9: true})[9]
-	s.Replace(9, grant, map[string]string{"a": "http://images.example/a", "b": "http://images.example/slow"})
+	grant := s.Select(1, map[int]ImageAccess{9: {Mode: mc.ImageStrict}})[9]
+	s.Replace(9, grant, map[string]ImageResource{"a": {URL: "http://images.example/a"}, "b": {URL: "http://images.example/slow"}})
 	for _, key := range []string{"missing", "a?url=forged", "%61"} {
 		if get(key).Code != 404 {
 			t.Fatal(key)
@@ -76,15 +76,15 @@ func TestImageProtocol(t *testing.T) {
 	if (<-done).Body.Len() == len(png) || get("a").Code != 404 {
 		t.Fatal("revoked image returned")
 	}
-	renewed := s.Select(1, map[int]bool{9: true})[9]
+	renewed := s.Select(1, map[int]ImageAccess{9: {Mode: mc.ImageStrict}})[9]
 	if renewed == grant {
 		t.Fatal("reused revoked grant")
 	}
-	s.Replace(9, grant, map[string]string{"old": "http://images.example/old"})
+	s.Replace(9, grant, map[string]ImageResource{"old": {URL: "http://images.example/old"}})
 	if get("old").Code != 404 {
 		t.Fatal("stale render installed resources")
 	}
-	s.Replace(9, renewed, map[string]string{"c": "http://images.example/c"})
+	s.Replace(9, renewed, map[string]ImageResource{"c": {URL: "http://images.example/c"}})
 	s.Select(3, nil)
 	if get("c").Code != 404 {
 		t.Fatal("stale image after switch")
@@ -98,7 +98,7 @@ func TestImageRegistration(t *testing.T) {
 		t.Fatal(doc.HTML, err)
 	}
 	for id, u := range doc.Resources {
-		if strings.HasSuffix(u, "/a") && strings.Count(doc.HTML, ImageOrigin()+"/"+id) != 4 {
+		if strings.HasSuffix(u.URL, "/a") && strings.Count(doc.HTML, ImageOrigin()+"/"+id) != 4 {
 			t.Fatal("not shared across resource types")
 		}
 	}
@@ -107,5 +107,49 @@ func TestImageRegistration(t *testing.T) {
 		if _, ok := doc.Resources[id]; ok {
 			t.Fatal("resource id reused")
 		}
+	}
+}
+
+func TestImageModeSwitch(t *testing.T) {
+	png := testPNG(t)
+	var hits atomic.Int32
+	s := NewImages(new(mygo.Page), mc.ImageProxySettings{})
+	defer s.Close()
+	s.transport = fixtureTransport(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/wf/open?upn=test", 302)
+			return
+		}
+		hits.Add(1)
+		w.Write(png)
+	})
+	get := func(key string) int {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", "mailvell-resource://localhost/"+key, nil))
+		return w.Code
+	}
+	var old uint64
+	for _, mode := range []string{mc.ImageSmart, mc.ImageAll, mc.ImageStrict} {
+		grant := s.Select(1, map[int]ImageAccess{1: {Mode: mode}})[1]
+		if grant == old || get("start") != 404 {
+			t.Fatal("stale grant", mode)
+		}
+		old = grant
+		s.Replace(1, grant, map[string]ImageResource{
+			"start":  {URL: "http://images.example/start"},
+			"hidden": {URL: "http://images.example/hidden", HiddenPixel: true},
+			"local":  {URL: "http://127.0.0.1/local"},
+		})
+		s.Show(1)
+		want := 404
+		if mode == mc.ImageAll {
+			want = 200
+		}
+		if get("start") != want || get("hidden") != want || get("local") != 404 {
+			t.Fatal(mode)
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatal(hits.Load())
 	}
 }

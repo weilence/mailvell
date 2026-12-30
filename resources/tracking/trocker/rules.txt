@@ -1,0 +1,27 @@
+# Trocker — https://github.com/trockerapp/trocker
+# Apache License 2.0 (see LICENSE.txt).
+# Modified by Mailvell: extracted a subset of open tracker paths, restricted
+# matching to host and path boundaries, deduplicated and sorted.
+# Source: https://raw.githubusercontent.com/trockerapp/trocker/079679ccc46a3fd8b4dc2c6db624d3131e4a6853/chrome/tracker-data.js
+# SHA256: 79168d5a68cc3e0eaafc16593be2221682d58a27417679b7f2b42bb6ede1657c
+*.beehiiv.com /ss/o/
+*.constantcontact.com /images/p1x1.gif
+*.ec2-52-26-194-35.us-west-2.compute.amazonaws.com /x/
+*.google-analytics.com /collect
+*.icptrack.com /icp/track
+*.list-manage.com /track/open
+*.list-manage1.com /track/open
+*.mandrillapp.com /track/open
+*.mixpanel.com /track
+*.mkt4477.com /open
+*.rs6.net /on.jsp
+*.sendgrid.net /wf/open
+*.sendibm1.com /mk/op/
+*.sendibm1.com /tr/op/
+*.sendibm2.com /mk/op/
+*.sendibm2.com /tr/op/
+*.sendibm3.com /mk/op/
+*.sendibm3.com /tr/op/
+*.strongview.com /t/
+*.substack.com /o/
+eotrx.substackcdn.com /o/

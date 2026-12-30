@@ -3,6 +3,7 @@ package mailhtml
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -24,37 +25,67 @@ var protocolErr = protocol.HandleFunc(imageScheme, func(w http.ResponseWriter, r
 })
 
 type resource struct {
-	card   *imageCard
-	url    string
-	once   sync.Once
-	result imageData
+	card      *imageCard
+	url       string
+	exception string
+	once      sync.Once
+	result    imageData
+}
+
+type ImageAccess struct {
+	Mode, Sender string
+	Hosts        []string
+}
+
+// Revocation invalidates the old URLs and cancels outstanding downloads.
+// Adding a source can reuse the page and retry only affected images.
+func (a ImageAccess) retains(old ImageAccess) bool {
+	if a.Mode != old.Mode || a.Sender != old.Sender {
+		return false
+	}
+	for _, host := range old.Hosts {
+		if !slices.Contains(a.Hosts, host) {
+			return false
+		}
+	}
+	return true
 }
 
 type imageCard struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	bytes  int
-	keys   []string
+	sender  string
+	access  ImageAccess
+	ctx     context.Context
+	cancel  context.CancelFunc
+	bytes   int
+	keys    []string
+	pixels  map[string]bool
+	failed  map[string]string
+	blocked map[string]*blockedImage
+	changed bool
+	retry   map[string]string
 }
 
 // Images owns one ephemeral reader's grants and connection pool.
 type Images struct {
-	mu        sync.Mutex
-	page      *mygo.Page
-	transport *http.Transport
-	slots     chan struct{}
-	thread    int
-	serial    uint64
-	grants    map[int]uint64
-	shown     chan struct{}
-	resources map[string]*resource
-	cards     map[int]*imageCard
-	bytes     int
+	mu          sync.Mutex
+	page        *mygo.Page
+	transport   *http.Transport
+	slots       chan struct{}
+	thread      int
+	serial      uint64
+	changes     chan struct{}
+	nextTracker int
+	access      map[int]ImageAccess
+	grants      map[int]uint64
+	shown       chan struct{}
+	resources   map[string]*resource
+	cards       map[int]*imageCard
+	bytes       int
 }
 
 func NewImages(page *mygo.Page, p mc.ImageProxySettings) *Images {
 	s := &Images{
-		page: page, transport: imageTransport(p), slots: make(chan struct{}, 6),
+		page: page, changes: make(chan struct{}, 1), transport: imageTransport(p), slots: make(chan struct{}, 6),
 		resources: map[string]*resource{}, cards: map[int]*imageCard{}, shown: make(chan struct{}),
 	}
 	pages.Store(page, s)
@@ -81,28 +112,34 @@ func (s *Images) remove(id int) {
 }
 
 // Select revokes removed cards before the next asynchronous render begins.
-func (s *Images) Select(thread int, allowed map[int]bool) map[int]uint64 {
+func (s *Images) Select(thread int, allowed map[int]ImageAccess) map[int]uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for id := range s.cards {
-		if thread != s.thread || !allowed[id] {
+	for id, card := range s.cards {
+		access, ok := allowed[id]
+		if thread != s.thread || !ok || !access.retains(card.access) {
 			s.remove(id)
+			continue
+		}
+		card.access = access
+		for target, b := range card.blocked {
+			if slices.Contains(access.Hosts, b.tracker.Domain) {
+				s.reissue(card, target, b)
+			}
 		}
 	}
 	// Preserve identity across header-only patches. Closing then immediately
 	// reopening must mint new URLs even when the closed patch was coalesced.
 	grants := make(map[int]uint64, len(allowed))
-	for id, ok := range allowed {
-		if !ok {
-			continue
-		}
+	for id, access := range allowed {
 		grant := s.grants[id]
-		if thread != s.thread || grant == 0 {
+		if thread != s.thread || grant == 0 || !access.retains(s.access[id]) {
 			s.serial++
 			grant = s.serial
 		}
 		grants[id] = grant
 	}
+	s.access = allowed
 	s.grants = grants
 	if thread != s.thread {
 		s.thread = thread
@@ -123,7 +160,7 @@ func (s *Images) Show(thread int) {
 	}
 }
 
-func (s *Images) Replace(id int, grant uint64, urls map[string]string) {
+func (s *Images) Replace(id int, grant uint64, urls map[string]ImageResource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if grant == 0 || s.grants[id] != grant {
@@ -134,22 +171,30 @@ func (s *Images) Replace(id int, grant uint64, urls map[string]string) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	card := &imageCard{ctx: ctx, cancel: cancel}
+	card := &imageCard{access: s.access[id], sender: s.access[id].Sender, ctx: ctx, cancel: cancel, pixels: map[string]bool{}, blocked: map[string]*blockedImage{}}
 	s.cards[id] = card
-	for key, raw := range urls {
+	for key, info := range urls {
+		if info.HiddenPixel {
+			card.pixels[info.URL] = true
+		}
 		card.keys = append(card.keys, key)
-		s.resources[key] = &resource{card: card, url: raw}
+		s.resources[key] = &resource{card: card, url: info.URL}
 	}
 }
 
 func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "image" {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method != "GET" || r.URL.Host != "localhost" || r.URL.Scheme != imageScheme || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" || r.URL.User != nil {
 		http.NotFound(w, r)
 		return
 	}
 	s.mu.Lock()
-	item, shown := s.resources[strings.TrimPrefix(r.URL.Path, "/")], s.shown
+	key := strings.TrimPrefix(r.URL.Path, "/")
+	item, shown := s.resources[key], s.shown
 	s.mu.Unlock()
 	if item == nil {
 		http.NotFound(w, r)
@@ -173,13 +218,23 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
+		access := card.access
 		full := card.bytes >= 16<<20 || s.bytes >= 48<<20
 		s.mu.Unlock()
-		if full || card.ctx.Err() != nil {
+		if full {
+			s.fail(card, key, errBlocked)
 			return
 		}
-		result, err := download(card.ctx, s.transport, item.url)
+		if card.ctx.Err() != nil {
+			return
+		}
+		result, err := download(card.ctx, s.transport, item.url, trackerPolicy{hosts: access.Hosts, allowAll: access.Mode == mc.ImageAll, pixels: card.pixels, exception: item.exception})
 		if err != nil {
+			if hit, ok := err.(*trackerHit); ok {
+				s.block(card, key, hit)
+			} else {
+				s.fail(card, key, err)
+			}
 			return
 		}
 		s.mu.Lock()
@@ -189,11 +244,17 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			card.bytes += n
 			s.bytes += n
 			item.result = result
+		} else if card.ctx.Err() == nil {
+			s.failLocked(card, key, errBlocked)
 		}
 	})
 	if card.ctx.Err() != nil || item.result.data == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if item.result.mime == svgMIME {
+		w.Header().Set("Content-Security-Policy", svgPolicy)
+		w.Header().Set("Referrer-Policy", "no-referrer")
 	}
 	w.Header().Set("Content-Type", item.result.mime)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

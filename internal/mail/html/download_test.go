@@ -25,14 +25,14 @@ func testPNG(t *testing.T) []byte {
 	return b.Bytes()
 }
 
-func TestPublicImageAddress(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "::1", "::ffff:10.1.2.3", "169.254.169.254", "fc00::1", "fe80::1", "100.64.1.2", "192.168.1.1", "0.0.0.0", "224.1.2.3", "64:ff9b::a00:1", "2002:7f00:1::", "2001:db8::1"} {
-		if publicIP(netip.MustParseAddr(s)) {
+func TestImageAddressPolicy(t *testing.T) {
+	for _, s := range []string{"127.0.0.1", "::1", "::ffff:10.1.2.3", "169.254.169.254", "fc00::1", "fe80::1", "172.16.0.1", "172.31.255.255", "fd00::1", "::", "0.1.2.3", "255.255.255.255", "ff02::1", "::ffff:127.0.0.1", "192.168.1.1", "0.0.0.0", "224.1.2.3", "64:ff9b::a00:1", "2002:7f00:1::"} {
+		if allowedImageIP(netip.MustParseAddr(s)) {
 			t.Error("accepted", s)
 		}
 	}
-	for _, s := range []string{"93.184.216.34", "2606:4700:4700::1111"} {
-		if !publicIP(netip.MustParseAddr(s)) {
+	for _, s := range []string{"93.184.216.34", "2606:4700:4700::1111", "198.18.0.1", "198.19.255.254", "::ffff:198.18.0.77", "100.64.1.2", "2001:db8::1", "64:ff9b::c612:1", "2002:c612:1::", "172.32.0.1"} {
+		if !allowedImageIP(netip.MustParseAddr(s)) {
 			t.Error("rejected", s)
 		}
 	}
@@ -87,12 +87,12 @@ func TestDownloadImage(t *testing.T) {
 			w.Write(pic)
 		}
 	})
-	d, err := download(t.Context(), tr, "http://images.example/start")
+	d, err := download(t.Context(), tr, "http://images.example/start", trackerPolicy{})
 	if err != nil || d.mime != "image/png" || !bytes.Equal(d.data, pic) {
 		t.Fatalf("image %v", err)
 	}
 	for _, path := range []string{"/loop", "/local", "/user", "/bad", "/huge", "/missing"} {
-		if _, err := download(t.Context(), tr, "http://images.example"+path); err == nil {
+		if _, err := download(t.Context(), tr, "http://images.example"+path, trackerPolicy{}); err == nil {
 			t.Error("accepted", path)
 		}
 	}
@@ -108,7 +108,38 @@ func TestImageProxyDenied(t *testing.T) {
 	defer proxy.Close()
 	tr := imageTransport(mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: proxy.URL})
 	defer tr.CloseIdleConnections()
-	if _, err := download(t.Context(), tr, "https://93.184.216.34/a"); err == nil || !strings.Contains(err.Error(), errBlocked.Error()) {
+	if _, err := download(t.Context(), tr, "https://93.184.216.34/a", trackerPolicy{}); err == nil || !strings.Contains(err.Error(), errBlocked.Error()) {
 		t.Fatalf("proxy error %v", err)
+	}
+}
+
+// Capture CONNECT locally. No request should reach a real VPN or image server.
+func TestImageFakeIPProxy(t *testing.T) {
+	targets := make(chan string, 4)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targets <- r.Host
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	tr := imageTransport(mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: proxy.URL})
+	defer tr.CloseIdleConnections()
+	for _, tc := range []struct{ raw, want string }{
+		{"http://198.18.0.77:8080/a", "198.18.0.77:8080"},
+		{"https://198.19.1.3/a", "198.19.1.3:443"},
+		{"https://[fd00::1]/a", ""},
+		{"http://127.0.0.1/a", ""},
+		{"https://img.localhost./a", ""},
+	} {
+		if _, err := download(t.Context(), tr, tc.raw, trackerPolicy{}); err == nil {
+			t.Fatal("unexpected success")
+		}
+		var got string
+		select {
+		case got = <-targets:
+		default:
+		}
+		if got != tc.want {
+			t.Errorf("%s: CONNECT %q, want %q", tc.raw, got, tc.want)
+		}
 	}
 }

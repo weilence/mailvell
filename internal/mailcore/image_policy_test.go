@@ -69,3 +69,56 @@ func TestNativeProxyRestrictions(t *testing.T) {
 		}
 	}
 }
+
+func TestImageModePersistence(t *testing.T) {
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	cfg := Config{Accounts: []account.Account{{ID: "one"}, {ID: "two"}}, ImageModes: map[string]string{"one": "unexpected", "missing": ImageAll}}
+	if cfg.ImageMode("missing") != ImageStrict || cfg.ImageMode("one") != ImageStrict {
+		t.Fatal("invalid mode granted access")
+	}
+	for _, mode := range []string{ImageSmart, ImageAll, ImageStrict} {
+		next, err := st.PutImageMode(cfg, "one", mode)
+		if err != nil || next.ImageMode("one") != mode || cfg.ImageMode("one") != ImageStrict {
+			t.Fatal(mode, err)
+		}
+		saved, err := st.Load()
+		if err != nil || saved.ImageMode("one") != mode || saved.ImageMode("two") != ImageStrict || len(saved.ImageSenders) != 0 {
+			t.Fatal(mode, err)
+		}
+	}
+	if _, err := st.PutImageMode(cfg, "one", "bad"); err == nil {
+		t.Fatal("invalid mode saved")
+	}
+	if _, err := st.PutImageMode(cfg, "missing", ImageAll); err == nil {
+		t.Fatal("unknown account")
+	}
+}
+
+func TestTrackerSourcePersistence(t *testing.T) {
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	cfg := Config{Accounts: []account.Account{{ID: "one"}, {ID: "two"}}}
+	rule := TrackerSource{"one", "sender@example.org", "pixels.example.org"}
+	for range 2 {
+		if _, err := st.PutTrackerSource(cfg, rule, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := st.Load()
+	if err != nil || len(saved.TrackerSources) != 1 || len(saved.TrackerHosts("one", rule.Sender)) != 1 ||
+		len(saved.TrackerHosts("two", rule.Sender)) != 0 || len(saved.TrackerHosts("one", "other@example.org")) != 0 ||
+		saved.AllowsRemoteImages("one", rule.Sender) {
+		t.Fatal("grant scope", err)
+	}
+	bad := rule
+	bad.Host = "*.example.org"
+	if _, err = st.PutTrackerSource(saved, bad, true); err == nil {
+		t.Fatal("accepted wildcard")
+	}
+	if _, err = st.PutTrackerSource(cfg, rule, false); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = st.Load()
+	if err != nil || len(saved.TrackerSources) != 0 {
+		t.Fatal("revoke", err)
+	}
+}

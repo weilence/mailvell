@@ -50,6 +50,8 @@ type readerSnapshot struct {
 	Items           []readerItem
 }
 type readerItem struct {
+	TrackerHosts                       []string
+	ImageMode                          string
 	ID                                 int
 	Row                                mail.Summary
 	Open, Allow, Invalid, Retry, Plain bool
@@ -69,7 +71,7 @@ type wireBody struct {
 	Sender, CanLoad bool
 	Files           []wireFile
 	Total           string `json:",omitempty"`
-	resources       map[string]string
+	resources       map[string]mailhtml.ImageResource
 	embedded        map[string]bool
 }
 type wireFile struct {
@@ -202,7 +204,7 @@ type readerVersion struct {
 }
 
 func sameReaderBody(a, b readerItem) bool {
-	if a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From {
+	if a.ImageMode != b.ImageMode || a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From {
 		return false
 	}
 	if a.Message == b.Message {
@@ -299,6 +301,9 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 	life, cancel := context.WithCancel(context.Background())
 	page := web.Page()
 	images := mailhtml.NewImages(page, proxy)
+	c.allowTracker = images.AllowTracker
+	c.trackerFor = images.TrackerFor
+	c.retryImages = images.RetryFailed
 	ui.OnCleanup(func() {
 		cancel()
 		images.Close()
@@ -368,10 +373,10 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 		} else if active.Peek() {
 			c.showSubject(s.Thread)
 		}
-		allowed := make(map[int]bool)
+		allowed := make(map[int]mailhtml.ImageAccess)
 		for _, item := range s.Items {
 			if item.Allow && item.Open && !item.Plain && item.Message != nil {
-				allowed[item.ID] = true
+				allowed[item.ID] = mailhtml.ImageAccess{Mode: item.ImageMode, Sender: mc.ImageSenderAddress(item.Row.From), Hosts: item.TrackerHosts}
 			}
 		}
 		s.grants = images.Select(s.Thread, allowed)
@@ -414,6 +419,16 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 			select {
 			case <-life.Done():
 				return
+			case <-images.Changes():
+				changes := images.TrackerUpdates()
+				if len(changes) == 0 {
+					continue
+				}
+				data, err := json.Marshal(changes)
+				if err != nil || !eval("window.updateTrackers("+string(data)+")") {
+					reportFailure()
+					return
+				}
 			case next := <-updates:
 				patch, versions, links := next.patch(previous)
 				// A newer complete snapshot may have arrived during HTML cleaning.

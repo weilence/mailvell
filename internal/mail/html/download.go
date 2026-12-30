@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,29 +20,27 @@ import (
 
 var errBlocked = errors.New("remote image blocked")
 
-// IsGlobalUnicast also includes private, documentation and shared address
-// space. Do not let a message choose a local service or transition gateway.
-var reserved = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001::/23"),
-	netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"),
-}
-var global6 = netip.MustParsePrefix("2000::/3")
+var (
+	thisNetwork = netip.MustParsePrefix("0.0.0.0/8")
+	nat64       = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour   = netip.MustParsePrefix("2002::/16")
+)
 
-func publicIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Is6() && !global6.Contains(ip) {
+// Reject local destinations, including embedded IPv4 addresses. Other
+// unicast ranges (including VPN mappings) follow the system routing table.
+func allowedImageIP(ip netip.Addr) bool {
+	if ip.Zone() != "" {
 		return false
 	}
-	for _, p := range reserved {
-		if p.Contains(ip) {
-			return false
-		}
+	ip = ip.Unmap()
+	if nat64.Contains(ip) {
+		raw := ip.As16()
+		ip = netip.AddrFrom4([4]byte(raw[12:]))
+	} else if sixToFour.Contains(ip) {
+		raw := ip.As16()
+		ip = netip.AddrFrom4([4]byte(raw[2:6]))
 	}
-	return true
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !thisNetwork.Contains(ip)
 }
 
 // Resolve exactly once per connection. Even the proxy receives only the
@@ -51,13 +50,19 @@ func dialImage(ctx context.Context, address, proxy string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasSuffix("."+strings.TrimSuffix(strings.ToLower(host), "."), ".localhost") {
+		return nil, errBlocked
+	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil || len(ips) == 0 {
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
 		return nil, errBlocked
 	}
 	var targets []string
 	for _, ip := range ips {
-		if !publicIP(ip) {
+		if !allowedImageIP(ip) {
 			return nil, errBlocked
 		}
 		targets = append(targets, net.JoinHostPort(ip.Unmap().String(), port))
@@ -143,7 +148,14 @@ type imageData struct {
 	data []byte
 }
 
-func download(ctx context.Context, tr http.RoundTripper, raw string) (imageData, error) {
+type trackerPolicy struct {
+	hosts     []string
+	allowAll  bool
+	pixels    map[string]bool
+	exception string
+}
+
+func download(ctx context.Context, tr http.RoundTripper, raw string, policy trackerPolicy) (imageData, error) {
 	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
 	// Construct each hop from scratch. No cookie jar, automatic Referer,
@@ -157,8 +169,18 @@ func download(ctx context.Context, tr http.RoundTripper, raw string) (imageData,
 		if err != nil {
 			return imageData{}, errBlocked
 		}
-		if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && !publicIP(ip) {
+		if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && !allowedImageIP(ip) {
 			return imageData{}, errBlocked
+		}
+		req.URL.Fragment, req.URL.RawFragment = "", ""
+		target := req.URL.String()
+		if !policy.allowAll && (hop != 0 || target != policy.exception) {
+			if reason := trackerReason(req.URL, policy.pixels[target]); reason != "" {
+				host := mc.TrackerHost(req.URL.Hostname())
+				if !slices.Contains(policy.hosts, host) {
+					return imageData{}, &trackerHit{target, host, reason}
+				}
+			}
 		}
 		req = req.WithContext(context.WithValue(ctx, dialKey{}, dialRequest{req.URL.Scheme, ctx}))
 		resp, err := tr.RoundTrip(req)
@@ -184,7 +206,13 @@ func download(ctx context.Context, tr http.RoundTripper, raw string) (imageData,
 			return imageData{}, errBlocked
 		}
 		cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil || !validImage(cfg, kind) {
+		if err != nil {
+			if svg := svgImage(data); svg != nil {
+				return imageData{svgMIME, svg}, nil
+			}
+			return imageData{}, errBlocked
+		}
+		if !validImage(cfg, kind) {
 			return imageData{}, errBlocked
 		}
 		return imageData{"image/" + kind, data}, nil

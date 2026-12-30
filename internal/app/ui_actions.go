@@ -129,6 +129,20 @@ func (a *app) grantImages(k key) {
 	})
 }
 
+func (a *app) setTrackerSource(rule mc.TrackerSource, allow bool) {
+	cfg := *a.Config.Peek()
+	a.run("保存跟踪图片来源", true, func(ctx context.Context) (func(), error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		next, err := a.store.PutTrackerSource(cfg, rule, allow)
+		if err != nil {
+			return nil, err
+		}
+		return func() { a.Config.Set(&next) }, nil
+	})
+}
+
 func (a *app) setImageSender(accountID, from string, allow bool) {
 	cfg := *a.Config.Peek()
 	a.run("保存远程图片例外", true, func(ctx context.Context) (func(), error) {
@@ -140,6 +154,20 @@ func (a *app) setImageSender(accountID, from string, allow bool) {
 			return nil, err
 		}
 		return func() { a.Config.Set(&next) }, nil
+	})
+}
+
+func (a *app) saveImageMode(id, mode string, note *myui.Signal[string]) {
+	cfg := *a.Config.Peek()
+	a.runForm("保存远程图片模式", note, func(ctx context.Context) (func(), error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		next, err := a.store.PutImageMode(cfg, id, mode)
+		if err != nil {
+			return nil, err
+		}
+		return func() { a.Config.Set(&next); note.Set("已保存") }, nil
 	})
 }
 

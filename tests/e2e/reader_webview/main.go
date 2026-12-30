@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"image"
 	"image/png"
@@ -66,12 +67,29 @@ func run() {
 	// accepts exactly this target and always dials the local fixture instead.
 	const fixtureHost = "93.184.216.34"
 	const fixtureURL = "http://" + fixtureHost
+	logo := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="42" height="28" viewBox="0 0 42 28"><defs><image id="mark" width="3" height="2" xlink:href="data:image/png;base64,` + base64.StdEncoding.EncodeToString(pic.Bytes()) + `"/></defs><use xlink:href="#mark"/><image href="` + fixtureURL + `/must-not-load"/><style>.logo{fill:#2684ff}</style><path class="logo" d="M0 0H42V28H0Z"/></svg>`
+	var pixelRequests, retryRequests atomic.Int32
 	var mu sync.Mutex
 	count, active, peak := 0, 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
 			fmt.Println("denied CONNECT", r.Host)
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/retry" {
+			if retryRequests.Add(1) == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(pic.Bytes())
+			return
+		}
+		if r.URL.Path == "/pixel" {
+			pixelRequests.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(pic.Bytes())
 			return
 		}
 		if r.URL.Path == "/inside" {
@@ -116,6 +134,11 @@ func run() {
 		active--
 		mu.Unlock()
 		w.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/b" {
+			w.Header().Set("Content-Type", "image/svg+xml")
+			io.WriteString(w, logo)
+			return
+		}
 		w.Header().Set("Set-Cookie", "test=1; Path=/")
 		if r.URL.Path == "/a" {
 			http.Redirect(w, r, "/after-cookie", http.StatusFound)
@@ -156,7 +179,10 @@ func run() {
 <form action="HOST/form">
 </form>
 <p id=hero class=brand style="padding:7px">Synthetic</p>
-<img id=cid src="cid:logo">
+<div style="width:3px;height:2px;background:url(HOST/pixel?private=token)"></div>
+<img id=pixel width=1 height=1 style="display:none" src="HOST/pixel?private=token">
+<img id=recover width=3 height=2 src="HOST/retry?private=token">
+<img id=cid src="cid:logo"><img id=vector width=3 height=2 src="cid:vector">
 <img id=a width=3 height=2 src="HOST/a">
 <img id=b width=3 height=2 src="HOST/b">
 <img id=local src="LOCAL_FILE" srcset="LOCAL_FILE 1x">
@@ -172,7 +198,7 @@ func run() {
 	cfg := mc.Config{ImageProxy: &mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: proxy.URL}, Accounts: []account.Account{ac}}
 	state := view.NewState(&cfg, box)
 	state.Chosen.Set(box.Key(item))
-	state.Message.Set(&mail.Message{Summary: item, Body: "Plain fallback", HTML: raw, InlineImages: map[string][]byte{"logo": pic.Bytes()}})
+	state.Message.Set(&mail.Message{Summary: item, Body: "Plain fallback", HTML: raw, InlineImages: map[string][]byte{"logo": pic.Bytes(), "vector": []byte(logo)}})
 	type mounted struct {
 		web  *mygo.WebView
 		host *ui.Context
@@ -265,16 +291,16 @@ func run() {
 				var err error
 				for j := 0; j < 60; j++ {
 					time.Sleep(150 * time.Millisecond)
-					got, err = eval(`document.readyState==='complete' && window.a?.complete && window.b?.complete && !document.querySelector('[data-mailvell-src]') && !!document.querySelector('#hero') && JSON.stringify([getComputedStyle(window.hero).color,getComputedStyle(window.hero).padding,getComputedStyle(document.documentElement).backgroundColor,window.cid.naturalWidth,window.a.naturalWidth,window.b.naturalWidth,!window.ran,!document.querySelector('iframe,object,script,form,base,link'),!window.local.hasAttribute('src') && window.local.naturalWidth===0,document.querySelector('a').href.replace(/#[1-9][0-9]*$/, '#card')])`)
+					got, err = eval(`document.readyState==='complete' && window.a?.complete && window.b?.complete && !document.querySelector('[data-mailvell-src]') && !!document.querySelector('#hero') && JSON.stringify([getComputedStyle(window.hero).color,getComputedStyle(window.hero).padding,getComputedStyle(document.documentElement).backgroundColor,window.cid.naturalWidth,window.vector.naturalWidth,window.a.naturalWidth,window.b.naturalWidth,!window.ran,!document.querySelector('iframe,object,script,form,base,link'),!window.local.hasAttribute('src') && window.local.naturalWidth===0,document.querySelector('a').href.replace(/#[1-9][0-9]*$/, '#card')])`)
 					if err == nil && strings.Contains(fmt.Sprint(got), "mailvell-preview") {
 						break
 					}
 				}
-				width := 0
+				width, vectorWidth := 0, 0
 				if allow {
-					width = 3
+					width, vectorWidth = 3, 42
 				}
-				expected := fmt.Sprintf(`["rgb(12, 34, 56)","7px","rgb(24, 24, 27)",3,%d,%d,true,true,true,"https://mailvell-preview.invalid/link/0#card"]`, width, width)
+				expected := fmt.Sprintf(`["rgb(12, 34, 56)","7px","rgb(24, 24, 27)",3,42,%d,%d,true,true,true,"https://mailvell-preview.invalid/link/0#card"]`, width, vectorWidth)
 				check(got == expected, "DOM", i, got, err)
 				target, err := eval(`document.querySelector("a").target`)
 				expectedTarget := ""
@@ -294,13 +320,68 @@ func run() {
 				fmt.Println("phase", i, "requests", count, "peak", peak)
 				check(count == want && (i == 0 || peak >= 2), "request policy")
 				mu.Unlock()
+				if i == 1 {
+					retry, err := m.web.Page().Eval(`(()=>{
+ const p=document.querySelector(".image-failure");
+ if(!p||!p.textContent.includes("1 张远程图片加载失败")||p.textContent.includes("private"))return false;
+ p.querySelector("button").click();
+ return true;
+ })()`)
+					check(err == nil && retry == true, "missing failure notice", retry, err)
+					var recovered any
+					for attempt := 0; attempt < 100; attempt++ {
+						recovered, _ = eval(`document.querySelector("#recover").naturalWidth===3`)
+						if recovered == true {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					cleared, _ := m.web.Page().Eval(`!document.querySelector(".image-failure")`)
+					check(recovered == true && cleared == true && retryRequests.Load() == 2 && pixelRequests.Load() == 0, "retry failed", recovered, cleared, retryRequests.Load())
+					fmt.Println("smart mode retried only failed image")
+					panel, err := m.web.Page().Eval(`(()=>{
+ const p=document.querySelector(".trackers");
+ if(!p)return false;
+ p.querySelector("summary").click();
+ const always=p.querySelector(".tracker-actions button:last-child");
+ if(!always||always.textContent!=="始终允许此来源")return false;
+ always.click();
+ const confirm=p.querySelector(".tracker-confirm");
+ if(!confirm.textContent.includes("ada@example.org")||!confirm.textContent.includes("发件地址可能被冒用"))return false;
+ confirm.querySelector("button").click();
+ const load=p.querySelector("button");
+ load.click();
+ p.querySelector(".tracker-confirm button").click();
+ if (!p.open || !p.contains(load)) return false;
+ load.click();
+ return p.textContent.includes("已拦截 1 个疑似跟踪器") &&
+ p.textContent.includes("显式隐藏") && !p.textContent.includes("private") &&
+ p.textContent.includes("阅读时间");
+ })()`)
+					check(err == nil && panel == true && pixelRequests.Load() == 0, "tracker details or cancellation", panel, err, pixelRequests.Load())
+					_, err = m.web.Page().Eval(`document.querySelector(".tracker-confirm button:last-child").click()`)
+					check(err == nil, err)
+					for attempt := 0; attempt < 100; attempt++ {
+						ok, _ := eval(`window.pixel.naturalWidth===3`)
+						if ok == true {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					loaded, err := eval(`window.pixel.naturalWidth===3`)
+					check(err == nil && loaded == true && pixelRequests.Load() == 1, "single tracker exception", loaded, err, pixelRequests.Load())
+					fmt.Println("hidden and background pixel blocked once, loaded only after confirmation")
+				} else {
+					absent, err := m.web.Page().Eval(`!document.querySelector(".trackers")`)
+					check(err == nil && absent == true && pixelRequests.Load() == int32(i/2), "unexpected tracking notice or request", i)
+				}
 				if i == 2 {
 					break
 				}
 				m.host.Post(func() {
 					next := cfg
 					if i == 0 {
-						next.ImageSenders = []mc.ImageSender{{AccountID: ac.ID, Address: "ada@example.org"}}
+						next.ImageModes = map[string]string{ac.ID: mc.ImageSmart}
 					}
 					state.Config.Set(&next)
 				})
