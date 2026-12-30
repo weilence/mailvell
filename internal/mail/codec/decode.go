@@ -39,6 +39,13 @@ func parseBody(raw []byte) (string, string, map[string][]byte, []mail.Attachment
 		if e != nil {
 			return "", "", nil, nil, e
 		}
+		// Some senders explicitly mark encapsulated messages as inline.
+		if h, ok := part.Header.(*messagemail.InlineHeader); ok {
+			typ, _, _ := h.ContentType()
+			if typ == "message/rfc822" || typ == "message/global" {
+				part.Header = &messagemail.AttachmentHeader{Header: h.Header}
+			}
+		}
 		switch h := part.Header.(type) {
 		case *messagemail.InlineHeader:
 			typ, _, _ := h.ContentType()
@@ -67,9 +74,6 @@ func parseBody(raw []byte) (string, string, map[string][]byte, []mail.Attachment
 			}
 		case *messagemail.AttachmentHeader:
 			n, _ := h.Filename()
-			if n == "" {
-				n = "attachment.bin"
-			}
 			data, e := io.ReadAll(io.LimitReader(part.Body, mail.MaxMessageSize))
 			if e != nil {
 				return "", "", nil, nil, e
@@ -78,7 +82,15 @@ func parseBody(raw []byte) (string, string, map[string][]byte, []mail.Attachment
 			if cid != "" {
 				inline[cid] = data
 			}
-			attachments = append(attachments, mail.Attachment{Name: n, Data: data, ContentID: cid})
+			typ, _, _ := h.ContentType()
+			message := isMessageAttachment(typ, n, data)
+			if message && !strings.HasSuffix(strings.ToLower(n), ".eml") {
+				n = "attachment.eml"
+			}
+			if n == "" {
+				n = "attachment.bin"
+			}
+			attachments = append(attachments, mail.Attachment{Name: n, Data: data, ContentID: cid, IsMessage: message})
 		}
 	}
 	if len(plain) > 0 {
@@ -115,4 +127,22 @@ func HTMLText(src string) string {
 			}
 		}
 	}
+}
+
+// A generic binary part needs stronger evidence than a declared email.
+// Bound header sniffing and leave the original bytes untouched for saving.
+func isMessageAttachment(typ, name string, data []byte) bool {
+	if typ == "message/rfc822" || typ == "message/global" {
+		return true
+	}
+	named := strings.HasSuffix(strings.ToLower(name), ".eml")
+	if !named && typ != "application/octet-stream" {
+		return false
+	}
+	prefix := data[:min(len(data), 64<<10)]
+	if !bytes.Contains(prefix, []byte("\r\n\r\n")) && !bytes.Contains(prefix, []byte("\n\n")) {
+		return false
+	}
+	h := ParseHeaders(prefix)
+	return h.From != "" && (named || (!h.Date.IsZero() && h.MessageID != ""))
 }

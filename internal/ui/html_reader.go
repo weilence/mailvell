@@ -68,6 +68,12 @@ type wireBody struct {
 type wireFile struct {
 	Index      int
 	Name, Size string
+	Message    *wireMessage `json:",omitempty"`
+}
+type wireMessage struct {
+	Subject, From, To, Date string
+	LinkOffset              int
+	Body                    *wireBody
 }
 type wireBlock struct {
 	Depth int
@@ -82,21 +88,42 @@ func embeddedFile(m *mail.Message, file mail.Attachment, embedded map[string]boo
 	return embedded[file.ContentID] && bytes.Equal(file.Data, m.InlineImages[file.ContentID])
 }
 
-func (body *wireBody) addFiles(m *mail.Message) {
+func renderBody(item readerItem, dark bool) (*wireBody, []string) {
+	body, links := renderContent(item, dark)
+	m := item.Message
 	total := 0
 	for i, file := range m.Attachments {
 		if embeddedFile(m, file, body.embedded) {
 			continue
 		}
 		total += len(file.Data)
-		body.Files = append(body.Files, wireFile{i, file.Name, attachmentSize(len(file.Data))})
+		f := wireFile{Index: i, Name: file.Name, Size: attachmentSize(len(file.Data))}
+		if file.IsMessage {
+			// Only preview one level. Never inherit image grants from the enclosing sender.
+			h := codec.ParseHeaders(file.Data)
+			if nested, err := codec.DecodeMessage(mail.Summary{}, file.Data); err == nil && h.Headers.Complete {
+				preview, urls := renderContent(readerItem{Message: &nested, Plain: item.Plain}, dark)
+				preview.CanLoad, preview.Sender = false, false
+				f.Message = &wireMessage{
+					Subject: title(h.Subject),
+					From:    codec.AddressDisplay(h.From, true), To: codec.AddressDisplay(h.To, true),
+					Body: preview, LinkOffset: len(links),
+				}
+				if !h.Date.IsZero() {
+					f.Message.Date = h.Date.Local().Format("2006-01-02 15:04")
+				}
+				links = append(links, urls...)
+			}
+		}
+		body.Files = append(body.Files, f)
 	}
 	if len(body.Files) > 1 {
 		body.Total = attachmentSize(total)
 	}
+	return body, links
 }
 
-func renderBody(item readerItem, dark bool) (*wireBody, []string) {
+func renderContent(item readerItem, dark bool) (*wireBody, []string) {
 	m := item.Message
 	body := &wireBody{}
 	if item.Plain {
@@ -106,7 +133,6 @@ func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 		if err == nil {
 			body.HTML = doc.HTML
 			body.embedded = doc.Embedded
-			body.addFiles(m)
 			if doc.Remote && !item.Allow {
 				body.Notice = "远程图片未加载"
 				body.CanLoad = !item.Invalid
@@ -124,7 +150,10 @@ func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 		}
 		body.Notice = "HTML 预览不可用，显示纯文本"
 	}
-	body.addFiles(m)
+
+	if strings.TrimSpace(m.Body) == "" {
+		return body, nil
+	}
 	var links []string
 	budget := 512
 	for _, block := range plainBlocks(m.Body) {
@@ -178,7 +207,11 @@ func sameReaderBody(a, b readerItem) bool {
 	return x.HTML == y.HTML && x.Body == y.Body &&
 		maps.EqualFunc(x.InlineImages, y.InlineImages, bytes.Equal) &&
 		slices.EqualFunc(x.Attachments, y.Attachments, func(left, right mail.Attachment) bool {
-			// The page receives only names and sizes. Saving uses the current Go object.
+			if left.IsMessage || right.IsMessage {
+				if left.IsMessage != right.IsMessage || !bytes.Equal(left.Data, right.Data) {
+					return false
+				}
+			}
 			return left.Name == right.Name && left.ContentID == right.ContentID && len(left.Data) == len(right.Data)
 		})
 }

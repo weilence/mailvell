@@ -71,6 +71,12 @@ a { color:var(--accent) }
 .filebar button { padding:4px 6px }
 .filebar button:last-child,.download { color:var(--accent) }
 .files:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px }
+.attached { flex:1 0 100%; min-width:0; border:1px solid var(--edge); border-left:3px solid var(--accent); border-radius:8px; background:var(--wash) }
+.attached .row { padding:4px }
+.attached .row button { color:var(--accent) }
+.attached .row .cut { text-align:left; font-weight:600; color:var(--ink) }
+.metadata { padding:0 14px 10px; color:var(--muted) }
+.letter { padding:12px; border-top:1px solid var(--edge); background:var(--paper); border-radius:0 0 8px 8px }
 .file { display:flex; align-items:center; gap:9px; flex:1 1 12rem; max-width:min(100%,22rem); min-width:0; text-align:left; background:var(--wash); border:1px solid var(--edge); padding:6px 10px; color:var(--ink); border-radius:8px }
 .file:hover { border-color:var(--accent); background:var(--tint) }
 .paper { width:15px; height:19px; border:1.5px solid currentColor; color:var(--accent); border-radius:3px; flex:none }

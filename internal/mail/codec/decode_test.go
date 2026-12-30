@@ -103,3 +103,28 @@ func TestDecodeMixedCharsetAlternatives(t *testing.T) {
 		t.Fatalf("plain %q, HTML %q, err %v", msg.Body, msg.HTML, err)
 	}
 }
+
+func TestMessageAttachments(t *testing.T) {
+	const inner = "From: a@example.org\r\nTo: b@example.org\r\nSubject: Test\r\nDate: Tue, 1 Jan 2019 12:00:00 +0000\r\nMessage-ID: <a@example.org>\r\n\r\nBody"
+	for _, tc := range []struct {
+		typ, disp, data, name string
+		message               bool
+	}{
+		{"message/rfc822", "attachment", inner, "attachment.eml", true},
+		{"message/global", "inline", inner, "attachment.eml", true},
+		{"application/octet-stream", "attachment", inner, "attachment.eml", true},
+		{"application/octet-stream", "attachment; filename=test.eml", inner, "test.eml", true},
+		{"application/octet-stream", "attachment", "From: a@example.org\r\n\r\nBinary", "attachment.bin", false},
+		{"text/plain", "attachment; filename=note.txt", inner, "note.txt", false},
+	} {
+		raw := "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nOuter\r\n--b\r\nContent-Type: " + tc.typ + "\r\nContent-Disposition: " + tc.disp + "\r\n\r\n" + tc.data + "\r\n--b--\r\n"
+		m, err := DecodeMessage(mail.Summary{}, []byte(raw))
+		if err != nil || len(m.Attachments) != 1 || m.Body != "Outer" {
+			t.Fatalf("%s: %v, %d attachments", tc.typ, err, len(m.Attachments))
+		}
+		a := m.Attachments[0]
+		if a.Name != tc.name || a.IsMessage != tc.message || string(a.Data) != tc.data {
+			t.Errorf("%s: %s, message=%v", tc.typ, a.Name, a.IsMessage)
+		}
+	}
+}

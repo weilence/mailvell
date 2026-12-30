@@ -8,6 +8,10 @@ After a restart, folders that were empty at the last sync still appear empty. Ma
 
 Check the offline count at the bottom of the list. A cached subject or search result does not guarantee that the body is available. Search covers the current folder and returns up to 200 local matches. Only an explicit Gmail search sends your query to Google (up to 100 results).
 
+## Attached messages
+
+Select **邮件附件** to expand or collapse a message. Mailvell previews one level and blocks remote images inside the preview. Choose **另存为 .eml** to keep the original message with all its attachments.
+
 ## Remote images and proxies
 
 Remote images are blocked by default. Permission can apply to one message or one sender in this account. Removing or replacing the body clears message permission. Loading images may reveal your IP address and reading time. Use system settings or specify an HTTP proxy by IP and port. Replace any previous direct, SOCKS or HTTPS proxy configuration. Invalid proxy settings block remote resources in the reader.

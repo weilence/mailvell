@@ -27,6 +27,10 @@ func TestConversationReader(t *testing.T) {
 		return &mailmodel.Message{Summary: r, HTML: `<style>body{background:url(https://example.org/pixel)}</style><a href="https://example.org/read">Read</a>`, Raw: []byte("secret"), Attachments: []mailmodel.Attachment{{Name: "file", Data: []byte("secret")}}}
 	}
 	notification := msg(reply)
+	const inner = "From: alice@example.org\r\nTo: bob@example.org\r\nSubject: Inner\r\n" +
+		"Date: Tue, 1 Jan 2019 12:00:00 +0000\r\nX-Test: secret\r\nContent-Type: text/html\r\n\r\n" +
+		"<script>secret</script><img src='https://example.org/tracker'><a href='https://example.org/inner'>Nested</a>"
+	notification.Attachments[0] = mailmodel.Attachment{Name: "attachment.eml", IsMessage: true, Data: []byte(inner)}
 	notification.HTML += `<p style="color:#2a2a2a">Notification</p>`
 	state.Message.Set(notification)
 	var grant, respond Key
@@ -107,6 +111,13 @@ func TestConversationReader(t *testing.T) {
 	if grant != k || len(next.Cards) != 1 || next.Cards[0].ID != id || !strings.Contains(next.Cards[0].Body.HTML, "img-src data: http: https:") {
 		t.Fatal("policy change leaked or rebuilt sibling")
 	}
+	nested := next.Cards[0].Body.Files[0].Message
+	if nested == nil || nested.Subject != "Inner" || nested.From != "alice@example.org" || nested.To != "bob@example.org" || nested.Date == "" {
+		t.Fatal("invalid attached message headers")
+	}
+	if nested.Body.CanLoad || nested.Body.Notice != "远程图片未加载" || !strings.Contains(nested.Body.HTML, "Nested") || !strings.Contains(nested.Body.HTML, "img-src data:;") || strings.Contains(nested.Body.HTML, "data-mailvell-src") {
+		t.Fatal("invalid attached message preview")
+	}
 	action("save", 1)
 	action("link", -1)
 	action("respond", 3)
@@ -116,8 +127,12 @@ func TestConversationReader(t *testing.T) {
 	action("save", 0)
 	action("link", 0)
 	action("respond", 1)
-	if saved != "file" || opened != "https://example.org/read" || respond.UID != 0 {
+	if saved != "attachment.eml" || opened != "https://example.org/read" || respond.UID != 0 {
 		t.Fatal("wrong command target")
+	}
+	action("link", nested.LinkOffset)
+	if opened != "https://example.org/inner" {
+		t.Fatal("wrong nested link")
 	}
 	state.Chosen.Set(box.Key(single))
 	state.Message.Set(&mailmodel.Message{Summary: single, Body: "Hi\n> reply\nhttps://example.org"})

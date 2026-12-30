@@ -33,7 +33,7 @@
     }
   }
   function stage() {
-    for (const c of cards.values()) c.cleanup?.();
+    for (const c of cards.values()) dispose(c);
     cards.clear();
     target = reading = null;
     if (previous) root.remove();
@@ -71,8 +71,8 @@
   function commitIfReady() {
     if (!previous) return;
     const card = cards.get(selected);
-    if (!card || card.content.hidden || card.body.querySelector(":scope > button:only-child, .plain") ||
-        card.body.querySelector("iframe")?.style.visibility === "visible") commit();
+    if (!card || card.content.hidden || card.body.querySelector(":scope > button:only-child, :scope > .plain") ||
+        card.body.querySelector("iframe.main")?.style.visibility === "visible") commit();
   }
 
   // Follow explicit navigation only until the reader takes control. Preserve
@@ -109,7 +109,7 @@
     for (const c of cards.values()) {
       if (c.id === selected || c.content.hidden || c.pending || c.reported ||
           !c.el.classList.contains("unread")) continue;
-      const frame = c.body.querySelector("iframe");
+      const frame = c.body.querySelector("iframe.main");
       if (frame && frame.style.visibility !== "visible") continue;
       const body = frame || c.body.lastElementChild;
       if (!body) continue;
@@ -157,7 +157,7 @@
   }, {passive:true});
 
   function frameBody(card, source, previousHeight) {
-    const frame = node("iframe");
+    const frame = node("iframe", card.nested ? "nested" : "main");
     frame.title = "邮件正文";
     if (previousHeight) frame.style.height = previousHeight + "px";
     // Same-origin access is for the parent observer only. Never add
@@ -248,6 +248,10 @@
       doc.addEventListener("pointerdown", () => send(card.id,"select"), true);
       // Identify the message in native context menu requests.
       for (const link of doc.querySelectorAll("a[href],area[href]")) {
+        if (card.offset) {
+          const match = /^\/link\/(\d+)$/.exec(link.pathname);
+          if (match) link.pathname = "/link/"+(card.offset+Number(match[1]));
+        }
         link.hash = String(card.id);
       }
       doc.addEventListener("click", e => {
@@ -305,7 +309,7 @@
   function plainBody(card, blocks) {
     const plain = node("div","plain");
     let quote;
-    for (const block of blocks) {
+    for (const block of blocks || []) {
       const line = node("div");
       if (block.Depth) {
         if (!quote) {
@@ -322,15 +326,64 @@
         quote = null;
         plain.append(line);
       }
-      for (const run of block.Runs) {
+      for (const run of block.Runs || []) {
         if (!run.Link) { line.append(run.Text); continue; }
+        const index = run.Link-1+(card.offset || 0);
         const link = node("a",null,run.Text);
-        link.href = "https://mailvell-preview.invalid/link/"+(run.Link-1)+"#"+card.id;
-        link.onclick = e => { e.preventDefault(); send(card.id,"link",run.Link-1); };
+        link.href = "https://mailvell-preview.invalid/link/"+index+"#"+card.id;
+        link.onclick = e => { e.preventDefault(); send(card.id,"link",index); };
         line.append(link);
       }
     }
     return plain;
+  }
+
+  function dispose(card) {
+    card.cleanup?.();
+    for (const child of card.children) child.cleanup?.();
+    card.children.clear();
+  }
+
+  function attachedMessage(card, file, autoOpen) {
+    const msg = file.Message, data = msg.Body;
+    const box = node("section","attached");
+    const bar = node("div","row");
+    const toggle = button("",null,"cut");
+    const save = button("另存为 .eml", () => send(card.id,"save",file.Index));
+    save.title = file.Name+" · "+file.Size;
+    toggle.title = msg.Subject;
+    bar.append(toggle,save);
+    const meta = node("div","metadata");
+    for (const [label,value] of [["发件人",msg.From],["收件人",msg.To],["时间",msg.Date]]) {
+      if (value) meta.append(node("div",null,label+"  "+value));
+    }
+    const content = node("div","letter");
+    box.append(bar,meta,content);
+    function show(open) {
+      card.expanded.set(file.Index,open);
+      toggle.setAttribute("aria-expanded",String(open));
+      toggle.textContent = (open ? "▾ " : "▸ ")+"邮件附件 · "+msg.Subject;
+      content.hidden = !open;
+      if (!open) {
+        card.children.get(file.Index)?.cleanup?.();
+        card.children.delete(file.Index);
+        content.replaceChildren();
+        return;
+      }
+      const child = {id:card.id, nested:true, offset:msg.LinkOffset, el:box, palette:button("查看原始配色")};
+      card.children.set(file.Index,child);
+      child.palette.hidden = true;
+      child.palette.onclick = () => {
+        child.original = !child.original;
+        child.colors?.(child.original);
+        child.palette.textContent = child.original ? "使用深色配色" : "查看原始配色";
+      };
+      if (data.Notice) content.append(node("div","notice",data.Notice));
+      content.append(child.palette, data.HTML ? frameBody(child,data.HTML) : plainBody(child,data.Plain));
+    }
+    toggle.onclick = () => show(content.hidden);
+    show(card.expanded.get(file.Index) ?? autoOpen);
+    return box;
   }
 
   function attachments(card, data) {
@@ -356,6 +409,10 @@
       section.append(bar);
     }
     for (const file of files) {
+      if (file.Message) {
+        list.append(attachedMessage(card,file,files.length === 1 && !data.HTML && !data.Plain?.length));
+        continue;
+      }
       const save = button("", () => send(card.id,"save",file.Index),"file");
       save.title = "另存为 · "+file.Name;
       save.setAttribute("aria-label",save.title+" · "+file.Size);
@@ -374,8 +431,8 @@
   function body(card, data) {
     const view = card.body;
     card.el.classList.toggle("waiting", !!data.HTML);
-    const previousHeight = view.querySelector("iframe")?.offsetHeight;
-    card.cleanup?.();
+    const previousHeight = view.querySelector("iframe.main")?.offsetHeight;
+    dispose(card);
     view.replaceChildren();
     attachments(card,data);
     if (data.Notice) {
@@ -430,7 +487,7 @@
       if (!e.target.closest("button,a,summary")) send(id,"select");
     });
     el.append(header,content);
-    const card = {id,el,avatar,from,date,preview,toggle,more,details,content,body,palette};
+    const card = {children:new Map(),expanded:new Map(),id,el,avatar,from,date,preview,toggle,more,details,content,body,palette};
     return card;
   }
 
@@ -456,7 +513,7 @@
     c.details.append(c.palette);
     if (!r.Open) {
       c.el.classList.remove("waiting");
-      c.cleanup?.();
+      dispose(c);
       c.body.replaceChildren();
     } else if (r.Body) body(c,r.Body);
     else if (!c.body.childElementCount || c.pending) {
@@ -471,7 +528,7 @@
     const ids = new Set(order);
     for (const [id,card] of cards) {
       if (!ids.has(id)) {
-        card.cleanup?.();
+        dispose(card);
         card.el.remove();
         cards.delete(id);
       }
@@ -484,8 +541,14 @@
       // insertBefore unloads moved subframes in older engines.
       if (c.el.isConnected && root.moveBefore) root.moveBefore(c.el,root.children[i] || null);
       else {
-        const frame = c.el.querySelector("iframe");
+        const frame = c.el.querySelector("iframe.main");
+        const children = [...c.children.values()].filter(child => child.el.querySelector("iframe"));
         root.insertBefore(c.el,root.children[i] || null);
+        for (const child of children) {
+          const nested = child.el.querySelector("iframe");
+          child.cleanup?.();
+          nested.parentElement.replaceWith(frameBody(child,nested.srcdoc,nested.offsetHeight));
+        }
         if (frame) {
           c.cleanup?.();
           frame.parentElement.replaceWith(frameBody(c,frame.srcdoc,frame.offsetHeight));
@@ -517,7 +580,10 @@
     if (scale !== state.Scale) {
       scale = state.Scale;
       document.documentElement.style.fontSize = (14 * scale)+"px";
-      for (const c of cards.values()) c.scale?.();
+      for (const c of cards.values()) {
+        c.scale?.();
+        for (const child of c.children.values()) child.scale?.();
+      }
     }
     if (state.Order) {
       announce = state.Order[0] || 0;

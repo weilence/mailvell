@@ -40,6 +40,7 @@ type Attachment struct {
 	Name      string
 	Data      []byte
 	ContentID string `json:"-"`
+	IsMessage bool   `json:"-"`
 }
 
 type Draft struct {
