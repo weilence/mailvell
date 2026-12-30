@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
-	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 var usedWebView atomic.Bool
@@ -29,7 +28,10 @@ func ExitAfterRun() {
 // sandboxed message further restricts image access through its own CSP.
 // Windows WebView2 does not intercept WebSockets. The leading CSP also
 // denies scripts and all connection APIs.
-func NewView(proxy mc.ImageProxySettings) (*mygo.WebView, error) {
+func NewView() (*mygo.WebView, error) {
+	if protocolErr != nil {
+		return nil, protocolErr
+	}
 	// NativeHandle can trigger the first frame before the window factory
 	// returns. Resolve the owner from the view being built, even on that frame.
 	win := mygo.CurrentWindow()
@@ -37,19 +39,12 @@ func NewView(proxy mc.ImageProxySettings) (*mygo.WebView, error) {
 		return nil, errors.New("native HTML preview is unavailable")
 	}
 	opts := mygo.SessionOptions{Ephemeral: true}
-	id := "mailvell-local"
+	id := "mailvell-local-images"
 	rules := `[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
  {"trigger":{"url-filter":"^about:blank","resource-type":["document"]},"action":{"type":"ignore-previous-rules"}},
  {"trigger":{"url-filter":"^about:srcdoc","resource-type":["document"]},"action":{"type":"ignore-previous-rules"}},
- {"trigger":{"url-filter":"^data:","resource-type":["image","document"]},"action":{"type":"ignore-previous-rules"}}`
-	if proxy.Validate() == nil {
-		if proxy.Mode == mc.ImageProxyManual {
-			opts.Proxy = &mygo.SessionProxyConfig{HTTPProxy: proxy.URL}
-		}
-		id = "mailvell-images"
-		rules += `,{"trigger":{"url-filter":"^https?://","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}},
- {"trigger":{"url-filter":".*"},"action":{"type":"block-cookies"}}`
-	}
+ {"trigger":{"url-filter":"^data:","resource-type":["image","document"]},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^mailvell-resource://localhost/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}`
 	list, err := mygo.CompileContentRules(id, rules+"]")
 	if err != nil {
 		return nil, err

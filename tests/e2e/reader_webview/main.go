@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,8 +62,12 @@ func run() {
 	tallStarted := make(chan struct{}, 2)
 	var tall bytes.Buffer
 	png.Encode(&tall, image.NewRGBA(image.Rect(0, 0, 20, 400)))
+	// A numeric example origin is only a CONNECT authority. The fake proxy
+	// accepts exactly this target and always dials the local fixture instead.
+	const fixtureHost = "93.184.216.34"
+	const fixtureURL = "http://" + fixtureHost
 	var mu sync.Mutex
-	count, active, peak, proxied := 0, 0, 0, 0
+	count, active, peak := 0, 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
 			fmt.Println("denied CONNECT", r.Host)
@@ -94,9 +100,7 @@ func run() {
 		check(r.Header.Get("Cookie") == "" && r.Referer() == "", "leaked headers")
 		mu.Lock()
 		count++
-		if r.URL.IsAbs() {
-			proxied++
-		}
+		check(r.Host == fixtureHost, "wrong tunneled host")
 		active++
 		peak = max(active, peak)
 		mu.Unlock()
@@ -120,6 +124,19 @@ func run() {
 		w.Write(pic.Bytes())
 	}))
 	defer server.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		check(r.Method == "CONNECT" && r.Host == fixtureHost+":80", "invalid tunnel")
+		upstream, err := net.Dial("tcp", server.Listener.Addr().String())
+		check(err == nil, err)
+		defer upstream.Close()
+		downstream, _, err := w.(http.Hijacker).Hijack()
+		check(err == nil, err)
+		defer downstream.Close()
+		io.WriteString(downstream, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		go io.Copy(upstream, downstream)
+		io.Copy(downstream, upstream)
+	}))
+	defer proxy.Close()
 	file := filepath.Join(dir, "local.png")
 	check(os.WriteFile(file, pic.Bytes(), 0600) == nil, "fixture")
 	localURL := (&url.URL{Scheme: "file", Path: "/" + filepath.ToSlash(file)}).String()
@@ -145,14 +162,14 @@ func run() {
 <img id=local src="LOCAL_FILE" srcset="LOCAL_FILE 1x">
 <a target=_blank href="HOST/link">link</a>
 </body>
-</html>`, "HOST", server.URL)
+</html>`, "HOST", fixtureURL)
 	raw = strings.ReplaceAll(raw, "LOCAL_FILE", localURL)
 	mygo.App.SetName("Mailvell Reader Synthetic")
 	mygo.Theme.SetSource(view.ThemeSource(view.AppearanceDark))
 	ac := account.Account{ID: "test", Email: "test@example.org"}
 	item := mail.Summary{UID: 1, Validity: 1, From: "Ada <ada@example.org>", To: ac.Email, Subject: "HTML smoke", Date: time.Now()}
 	box := &view.Mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{item}}
-	cfg := mc.Config{Accounts: []account.Account{ac}}
+	cfg := mc.Config{ImageProxy: &mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: proxy.URL}, Accounts: []account.Account{ac}}
 	state := view.NewState(&cfg, box)
 	state.Chosen.Set(box.Key(item))
 	state.Message.Set(&mail.Message{Summary: item, Body: "Plain fallback", HTML: raw, InlineImages: map[string][]byte{"logo": pic.Bytes()}})
@@ -172,7 +189,7 @@ func run() {
 			return &mail.Message{Summary: r, Body: strings.Repeat(r.Subject+"\n", 60)}
 		}
 		if r.UID == 6 {
-			return &mail.Message{Summary: r, RemoteImagesAllowed: true, HTML: `<style>header,button{display:none!important}body{color:red!important}</style><p>Before</p><img src="` + server.URL + `/tall">`}
+			return &mail.Message{Summary: r, RemoteImagesAllowed: true, HTML: `<style>header,button{display:none!important}body{color:red!important}</style><p>Before</p><img src="` + fixtureURL + `/tall">`}
 		}
 		wire := "Content-Type: text/html; charset=GBK\r\n\r\n<table bgcolor='#fff'><tr><td>\xd6\xd0\xce\xc4 " + r.Subject + "</td></tr></table>"
 		msg, err := codec.DecodeMessage(r, []byte(wire))
@@ -198,8 +215,8 @@ func run() {
 					done(k, threadMail(state.Box.Peek().Items[i]), nil)
 				}
 			}
-		}, CacheAvailable: func() bool { return true }, NewReaderView: func(p mc.ImageProxySettings) (*mygo.WebView, error) {
-			web, e := mailhtml.NewView(p)
+		}, CacheAvailable: func() bool { return true }, NewReaderView: func() (*mygo.WebView, error) {
+			web, e := mailhtml.NewView()
 			check(e == nil, "create", e)
 			created <- mounted{web, ui.Current()}
 			return web, e
@@ -225,14 +242,8 @@ func run() {
 				return m.web.Page().Eval("(() => {const f=document.querySelector('iframe');if(!f || !f.contentDocument)return false;const documentBody=f.contentDocument;return ((document,window,getComputedStyle)=>(" + code + "))(documentBody,f.contentWindow,f.contentWindow.getComputedStyle.bind(f.contentWindow))})()")
 			}
 			var before float64
-			for i, want := range []int{0, 4, 4, 8} {
-				if i == 3 {
-					if runtime.GOOS != "windows" {
-						break
-					}
-					m = <-created
-				}
-				allow := i == 1 || i == 3
+			for i, want := range []int{0, 4, 4} {
+				allow := i == 1
 				layout()
 				if i == 1 {
 					// Sample before the delayed image responses can trigger a new measurement.
@@ -280,21 +291,15 @@ func run() {
 				}
 
 				mu.Lock()
-				fmt.Println("phase", i, "requests", count, "peak", peak, "proxied", proxied)
-				if i == 3 {
-					check(proxied == 4, "native proxy bypassed")
-				}
+				fmt.Println("phase", i, "requests", count, "peak", peak)
 				check(count == want && (i == 0 || peak >= 2), "request policy")
 				mu.Unlock()
-				if i == 3 || i == 2 && runtime.GOOS != "windows" {
+				if i == 2 {
 					break
 				}
 				m.host.Post(func() {
 					next := cfg
-					if i == 2 {
-						next.ImageProxy = &mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: server.URL}
-					}
-					if i == 0 || i == 2 {
+					if i == 0 {
 						next.ImageSenders = []mc.ImageSender{{AccountID: ac.ID, Address: "ada@example.org"}}
 					}
 					state.Config.Set(&next)
@@ -302,7 +307,7 @@ func run() {
 			}
 			// Deliver the normal read after the thread preview. A second
 			// copy must not destroy and recreate the displayed WebView.
-			for step, index := range []int{1, 3, 1} {
+			for _, index := range []int{1, 3, 1} {
 				r := threads.Items[index]
 				wantText := "中文 " + r.Subject
 				m.host.Post(func() {
@@ -311,9 +316,7 @@ func run() {
 					state.Box.Set(threads)
 					state.Chosen.Set(threads.Key(r))
 				})
-				if step == 0 && runtime.GOOS == "windows" {
-					m = <-created
-				}
+
 				layout()
 				text, err := eval("document.body.innerText.trim()")
 				for j := 0; j < 40 && (err != nil || text != wantText); j++ {
@@ -336,7 +339,7 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(mixed)
 				state.Chosen.Set(mixed.Key(current))
-				state.Message.Set(&mail.Message{Summary: current, HTML: `<style>body{color:green!important;--ink:#2b2b2b}p{color:var(--ink)!important}</style><img src="` + server.URL + `/blocked"><p style="height:1200px">After<a style="background:#1464ca;color:white">Manage</a><span style="color:#eee;background:#222">Dark</span></p>`})
+				state.Message.Set(&mail.Message{Summary: current, HTML: `<style>body{color:green!important;--ink:#2b2b2b}p{color:var(--ink)!important}</style><img src="` + fixtureURL + `/blocked"><p style="height:1200px">After<a style="background:#1464ca;color:white">Manage</a><span style="color:#eee;background:#222">Dark</span></p>`})
 			})
 			layout()
 			select {
@@ -392,7 +395,7 @@ func run() {
 			m.host.Post(func() {
 				state.Box.Set(box)
 				state.Chosen.Set(box.Key(item))
-				state.Message.Set(&mail.Message{Summary: item, RemoteImagesAllowed: true, InlineImages: map[string][]byte{"logo": pic.Bytes()}, Attachments: []mail.Attachment{{Name: "logo.png", ContentID: "logo", Data: pic.Bytes()}, {Name: "report.txt"}}, HTML: `<img src="cid:logo"><img src="` + server.URL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
+				state.Message.Set(&mail.Message{Summary: item, RemoteImagesAllowed: true, InlineImages: map[string][]byte{"logo": pic.Bytes()}, Attachments: []mail.Attachment{{Name: "logo.png", ContentID: "logo", Data: pic.Bytes()}, {Name: "report.txt"}}, HTML: `<img src="cid:logo"><img src="` + fixtureURL + `/inside"><p id="mark" style="height:1700px;background:#19d784">Paragraph</p>`})
 			})
 			layout()
 			waitFor(`document.querySelector('iframe')?.contentDocument?.querySelector('#mark')!=null && document.querySelector('iframe').clientHeight>=1700`)
@@ -499,7 +502,9 @@ func run() {
 			waitFor(`document.querySelectorAll("article .plain").length===3 && !document.querySelector(".staging")`)
 			check(len(seen) == 0, "preloading changed unread status")
 			waitFor(`(document.querySelector(".selected .sub button").click(),document.querySelector(".selected .details").innerText.includes("team@example.org"))`)
-			waitFor(`(window.dispatchEvent(new WheelEvent("wheel")),window.scrollTo(0,document.body.scrollHeight),true)`)
+			// A hidden WKWebView can defer native scroll events until shown.
+			// Scroll the actual viewport, then notify the same listener explicitly.
+			waitFor(`(window.dispatchEvent(new WheelEvent("wheel")),window.scrollTo(0,document.body.scrollHeight),window.dispatchEvent(new Event("scroll")),scrollY>0)`)
 			for _, uid := range []uint32{102, 103} {
 				select {
 				case got := <-seen:

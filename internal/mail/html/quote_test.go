@@ -161,7 +161,7 @@ func TestFoldExplicitClientQuoteContainers(t *testing.T) {
 		t.Fatal("quote folding changed remote image handling")
 	}
 	allowed, err := Render(raw, nil, true, false)
-	if err != nil || !strings.Contains(allowed.HTML, "img-src data: http: https:;") {
+	if err != nil || !strings.Contains(allowed.HTML, "img-src data: "+ImageOrigin()+";") {
 		t.Fatal("allowed images did not follow the existing permission path", err)
 	}
 	dark, err := Render(raw, nil, false, true)

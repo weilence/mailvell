@@ -49,7 +49,7 @@ func TestUnavailableReaderRetriesOncePerRequest(t *testing.T) {
 	state.Message.Set(&mail.Message{Summary: row, Body: "Plain fallback", HTML: "<b>Rich</b>"})
 	attempts := 0
 	v := NewView(state, Actions{
-		NewReaderView: func(mc.ImageProxySettings) (*mygo.WebView, error) {
+		NewReaderView: func() (*mygo.WebView, error) {
 			attempts++
 			return nil, fmt.Errorf("no window")
 		},
@@ -114,7 +114,7 @@ func TestNetworkProxySettings(t *testing.T) {
 		}
 	}
 	click("网络与代理")
-	if !tt.HasText("使用系统代理") || tt.HasText("代理地址") {
+	if !tt.HasText("使用系统 HTTP 代理设置。自动配置脚本不受支持。") || !tt.HasText("使用系统代理") || tt.HasText("代理地址") {
 		t.Fatal(tt.Texts())
 	}
 	click("代理模式")
@@ -124,5 +124,8 @@ func TestNetworkProxySettings(t *testing.T) {
 	click("保存代理设置")
 	if saved.Mode != mc.ImageProxyManual || saved.URL != "http://127.0.0.1:7897" || !tt.HasText("已保存") {
 		t.Fatal(saved, tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }

@@ -34,7 +34,7 @@ func (v *View) networkSettings() {
 		ui.Text("仅支持 HTTP 代理，请填写 IP 和端口，例如 http://127.0.0.1:7897。").Style(v.muted(), wide)
 	})
 	ui.Show(func() bool { return mode.Get() == mc.ImageProxySystem }, func() {
-		ui.Text("由系统 WebView 使用系统网络设置。").Style(v.muted(), wide)
+		ui.Text("使用系统 HTTP 代理设置。自动配置脚本不受支持。").Style(v.muted(), wide)
 	})
 	ui.Text("设置仅适用于授权后的 HTTP(S) 图片，包括样式中的背景图片。").Style(v.muted(), wide)
 	ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {

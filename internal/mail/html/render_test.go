@@ -44,7 +44,7 @@ func TestRenderStaticHTML(t *testing.T) {
 		t.Fatal("unexpected permission")
 	}
 	loaded, e := Render(raw, nil, true, false)
-	if e != nil || !strings.Contains(loaded.HTML, "img-src data: http: https:;") || !strings.Contains(loaded.HTML, "https://example.org/pixel") {
+	if e != nil || !strings.Contains(loaded.HTML, "img-src data: "+ImageOrigin()+";") || strings.Contains(loaded.HTML, "https://example.org/pixel") || len(loaded.Resources) != 3 {
 		t.Fatal("native image missing", e)
 	}
 }

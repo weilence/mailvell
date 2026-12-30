@@ -65,12 +65,12 @@ func (c *conversation) surface() {
 				c.unavailable.Set(n+1 == unavailable)
 				attempt.Set(n + 1)
 			}
-			web, err := v.actions.NewReaderView(proxy)
+			web, err := v.actions.NewReaderView()
 			if err != nil || web == nil {
 				host.Post(fail)
 				return
 			}
-			send := c.mount(web, fail)
+			send := c.mount(web, proxy, fail)
 			host.Post(func() {
 				if !valid() {
 					return

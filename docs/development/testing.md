@@ -61,7 +61,19 @@ try { go test -count=1 ./tests/e2e/... } finally { Remove-Item Env:MAILVELL_E2E 
 
 `go test ./internal/ui ./internal/storage -run '^$' -bench BenchmarkReader -benchmem` 可对比增量更新与正文解码成本。常规测试检查 1、27、500 封会话的单条摘要更新不超过 1 KiB，重复快照不发送。原生冒烟程序还会检查切换时的节点和 WebView 复用，分别输出 HTML 与纯文本从提交到 DOM 就绪的中位数和 P95。隐藏窗口计时不代表屏幕显示时间，在同一机器上对比，避免给 CI 设置固定毫秒阈值。
 
-macOS 和 Windows 可运行 `CGO_ENABLED=0 go run -tags reader_smoke ./tests/e2e/reader_webview`（PowerShell 先设置环境变量）。使用合成邮件和回环服务器验证样式与图片权限隔离、授权与撤销、延迟图片、段落位置、快速切换、折叠、滚动已读和渲染失败后的页面重建。无头测试直接观察同一会话控制器的卡片快照和命令，无法验证真实 DOM 的布局或滚动行为。Windows 还检查手动代理。MyGo beta.16 在本机即使加载空白 WebView，UI 线程结束进程时也能复现 0xc0000409。桌面入口和冒烟程序都在事件循环及应用清理完成后才从另一线程退出。
+macOS 和 Windows 可运行 `CGO_ENABLED=0 go run -tags reader_smoke ./tests/e2e/reader_webview`（PowerShell 先设置环境变量）。使用合成邮件和回环服务器验证样式与图片权限隔离、授权与撤销、延迟图片、段落位置、快速切换、折叠、滚动已读和渲染失败后的页面重建。无头测试直接观察同一会话控制器的卡片快照和命令，无法验证真实 DOM 的布局或滚动行为。测试使用回环 HTTP 代理模拟 CONNECT，目标固定为本地夹具服务。MyGo beta.16 在本机即使加载空白 WebView，UI 线程结束进程时也能复现 0xc0000409。桌面入口和冒烟程序都在事件循环及应用清理完成后才从另一线程退出。
+
+### 自定义协议验证
+
+在仓库根目录运行 `CGO_ENABLED=0 go run -tags reader_smoke ./tests/e2e/reader_protocol`（PowerShell 先设置环境变量）。该实验使用独立的临时 Untrusted WebView、阅读器宿主页和清洗后的合成正文，在沙箱 `iframe.srcdoc` 中验证本地协议。仅测试处理器能访问固定的回环图片服务，不涉及真实账户。
+
+检查延迟响应期间正文已完成布局、普通图片可解码、候选图片与 CSS 背景图走本地协议、未登记编号被拒绝、正文直连路径零请求。预热后用 20 个不同地址加载同一张 37×23 PNG，报告从设置地址到观测到解码尺寸的 P50 和 P95，包含原生 Eval 往返。该结果不代表真实邮件首屏耗时。用 `go test ./internal/mail/html -run "^$" -bench BenchmarkRenderRemoteImages -benchmem` 对比未授权和已授权时的清洗开销，真实首屏与大图内存仍需在原生进程中测量。
+
+### 远程图片下载验收
+
+用 `go test -race ./internal/mail/html ./internal/ui` 检查[图片下载策略](../architecture/security.md#远程图片下载)、请求去重、会话显示前等待、撤权取消和过期编号失效。测试通过专用传输层或回环代理访问合成图片，保留生产环境的地址限制。完整阅读器冒烟测试还检查授权前零请求、授权后图片与 CSS 背景加载、重定向不携带 Cookie 或 Referer、撤销后请求数不增加、慢图片不阻塞正文。
+
+跟踪器识别实施后，补充同一像素多处引用只计一次且零请求、允许地址跳转到拦截目标时仅访问首跳、临时放行后重新打开恢复拦截的用例。
 
 ## 原生窗口验证
 

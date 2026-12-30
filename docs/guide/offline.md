@@ -16,7 +16,9 @@ Select **邮件附件** to expand or collapse a message. Mailvell previews one l
 
 ## Remote images and proxies
 
-Remote images are blocked by default. Permission can apply to one message or one sender in this account. Removing or replacing the body clears message permission. Loading images may reveal your IP address and reading time. Use system settings or specify an HTTP proxy by IP and port. Replace any previous direct, SOCKS or HTTPS proxy configuration. Invalid proxy settings block remote resources in the reader.
+Remote images are blocked by default. Permission can apply to one message or one sender in this account. Removing or replacing the body clears message permission. Loading images may reveal your IP address and reading time. Mailvell downloads permitted images locally and blocks private network destinations.
+
+In **网络与代理**, enter an HTTP proxy IP and port or use system settings. System mode reads static HTTP proxy settings on macOS and Windows and the HTTP_PROXY, HTTPS_PROXY and NO_PROXY environment variables on Linux. Configure a manual proxy if you rely on automatic discovery or scripts. Mailvell resolves image hosts locally. The proxy must support CONNECT to the target IP and port. A failed proxy connection never falls back to a direct connection.
 
 ## Pending changes
 

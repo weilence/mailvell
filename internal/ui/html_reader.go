@@ -21,7 +21,9 @@ import (
 )
 
 //go:embed reader/index.html
-var readerHTML string
+var readerTemplate string
+
+var readerHTML = strings.Replace(readerTemplate, "{{IMAGE_ORIGIN}}", mailhtml.ImageOrigin(), 1)
 
 //go:embed reader/reader.js
 var readerSource string
@@ -38,6 +40,7 @@ var readerJS = "(" + readerSource + ")(" + readerColors + "," + strconv.FormatBo
 type readerAnchor struct{ ID, Offset int }
 
 type readerSnapshot struct {
+	grants          map[int]uint64
 	resume          *readerAnchor
 	scope           Key
 	Thread          int
@@ -66,6 +69,7 @@ type wireBody struct {
 	Sender, CanLoad bool
 	Files           []wireFile
 	Total           string `json:",omitempty"`
+	resources       map[string]string
 	embedded        map[string]bool
 }
 type wireFile struct {
@@ -136,6 +140,7 @@ func renderContent(item readerItem, dark bool) (*wireBody, []string) {
 		if err == nil {
 			body.HTML = doc.HTML
 			body.embedded = doc.Embedded
+			body.resources = doc.Resources
 			if doc.Remote && !item.Allow {
 				body.Notice = "远程图片未加载"
 				body.CanLoad = !item.Invalid
@@ -187,6 +192,7 @@ type readerPatch struct {
 }
 
 type readerVersion struct {
+	grants          map[int]uint64
 	scope           Key
 	order           []int
 	items           map[int]readerItem
@@ -228,8 +234,9 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 		p.Resume = s.resume
 	}
 	version := &readerVersion{
-		scope: s.scope,
-		dark:  s.Dark, locked: s.Locked, scale: s.Scale, selected: s.Selected, focus: s.Focus,
+		grants: s.grants,
+		scope:  s.scope,
+		dark:   s.Dark, locked: s.Locked, scale: s.Scale, selected: s.Selected, focus: s.Focus,
 		order: make([]int, 0, len(s.Items)), items: make(map[int]readerItem, len(s.Items)),
 	}
 	links := make(map[int][]string)
@@ -237,7 +244,7 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 		version.order = append(version.order, item.ID)
 		version.items[item.ID] = item
 		old, exists := prev.items[item.ID]
-		bodyChanged := !exists || !sameReaderBody(old, item) || prev.dark != s.Dark
+		bodyChanged := !exists || s.grants[item.ID] != prev.grants[item.ID] || !sameReaderBody(old, item) || prev.dark != s.Dark
 		if !bodyChanged && old.Row == item.Row && old.Open == item.Open && old.Retry == item.Retry {
 			continue
 		}
@@ -286,12 +293,17 @@ func queueReaderUpdate(updates chan readerSnapshot, next readerSnapshot) {
 	updates <- next
 }
 
-func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot) {
+func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fail func()) func(readerSnapshot) {
 	host := ui.Current()
 	c.openURL = browserOpener(host)
 	life, cancel := context.WithCancel(context.Background())
-	ui.OnCleanup(func() { cancel(); web.Destroy() })
 	page := web.Page()
+	images := mailhtml.NewImages(page, proxy)
+	ui.OnCleanup(func() {
+		cancel()
+		images.Close()
+		web.Destroy()
+	})
 	// Keep the native surface composited across selections. Disable commands
 	// until the new thread replaces the old DOM in one browser task.
 	active := ui.NewSignal(false)
@@ -315,6 +327,7 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 				if raw, ok := strings.CutPrefix(m.Text, "mailvell:shown:"); ok {
 					id, err := strconv.Atoi(raw)
 					if err == nil && id == thread && c.showSubject(id) {
+						images.Show(id)
 						active.Set(true)
 					}
 				} else if active.Peek() {
@@ -355,6 +368,13 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 		} else if active.Peek() {
 			c.showSubject(s.Thread)
 		}
+		allowed := make(map[int]bool)
+		for _, item := range s.Items {
+			if item.Allow && item.Open && !item.Plain && item.Message != nil {
+				allowed[item.ID] = true
+			}
+		}
+		s.grants = images.Select(s.Thread, allowed)
 		queueReaderUpdate(updates, s)
 	}
 	loaded := make(chan struct{}, 1)
@@ -397,9 +417,15 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 			case next := <-updates:
 				patch, versions, links := next.patch(previous)
 				// A newer complete snapshot may have arrived during HTML cleaning.
-				if len(updates) > 0 || patch.unchanged(previous) {
+				if life.Err() != nil || len(updates) > 0 || patch.unchanged(previous) {
 					continue
 				}
+				for _, card := range patch.Cards {
+					if card.Body != nil {
+						images.Replace(card.ID, next.grants[card.ID], card.Body.resources)
+					}
+				}
+
 				data, err := json.Marshal(patch)
 				if err != nil || !eval("window.renderConversation("+string(data)+")") {
 					reportFailure()

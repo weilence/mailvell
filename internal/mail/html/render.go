@@ -25,11 +25,12 @@ const maxImage = 5 << 20
 const maxDocument = 900 << 10
 
 type Document struct {
-	HTML     string
-	Remote   bool
-	Quotes   int
-	Links    map[string]string
-	Embedded map[string]bool
+	HTML      string
+	Remote    bool
+	Resources map[string]string `json:"-"`
+	Quotes    int
+	Links     map[string]string
+	Embedded  map[string]bool
 }
 
 const policy = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:%s; connect-src 'none'; frame-src 'none'; object-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>:where(html){%s}:where(body){margin:0;overflow-wrap:anywhere;display:flow-root}:where(img){max-width:100%%}</style>`
@@ -56,17 +57,20 @@ func WebURL(s string) (string, bool) {
 	return u.String(), true
 }
 
+func validImage(cfg image.Config, kind string) bool {
+	switch kind {
+	case "png", "jpeg", "gif", "webp":
+		return cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= 8192 && cfg.Height <= 8192 && int64(cfg.Width)*int64(cfg.Height) <= 16777216
+	}
+	return false
+}
+
 func imageURL(data []byte) string {
 	if len(data) == 0 || len(data) > maxImage {
 		return ""
 	}
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 8192 || cfg.Height > 8192 || int64(cfg.Width)*int64(cfg.Height) > 16777216 {
-		return ""
-	}
-	switch kind {
-	case "png", "jpeg", "gif", "webp":
-	default:
+	if err != nil || !validImage(cfg, kind) {
 		return ""
 	}
 	if len(data) > 220<<10 {
@@ -109,6 +113,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		return Document{}, err
 	}
 	d := Document{Links: make(map[string]string)}
+	var resources resourceList
 	remaining := maxDocument
 	cache := map[string]string{}
 	cid := func(raw string) string {
@@ -137,6 +142,9 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	css := func(raw string) string {
 		if cssImage.MatchString(raw) {
 			d.Remote = true
+			if allow {
+				raw = resources.background(raw)
+			}
 		}
 		return cssCID.ReplaceAllStringFunc(raw, func(match string) string { return "url(" + cid(cssCID.FindStringSubmatch(match)[1]) + ")" })
 	}
@@ -205,6 +213,10 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 					if strings.Contains(lower, "https://") || strings.Contains(lower, "http://") {
 						d.Remote = true
 						if allow {
+							a.Val = resources.candidates(a.Val)
+							if a.Val == "" {
+								continue
+							}
 							a.Key = "data-mailvell-srcset"
 						}
 					}
@@ -229,6 +241,10 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 						// The reader restores only these sanitized image attributes after
 						// first layout. Sender-supplied data-mailvell-* attributes are stripped.
 						if allow {
+							a.Val = resources.register(u)
+							if a.Val == "" {
+								continue
+							}
 							a.Key = "data-mailvell-" + a.Key
 						}
 						d.Remote = true
@@ -255,7 +271,8 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	}
 	network := ""
 	if allow {
-		network = " http: https:"
+		network = " " + ImageOrigin()
+		d.Resources = resources.byID
 	}
 	// Insert trusted nodes before all sender styles and resource references.
 	nodes, err := html.ParseFragment(strings.NewReader(fmt.Sprintf(policy, network, theme)), head)

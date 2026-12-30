@@ -108,7 +108,7 @@ func TestConversationReader(t *testing.T) {
 	}
 	action("images", 0)
 	next, _, _ := snap.patch(prev)
-	if grant != k || len(next.Cards) != 1 || next.Cards[0].ID != id || !strings.Contains(next.Cards[0].Body.HTML, "img-src data: http: https:") {
+	if grant != k || len(next.Cards) != 1 || next.Cards[0].ID != id || len(next.Cards[0].Body.resources) != 1 || strings.Contains(next.Cards[0].Body.HTML, "https://example.org/pixel") {
 		t.Fatal("policy change leaked or rebuilt sibling")
 	}
 	nested := next.Cards[0].Body.Files[0].Message
