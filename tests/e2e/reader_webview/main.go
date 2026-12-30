@@ -134,6 +134,7 @@ func run() {
 		active--
 		mu.Unlock()
 		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "private, max-age=120")
 		if r.URL.Path == "/b" {
 			w.Header().Set("Content-Type", "image/svg+xml")
 			io.WriteString(w, logo)
@@ -386,6 +387,41 @@ func run() {
 					state.Config.Set(&next)
 				})
 			}
+			// Leave the original conversation, then reopen its images with a new
+			// card and grant. A redirect and a direct SVG should both be local.
+			other := threads.Items[1]
+			m.host.Post(func() {
+				state.Message.Set(threadMail(other))
+				state.Box.Set(threads)
+				state.Chosen.Set(threads.Key(other))
+			})
+			layout()
+			for attempt := 0; attempt < 80; attempt++ {
+				if ok, _ := eval(`document.body.innerText.includes("A first")`); ok == true {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			left, _ := eval(`document.body.innerText.includes("A first")`)
+			check(left == true, "did not switch away from cached mail")
+			m.host.Post(func() {
+				state.Box.Set(box)
+				state.Chosen.Set(box.Key(item))
+				state.Message.Set(&mail.Message{Summary: item, RemoteImagesAllowed: true, HTML: strings.ReplaceAll(`<img id="cachedPNG" src="HOST/a"><img id="cachedSVG" src="HOST/b">`, "HOST", fixtureURL)})
+			})
+			layout()
+			var warm any
+			for attempt := 0; attempt < 100; attempt++ {
+				warm, _ = eval(`window.cachedPNG?.naturalWidth===3 && window.cachedSVG?.naturalWidth===42`)
+				if warm == true {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			mu.Lock()
+			check(warm == true && count == 4, "cached images missing or fetched again", warm, count)
+			mu.Unlock()
+			fmt.Println("reopened redirected PNG and SVG with zero extra requests")
 			// Deliver the normal read after the thread preview. A second
 			// copy must not destroy and recreate the displayed WebView.
 			for _, index := range []int{1, 3, 1} {

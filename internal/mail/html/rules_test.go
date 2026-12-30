@@ -44,7 +44,7 @@ func TestPackagedTrackingRules(t *testing.T) {
 		http.Redirect(w, r, "https://beehiiv.com/ss/o/id", http.StatusFound)
 	})
 	for _, raw := range []string{"http://images.example/redirect", "https://beehiiv.com/ss/o/id"} {
-		_, err := download(t.Context(), tr, raw, maxImage, trackerPolicy{})
+		_, err := testDownload(t, tr, raw)
 		var hit *trackerHit
 		if !errors.As(err, &hit) || hit.domain != "beehiiv.com" || !strings.HasPrefix(hit.reason, "Trocker") {
 			t.Fatal(raw, err)

@@ -26,6 +26,8 @@ Under **设置 → 邮件隐私 → 远程图片**, select a mode and click **�
 
 Once a conversation appears, expanded messages may load remote images according to your settings, even before you scroll to them. Collapsed messages do not request images. Loading images alone does not mark a message as read.
 
+When you return to a message, the reader can reuse fresh images from the same account without contacting the server. Images with no explicit lifetime, responses that prohibit reuse and suspected trackers may require another request. This memory cache is cleared when the reader is recreated or Mailvell exits.
+
 When blocking is enabled, Mailvell checks images locally using built-in checks and selected EasyPrivacy and Trocker rules shipped with the app. These checks also apply to redirects. Expand **详情** to review the domain and reason. To restore a blocked image, choose **仅本次加载** and confirm. The exception expires when you close the message. Ordinary images can still reveal when you read mail.
 
 For known uses, such as GitHub notification read status, select **官方说明** to open the provider’s documentation without allowing the image. **始终允许此来源** allows all tracking images matching this account, sender and exact image host. Sender addresses can be spoofed. Remove the exception under **设置 → 邮件隐私 → 允许跟踪图片的来源**. This exception does not grant permission to load remote images.

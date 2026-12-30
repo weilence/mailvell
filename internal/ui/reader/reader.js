@@ -185,7 +185,7 @@
     const slot = node("div");
     slot.style.minHeight = previousHeight ? previousHeight+"px" : "5rem";
     slot.append(frame);
-    let observer, pendingFrame, imageFrame, imageTimer, disposed = false;
+    let observer, pendingFrame, imageTimer, disposed = false;
     const timeout = setTimeout(() => {
       cancelAnimationFrame(pendingFrame);
       send(card.id,"plain");
@@ -271,14 +271,12 @@
       }
       measure();
 
-      // Keep remote requests out of the initial srcdoc navigation. Give the
-      // text a paint opportunity first, even when an image stalls indefinitely.
+      // Restore image attributes after initial layout, in a separate task.
+      // Go still waits for the conversation to be shown before serving images.
       const images = doc.querySelectorAll("img[data-mailvell-src], img[data-mailvell-srcset], source[data-mailvell-srcset], [data-mailvell-background]");
       if (!images.length) return;
-      function loadImages() {
-        clearTimeout(imageTimer);
-        cancelAnimationFrame(imageFrame);
-        if (!frame.isConnected || frame.contentDocument !== doc) return;
+      imageTimer = setTimeout(() => {
+        if (disposed || !frame.isConnected || frame.contentDocument !== doc) return;
         for (const el of images) {
           for (const attr of ["srcset", "src", "background"]) {
             const key = "data-mailvell-" + attr;
@@ -287,10 +285,7 @@
             el.removeAttribute(key);
           }
         }
-      }
-      imageFrame = requestAnimationFrame(() => { imageFrame = requestAnimationFrame(loadImages); });
-      // Background windows can suspend animation frames.
-      imageTimer = setTimeout(loadImages, 100);
+      }, 0);
     }
     frame.addEventListener("load", attach);
     // A hidden native window may suspend animation frames. Also check
@@ -306,7 +301,6 @@
       clearTimeout(timeout);
       cancelAnimationFrame(pendingFrame);
       clearTimeout(imageTimer);
-      cancelAnimationFrame(imageFrame);
       observer?.disconnect();
       card.palette.hidden = true;
       card.colors = card.scale = card.cleanup = null;

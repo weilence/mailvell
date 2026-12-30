@@ -46,7 +46,7 @@ Start with domain rules and interaction scenarios. Architecture covers implement
 - [CLI and desktop data sharing](architecture/cli.md)
 - [Overview](architecture/overview.md)
 - [Reader](architecture/reader.md)
-- [Remote resources and caching (proposal)](architecture/remote-resources.md)
+- [Remote resources and image caching](architecture/remote-resources.md)
 - [Security](architecture/security.md)
 - [Sending and drafts](architecture/sending.md)
 - [Storage](architecture/storage.md)

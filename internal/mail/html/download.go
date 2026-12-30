@@ -157,44 +157,94 @@ type imageData struct {
 	data []byte
 }
 
-type trackerPolicy struct {
-	hosts     []string
-	allowAll  bool
-	pixels    map[string]bool
-	exception string
+// Each hop is validated independently. A permitted tracker still makes
+// the entire response ineligible for reuse across messages.
+func (item *resource) request(ctx context.Context, raw string, access ImageAccess, first bool) (*http.Request, bool, error) {
+	safe, ok := WebURL(raw)
+	if !ok {
+		return nil, false, errBlocked
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, safe, nil)
+	if err != nil {
+		return nil, false, errBlocked
+	}
+	if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && !allowedImageIP(ip) {
+		return nil, false, errBlocked
+	}
+	req.URL.Fragment, req.URL.RawFragment = "", ""
+	target := req.URL.String()
+	if reason := trackerReason(req.URL, item.card.pixels[target]); reason != "" {
+		host := mc.TrackerHost(req.URL.Hostname())
+		if access.Mode != mc.ImageAll && (!first || target != item.exception) && !slices.Contains(access.Hosts, host) {
+			return nil, false, &trackerHit{target, host, reason}
+		}
+
+		return req, false, nil
+	}
+	return req, true, nil
 }
 
-func download(ctx context.Context, tr http.RoundTripper, raw string, limit int, policy trackerPolicy) (imageData, error) {
-	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
-	defer cancel()
+func (s *Images) download(item *resource) (imageData, error) {
+	ctx, raw := item.card.ctx, item.url
+	if ctx.Err() != nil {
+		return imageData{}, ctx.Err()
+	}
+	s.mu.Lock()
+	access := item.card.access
+	s.mu.Unlock()
+	key := imageKey{scope: access.Scope}
+	cacheable := key.scope != "" && item.exception == ""
+	var limit int
+	var until time.Time
 	// Construct each hop from scratch. No cookie jar, automatic Referer,
 	// credentials, or implicit redirect policy.
 	for hop := 0; hop <= 4; hop++ {
-		safe, ok := WebURL(raw)
-		if !ok {
-			return imageData{}, errBlocked
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, safe, nil)
-		if err != nil {
-			return imageData{}, errBlocked
-		}
-		if ip, err := netip.ParseAddr(req.URL.Hostname()); err == nil && !allowedImageIP(ip) {
-			return imageData{}, errBlocked
-		}
-		req.URL.Fragment, req.URL.RawFragment = "", ""
-		target := req.URL.String()
-		if !policy.allowAll && (hop != 0 || target != policy.exception) {
-			if reason := trackerReason(req.URL, policy.pixels[target]); reason != "" {
-				host := mc.TrackerHost(req.URL.Hostname())
-				if !slices.Contains(policy.hosts, host) {
-					return imageData{}, &trackerHit{target, host, reason}
-				}
-			}
-		}
-		req = req.WithContext(context.WithValue(ctx, dialKey{}, dialRequest{req.URL.Scheme, ctx}))
-		resp, err := tr.RoundTrip(req)
+		req, ordinary, err := item.request(ctx, raw, access, hop == 0)
 		if err != nil {
 			return imageData{}, err
+		}
+		cacheable = cacheable && ordinary
+		if hop == 0 {
+			key.url = req.URL.String()
+			if cacheable {
+				s.mu.Lock()
+				image, hit := s.cache.get(key, time.Now())
+				s.mu.Unlock()
+				if hit {
+					return image, nil
+				}
+			}
+			// Cached reads never queue behind downloads.
+			select {
+			case s.slots <- struct{}{}:
+				defer func() { <-s.slots }()
+			case <-ctx.Done():
+				return imageData{}, ctx.Err()
+			}
+			// Other images may have filled the card while this one waited.
+			s.mu.Lock()
+			limit = s.remaining(item.card)
+			s.mu.Unlock()
+			if limit <= 0 || ctx.Err() != nil {
+				return imageData{}, errBlocked
+			}
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 18*time.Second)
+			defer cancel()
+		}
+		req = req.WithContext(context.WithValue(ctx, dialKey{}, dialRequest{req.URL.Scheme, ctx}))
+		sent := time.Now()
+		resp, err := s.transport.RoundTrip(req)
+		if err != nil {
+			return imageData{}, err
+		}
+		if cacheable {
+			expires := imageExpiry(resp.Header, sent, time.Now())
+			if expires.IsZero() {
+				cacheable = false
+			} else if until.IsZero() || expires.Before(until) {
+				until = expires
+			}
 		}
 		switch resp.StatusCode {
 		case 301, 302, 303, 307, 308:
@@ -207,7 +257,15 @@ func download(ctx context.Context, tr http.RoundTripper, raw string, limit int, 
 			continue
 		}
 		defer resp.Body.Close()
-		return readImage(resp, limit)
+		image, err := readImage(resp, limit)
+		if err == nil && cacheable {
+			s.mu.Lock()
+			if ctx.Err() == nil && len(image.data) <= s.remaining(item.card) && time.Now().Before(until) {
+				s.cache.put(key, image, until)
+			}
+			s.mu.Unlock()
+		}
+		return image, err
 	}
 	return imageData{}, errBlocked
 }

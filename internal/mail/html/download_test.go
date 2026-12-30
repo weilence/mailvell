@@ -16,6 +16,11 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
+func testDownload(t *testing.T, tr *http.Transport, raw string) (imageData, error) {
+	s := &Images{transport: tr, slots: make(chan struct{}, 6)}
+	return s.download(&resource{url: raw, card: &imageCard{ctx: t.Context()}})
+}
+
 func testPNG(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -87,12 +92,12 @@ func TestDownloadImage(t *testing.T) {
 			w.Write(pic)
 		}
 	})
-	d, err := download(t.Context(), tr, "http://images.example/start", maxImage, trackerPolicy{})
+	d, err := testDownload(t, tr, "http://images.example/start")
 	if err != nil || d.mime != "image/png" || !bytes.Equal(d.data, pic) {
 		t.Fatalf("image %v", err)
 	}
 	for _, path := range []string{"/loop", "/local", "/user", "/bad", "/huge", "/missing"} {
-		if _, err := download(t.Context(), tr, "http://images.example"+path, maxImage, trackerPolicy{}); err == nil {
+		if _, err := testDownload(t, tr, "http://images.example"+path); err == nil {
 			t.Error("accepted", path)
 		}
 	}
@@ -108,7 +113,7 @@ func TestImageProxyDenied(t *testing.T) {
 	defer proxy.Close()
 	tr := imageTransport(mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: proxy.URL})
 	defer tr.CloseIdleConnections()
-	if _, err := download(t.Context(), tr, "https://93.184.216.34/a", maxImage, trackerPolicy{}); err == nil || !strings.Contains(err.Error(), errBlocked.Error()) {
+	if _, err := testDownload(t, tr, "https://93.184.216.34/a"); err == nil || !strings.Contains(err.Error(), errBlocked.Error()) {
 		t.Fatalf("proxy error %v", err)
 	}
 }
@@ -130,7 +135,7 @@ func TestImageFakeIPProxy(t *testing.T) {
 		{"http://127.0.0.1/a", ""},
 		{"https://img.localhost./a", ""},
 	} {
-		if _, err := download(t.Context(), tr, tc.raw, maxImage, trackerPolicy{}); err == nil {
+		if _, err := testDownload(t, tr, tc.raw); err == nil {
 			t.Fatal("unexpected success")
 		}
 		var got string

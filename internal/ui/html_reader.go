@@ -18,6 +18,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/storage"
 )
 
 //go:embed reader/index.html
@@ -362,6 +363,14 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 	// Coalesce snapshots while the browser is busy. A single writer keeps all
 	// incremental patches in order, even across rapid keyboard navigation.
 	updates := make(chan readerSnapshot, 1)
+	// Drop old partitions even when the mailbox is empty and no patch is sent.
+	ui.WatchFunc(func() *mc.Config { return c.view.state.Config.Get() }, func(cfg, _ *mc.Config) {
+		scopes := make(map[string]bool, len(cfg.Accounts))
+		for _, ac := range cfg.Accounts {
+			scopes[storage.Scope(ac)] = true
+		}
+		images.RetainImageScopes(scopes)
+	}, nil)
 	send := func(s readerSnapshot) {
 		if thread != s.Thread {
 			thread = s.Thread
@@ -373,10 +382,14 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 		} else if active.Peek() {
 			c.showSubject(s.Thread)
 		}
+		var accountScope string
+		if ac, ok := c.view.state.Config.Peek().AccountByID(s.scope.Box); ok {
+			accountScope = storage.Scope(ac)
+		}
 		allowed := make(map[int]mailhtml.ImageAccess)
 		for _, item := range s.Items {
-			if item.Allow && item.Open && !item.Plain && item.Message != nil {
-				allowed[item.ID] = mailhtml.ImageAccess{Mode: item.ImageMode, Sender: mc.ImageSenderAddress(item.Row.From), Hosts: item.TrackerHosts}
+			if item.Allow && item.Open && !item.Plain && item.Message != nil && accountScope != "" {
+				allowed[item.ID] = mailhtml.ImageAccess{Scope: accountScope, Mode: item.ImageMode, Sender: mc.ImageSenderAddress(item.Row.From), Hosts: item.TrackerHosts}
 			}
 		}
 		s.grants = images.Select(s.Thread, allowed)

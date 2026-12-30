@@ -33,14 +33,14 @@ type resource struct {
 }
 
 type ImageAccess struct {
-	Mode, Sender string
-	Hosts        []string
+	Scope, Mode, Sender string
+	Hosts               []string
 }
 
 // Revocation invalidates the old URLs and cancels outstanding downloads.
 // Adding a source can reuse the page and retry only affected images.
 func (a ImageAccess) retains(old ImageAccess) bool {
-	if a.Mode != old.Mode || a.Sender != old.Sender {
+	if a.Scope != old.Scope || a.Mode != old.Mode || a.Sender != old.Sender {
 		return false
 	}
 	for _, host := range old.Hosts {
@@ -69,6 +69,7 @@ type imageCard struct {
 type Images struct {
 	mu          sync.Mutex
 	page        *mygo.Page
+	cache       imageCache
 	transport   *http.Transport
 	slots       chan struct{}
 	thread      int
@@ -168,7 +169,7 @@ func (s *Images) Show(thread int) {
 func (s *Images) Replace(id int, grant uint64, urls map[string]ImageResource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if grant == 0 || s.grants[id] != grant {
+	if _, ok := s.access[id]; !ok || grant == 0 || s.grants[id] != grant {
 		return
 	}
 	s.remove(id)
@@ -219,24 +220,7 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Concurrent CSS and img references share one request. Cancellation belongs
 	// to the card, not the first element (which may disappear during layout).
 	item.once.Do(func() {
-		select {
-		case s.slots <- struct{}{}:
-			defer func() { <-s.slots }()
-		case <-card.ctx.Done():
-			return
-		}
-		s.mu.Lock()
-		access := card.access
-		limit := s.remaining(card)
-		s.mu.Unlock()
-		if limit <= 0 {
-			s.fail(card, key, errBlocked)
-			return
-		}
-		if card.ctx.Err() != nil {
-			return
-		}
-		result, err := download(card.ctx, s.transport, item.url, limit, trackerPolicy{hosts: access.Hosts, allowAll: access.Mode == mc.ImageAll, pixels: card.pixels, exception: item.exception})
+		result, err := s.download(item)
 		if err != nil {
 			if hit, ok := err.(*trackerHit); ok {
 				s.block(card, key, hit)

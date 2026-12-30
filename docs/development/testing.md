@@ -75,7 +75,7 @@ macOS 和 Windows 可运行 `CGO_ENABLED=0 go run -tags reader_smoke ./tests/e2e
 
 运行 `go test ./internal/mailcore ./internal/ui ./internal/mail/html -run "ImageMode|TestConversationReader"` 检查模式持久化、多邮箱独立保存、当前正文切换、旧编号失效和全部加载时的网络限制。
 
-用 `go test -race ./internal/mail/html ./internal/ui` 检查[图片下载策略](../architecture/security.md#远程图片下载)、请求去重、会话显示前等待、撤权取消和过期编号失效。测试通过专用传输层或回环代理访问合成图片，保留生产环境的地址限制。完整阅读器冒烟测试还检查授权前零请求、智能加载时图片与 CSS 背景加载、503 响应后只重试失败图片且不放行跟踪器、重定向不携带 Cookie 或 Referer、撤销后请求数不增加、慢图片不阻塞正文。
+用 `go test -race ./internal/mail/html ./internal/ui` 检查[图片下载策略](../architecture/security.md#远程图片下载)、请求去重、会话显示前等待、撤权取消和过期编号失效。测试通过专用传输层或回环代理访问合成图片，保留生产环境的地址限制。完整阅读器冒烟测试还检查授权前零请求、智能加载时图片与 CSS 背景加载、503 响应后只重试失败图片且不放行跟踪器、重定向不携带 Cookie 或 Referer、撤销后请求数不增加、慢图片不阻塞正文，以及切回邮件时跳转后的 PNG 和直返 SVG 能从内存显示且不增加请求。调度改动前后的对照结果见[合成邮件测量](../architecture/remote-resources.md#合成邮件测量)。
 
 用 `go test ./tools/updaterules` 检查来源摘要和筛选边界。用 `go test ./internal/mail/html -run "Tracker|HiddenPixel|Pack"` 验证回执路径、域名边界、占位图与响应式图片、重定向逐跳拦截和重新打开后的权限恢复。阅读器冒烟测试让隐藏像素与 CSS 背景图共用同一地址，验证仅计一次、详情不显示参数、取消时零请求、确认后只加载一次。
 
