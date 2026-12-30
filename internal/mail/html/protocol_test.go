@@ -94,7 +94,7 @@ func TestImageProtocol(t *testing.T) {
 func TestImageRegistration(t *testing.T) {
 	raw := `<style>p{background:url('https://cdn.example/a')}</style><picture><source srcset="https://cdn.example/a 1x, https://cdn.example/b 2x"><img src="https://cdn.example/a"></picture><table background="https://cdn.example/a"></table>`
 	doc, err := Render(raw, nil, true, false)
-	if err != nil || len(doc.Resources) != 2 || strings.Contains(doc.HTML, "cdn.example") || strings.Contains(doc.HTML, "img-src data: http:") {
+	if err != nil || len(doc.Resources) != 2 || strings.Contains(doc.HTML, "cdn.example") || !strings.Contains(doc.HTML, "img-src data: "+ImageOrigin()+";") {
 		t.Fatal(doc.HTML, err)
 	}
 	for id, u := range doc.Resources {

@@ -92,7 +92,8 @@ func run() {
 	doc, err := mailhtml.Render(`<p>正文</p><img id="product"><img id="unknown"><img id="responsive"><img src="`+server.URL+`/direct"><div style="height:5px;background:url(`+server.URL+`/css)"></div>`, nil, false, false)
 	must(err)
 	inner := strings.Replace(doc.HTML, "img-src data:;", "img-src data: "+origin+";", 1)
-	outer = strings.Replace(outer, "</main>", `<iframe sandbox="allow-same-origin" srcdoc="`+html.EscapeString(inner)+`"></iframe></main>`, 1)
+	// The production reader reveals and sizes the frame after initial layout.
+	outer = strings.Replace(outer, "</main>", `<iframe style="visibility:visible;height:300px" sandbox="allow-same-origin" srcdoc="`+html.EscapeString(inner)+`"></iframe></main>`, 1)
 	ready := make(chan struct{})
 	var passed atomic.Bool
 	mygo.App.WhenReady(func() {
@@ -101,6 +102,11 @@ func run() {
 			must(err)
 			owner.Store(web.Page())
 			ui.WebView(web).Style(style.Grow(1))
+			ui.OnCleanup(web.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
+				if e.UserInitiated || (!mailhtml.PreviewNavigation(e.URL, outer) && e.URL != "about:srcdoc") {
+					e.PreventDefault()
+				}
+			}))
 			web.Page().LoadHTML(outer, "")
 			close(ready)
 		})})
@@ -131,7 +137,8 @@ func run() {
 			if denied.Load() != 1 || calls.Load() != 1 {
 				panic("unregistered resource was not denied")
 			}
-			wait(`(d.querySelector("p").style.backgroundImage="url('` + origin + `/background')",true)`)
+			// Force layout so the hidden WebView resolves the new background.
+			wait(`(d.querySelector("p").style.backgroundImage="url('` + origin + `/background')",d.querySelector("p").offsetHeight>0)`)
 			for calls.Load() < 2 {
 				time.Sleep(10 * time.Millisecond)
 			}
