@@ -28,6 +28,8 @@ Start with domain rules and interaction scenarios. Architecture covers implement
 
 ### Product design
 
+The [stage 1 UI baseline](design/roadmap.md) records approved designs and remaining work. Download the [interactive prototype](design/prototypes/stage-1/index.html) and open it locally. It uses sample messages. See [visual specifications](design/visual.md) and [interaction and motion](design/interaction.md) for implementation and review. The prototype includes features that have not shipped.
+
 - [Accounts and senders](design/accounts.md)
 - [Composer](design/composer.md)
 - [CLI and AI skills](design/cli.md)

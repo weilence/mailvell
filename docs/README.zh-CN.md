@@ -28,6 +28,8 @@
 
 ### 产品设计
 
+从[界面设计阶段与实施计划](design/roadmap.md)区分已有能力、第一阶段定稿和后续探索。将[冻结交互稿](design/prototypes/stage-1/index.html)保存到本地并用浏览器打开。原型使用合成邮件，含尚未交付的功能。还原和验收时对照[视觉规范](design/visual.md)与[交互和动效](design/interaction.md)。
+
 - [账户与发件身份管理](design/accounts.md)
 - [写邮件、回复与转发](design/composer.md)
 - [命令行与 AI 技能](design/cli.md)
