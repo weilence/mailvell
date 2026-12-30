@@ -86,7 +86,10 @@ type Actions struct {
 
 	// Inline account and sender-identity editors.
 	CancelAuthorization func()
-	DeleteAccount       func(*AccountEditor)
+	DeleteAccount       func(*AccountEditor, bool)
+	DiscoverAccounts    func()
+	TransferAccounts    func(bool, string, string)
+	RestoreAccounts     func(*Recovery, []account.Account)
 	SaveAccount         func(AccountSubmission, func())
 	SaveIdentity        func(IdentitySubmission, func())
 

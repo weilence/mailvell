@@ -23,6 +23,12 @@ func (c Client) VerifyPreset(ctx context.Context, p account.Preset, secret strin
 }
 
 func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth protocol.Login) error {
+	return c.verifyPair(ctx, p, auth, auth)
+}
+func (c Client) VerifyPasswords(ctx context.Context, p account.Preset, in, out string) error {
+	return c.verifyPair(ctx, p, protocol.Login{Secret: in}, protocol.Login{Secret: out})
+}
+func (c Client) verifyPair(ctx context.Context, p account.Preset, auth, out protocol.Login) error {
 	if err := p.Incoming.Validate(); err != nil {
 		return err
 	}
@@ -43,7 +49,7 @@ func (c Client) verifyMailbox(ctx context.Context, p account.Preset, auth protoc
 	if err != nil {
 		return fmt.Errorf("已登录，但无法打开收件箱 · %w", err)
 	}
-	sc, err := smtpclient.Client(c).Login(ctx, p.Outgoing, auth)
+	sc, err := smtpclient.Client(c).Login(ctx, p.Outgoing, out)
 	if err != nil {
 		if auth.OAuth {
 			return fmt.Errorf("请确认已允许 SMTP AUTH · %w", err)

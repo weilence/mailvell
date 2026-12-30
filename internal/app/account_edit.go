@@ -16,6 +16,7 @@ func (a *app) newAccount() {
 	if a.Locked.Peek() {
 		return
 	}
+	a.SuggestRecovery.Set(false)
 	a.openAccounts("")
 	if a.accountsOpen() {
 		a.StartNewAccount()
@@ -281,7 +282,7 @@ func (a *app) cancelAuthorization() {
 	}
 }
 
-func (a *app) deleteAccount(ed *view.AccountEditor) {
+func (a *app) deleteAccount(ed *view.AccountEditor, forget bool) {
 	if ed == nil || a.Locked.Peek() {
 		return
 	}
@@ -315,7 +316,7 @@ func (a *app) deleteAccount(ed *view.AccountEditor) {
 		var warning *mc.CleanupError
 		save := func() error {
 			var err error
-			next, err = store.DeleteAccount(cfg, ac.ID)
+			next, err = store.RemoveAccount(cfg, ac.ID, forget)
 			if errors.As(err, &warning) {
 				return nil
 			}

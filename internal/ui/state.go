@@ -370,6 +370,8 @@ type State struct {
 
 	SideWidth, ListWidth *ui.Signal[float32]
 	SettingsID           *ui.Signal[string]
+	Recovery             *ui.Signal[*Recovery]
+	SuggestRecovery      *ui.Signal[bool]
 	Expanded             map[string]*ui.Signal[bool]
 	SyncFailed           *ui.Signal[bool]
 	Config               *ui.Signal[*mc.Config]
@@ -430,6 +432,8 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		SideWidth:            ui.NewSignal(float32(DefaultSide)),
 		ListWidth:            ui.NewSignal(float32(DefaultList)),
 		SettingsID:           ui.NewSignal(""),
+		Recovery:             ui.NewSignal[*Recovery](nil),
+		SuggestRecovery:      ui.NewSignal(false),
 		Expanded:             make(map[string]*ui.Signal[bool]),
 		SyncFailed:           ui.NewSignal(false),
 		Config:               ui.NewSignal(c),

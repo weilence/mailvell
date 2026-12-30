@@ -173,6 +173,9 @@ func (a *app) actions() view.Actions {
 		},
 		CancelAuthorization: a.cancelAuthorization,
 		DeleteAccount:       a.deleteAccount,
+		DiscoverAccounts:    a.discoverAccounts,
+		RestoreAccounts:     a.restoreAccounts,
+		TransferAccounts:    a.transferAccounts,
 		SaveAccount:         a.saveAccount,
 		SaveIdentity:        a.saveIdentity,
 		CacheAvailable: func() bool {
@@ -343,6 +346,7 @@ func (a *app) start() {
 	a.view()
 	c := ui.Current()
 	a.watchSession()
+	a.suggestRecovery()
 	id := a.serial
 	restoring := a.Restoring.Peek()
 	finish := func() {

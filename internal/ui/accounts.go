@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
+	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func setupHint(address string) string {
@@ -34,6 +35,10 @@ func (v *View) accounts() {
 			ui.Column().Style(grow, s.Height(s.Fill), s.Padding(24), s.Gap(14), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 				ui.Dynamic(func() {
 					selected := v.state.SettingsID.Get()
+					if selected == RecoveryID {
+						v.recoveryPanel()
+						return
+					}
 					_ = v.state.Config.Get()
 					if selected == NewAccountID && v.state.NewAccountEditor != nil {
 						v.accountEditor(v.state.NewAccountEditor, account.Account{}, true)
@@ -92,7 +97,7 @@ func (v *View) accountsList() {
 			ui.Column().Style(wide, s.Gap(2)).Children(func() {
 				ui.Dynamic(func() {
 					selected := v.state.SettingsID.Get()
-					if selected != NewAccountID {
+					if selected != NewAccountID && selected != RecoveryID {
 						if ac, ok := v.settingsAccount(); ok {
 							selected = ac.ID
 						}
@@ -139,6 +144,14 @@ func (v *View) accountsList() {
 			})
 		})
 		ui.Divider()
+		if !v.actions.PlainStorage && v.actions.DiscoverAccounts != nil {
+			ui.Button("从已保存的邮箱添加").Style(nav).Disabled(v.state.Locked).OnClick(v.actions.DiscoverAccounts)
+			ui.Button("加密配置迁移").Style(nav).Disabled(v.state.Locked).OnClick(func() {
+				v.state.LeaveIdentityEdit()
+				v.state.Recovery.Set(&Recovery{File: true})
+				v.state.SettingsID.Set(RecoveryID)
+			})
+		}
 		ui.Button("").Label("添加邮箱").Style(nav).Disabled(v.state.Locked).OnClick(func() {
 			v.state.StartNewAccount()
 		}).Children(func() {
@@ -226,14 +239,22 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 			} else {
 				confirm := ui.NewSignal(false)
 				ui.Button("删除账号").Style(s.TextColor(s.Palette.Danger)).Disabled(v.state.Locked).OnClick(func() { confirm.Set(true) })
-				ui.AlertDialog(confirm, "从本机删除账号？", saved.Email+" 的本地邮件缓存、发件身份和登录凭证将被删除。草稿和附件会保留，发送前需重新选择发件人。服务器邮件不受影响。",
-					ui.AlertButton{Label: "取消"},
-					ui.AlertButton{Label: "确认删除", Destructive: true, OnClick: func() {
-						if v.actions.DeleteAccount != nil {
-							v.actions.DeleteAccount(ed)
-						}
-					}},
-				)
+				if !v.actions.PlainStorage && mc.Discoverable(saved) {
+					ui.AlertDialog(confirm, "从本机移除账号？", saved.Email+" 的本机缓存和独立发件身份会删除。保留收发凭证可稍后重新添加。删除同步凭证也会影响其他设备，服务器邮件不受影响。",
+						ui.AlertButton{Label: "取消"},
+						ui.AlertButton{Label: "同时删除同步凭证", Destructive: true, OnClick: func() { v.actions.DeleteAccount(ed, true) }},
+						ui.AlertButton{Label: "仅从本机移除", OnClick: func() { v.actions.DeleteAccount(ed, false) }},
+					)
+				} else {
+					ui.AlertDialog(confirm, "从本机删除账号？", saved.Email+" 的本地邮件缓存、发件身份和登录凭证将被删除。草稿和附件会保留，发送前需重新选择发件人。服务器邮件不受影响。",
+						ui.AlertButton{Label: "取消"},
+						ui.AlertButton{Label: "确认删除", Destructive: true, OnClick: func() {
+							if v.actions.DeleteAccount != nil {
+								v.actions.DeleteAccount(ed, false)
+							}
+						}},
+					)
+				}
 				dirty := ui.NewMemo(func() bool { return ed.changed(saved) })
 				needsAuth := ui.NewMemo(func() bool { return ed.needsAuthorization(saved) })
 				ui.Button("重置").Disabled(func() bool { return v.state.Locked.Get() || !dirty.Get() && ed.Error.Get() == "" }).OnClick(func() { ed.reset(saved) })
@@ -254,6 +275,9 @@ func (v *View) accountEditor(ed *AccountEditor, saved account.Account, isNew boo
 				})
 			}
 		})
+		if isNew && !v.actions.PlainStorage {
+			ui.Text("邮箱密码和授权码保存在系统凭证库中，系统支持并开启同步时可在其他设备使用。").Style(wide, v.muted(), v.font(12))
+		}
 		ui.Show(v.state.Authorizing.Get, func() {
 			ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text("请在系统浏览器中完成授权，随后将验证邮箱连接。").Style(grow, v.muted())

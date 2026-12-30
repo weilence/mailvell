@@ -320,7 +320,7 @@ func (p Profile) checkContents() error {
 					if p.Plain() && dir == p.Config {
 						return nil
 					}
-				case "mail.db", "mail.db-shm", "mail.db-wal", "mail.db-journal", "keyref", "mailboxes.json", "layout.json", "session.json", switchFile, "transfer-id":
+				case "mail.db", "mail.db-shm", "mail.db-wal", "mail.db-journal", "keyref", "mailboxes.json", "layout.json", "session.json", "discovery-seen", switchFile, "transfer-id":
 					return nil
 				}
 				if strings.HasPrefix(rel, "messages/") && (strings.HasSuffix(rel, ".eml.zst") || strings.HasPrefix(d.Name(), ".mail-")) {

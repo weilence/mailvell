@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Mailvell is a native desktop email client built with Go and MyGo. It lets you manage multiple mailboxes, choose which address to send from, and read cached mail offline. The interface is currently in Simplified Chinese.
+Mailvell is a native desktop email client built with Go and MyGo for Windows and macOS. It lets you manage multiple mailboxes, choose which address to send from, and read cached mail offline. The interface is currently in Simplified Chinese.
 
 **Early MVP.** Mailvell is not ready for production use. Local data formats may change between versions. You may need to add your accounts again or rebuild the cache.
 
@@ -24,6 +24,8 @@ go run ./cmd/mailvell-desktop
 ```
 
 Select **添加邮箱** (Add mailbox). Browser sign-in requires [OAuth configuration](docs/guide/oauth.md). See [Getting started](docs/guide/getting-started.md) for build and recovery steps.
+
+[Add saved mailboxes or transfer encrypted account settings](docs/guide/accounts.md#add-mailboxes-on-another-device) in **账号管理**. New mailbox credentials may sync through the OS. Existing local-only entries are not automatically shared.
 
 **Privacy.** Local mail, drafts and settings are encrypted by default. The system keyring protects the master key and login credentials in encrypted mode. Plaintext mode runs without a keyring and stores credentials in `plain-v1/credentials.json`. Passwords can reference environment variables. Change encryption under **设置 → 存储与缓存**. Mailvell restarts and migrates the current profile. [Storage modes and backup](docs/guide/offline.md).
 

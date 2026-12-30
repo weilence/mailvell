@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 )
 
 type startupData struct {
+	backupDir       string
 	profile         profile.Profile
 	store           mc.Store
 	cfg             mc.Config
@@ -46,11 +48,12 @@ var errDatabase = errors.New("无法打开邮件数据库，请检查存储空�
 var errConfig = errors.New("无法读取账户配置，请检查文件权限或恢复原始配置")
 
 type launcher struct {
-	root        profile.Profile
-	session     *profile.Session
-	lock        *flock.Flock
-	verify      bool
-	initialMode string
+	root                   profile.Profile
+	session                *profile.Session
+	lock                   *flock.Flock
+	verify                 bool
+	initialMode            string
+	restoreFrom, backupDir string
 }
 
 func (l *launcher) open(action startupAction, progress func(int, int)) (*startupData, error) {
@@ -100,6 +103,7 @@ func (l *launcher) open(action startupAction, progress func(int, int)) (*startup
 		session.Close()
 		return nil, err
 	}
+	data.backupDir, l.backupDir = l.backupDir, ""
 	l.session = session
 	return data, nil
 }
@@ -132,6 +136,22 @@ func (l *launcher) prepare(action startupAction, progress func(int, int)) error 
 	p, err := l.root.Active()
 	if err != nil {
 		return err
+	}
+	if action == newEncryptedProfile || action == restoreProfile {
+		if action == restoreProfile && l.restoreFrom == "" {
+			return errors.New("未选择备份目录")
+		}
+		source := ""
+		if action == restoreProfile {
+			source = l.restoreFrom
+		}
+		archive, e := p.RecoverLocked(source)
+		if e != nil {
+			return fmt.Errorf("%w：%v", errRecovery, e)
+		}
+		l.backupDir = archive
+		l.verify = false
+		action = retryStartup
 	}
 	// An environment setting may initialize a new profile, never convert an existing one.
 	if l.initialMode != "" && !p.Plain() && p.Empty() && p.Other().Empty() {

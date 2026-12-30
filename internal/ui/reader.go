@@ -17,11 +17,23 @@ func (v *View) welcome() {
 		ui.Icon(folderIcons["收件箱"]).Style(v.font(56), s.TextColor(s.Palette.Accent))
 		ui.Text("欢迎使用 Mailvell").Style(v.heading())
 		ui.Text("添加邮箱，开始收发邮件。支持 Microsoft Graph、Gmail API、IMAP 和 SMTP。").Style(v.muted())
+		ui.Show(v.state.SuggestRecovery.Get, func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Button("发现已保存的邮箱，选择添加").Disabled(v.state.Locked).OnClick(v.actions.DiscoverAccounts)
+				ui.Button("跳过").OnClick(func() { v.state.SuggestRecovery.Set(false) })
+			})
+		})
 		ui.PrimaryButton("添加邮箱").Style(s.MarginTop(10), s.PaddingX(32), s.Height(38)).Disabled(v.state.Locked).OnClick(func() {
 			if v.actions.AddAccount != nil {
 				v.actions.AddAccount()
 			}
 		})
+		if !v.actions.PlainStorage && v.actions.DiscoverAccounts != nil {
+			ui.Show(func() bool { return !v.state.SuggestRecovery.Get() }, func() {
+				ui.Button("从已保存的邮箱添加").Style(flat).Disabled(v.state.Locked).OnClick(v.actions.DiscoverAccounts)
+			})
+		}
+
 	})
 	ui.Row().Style(wide, s.Padding(12)).Children(func() {
 		ui.Button("设置").Style(flat).OnClick(v.openSettings)

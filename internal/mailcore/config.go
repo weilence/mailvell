@@ -14,6 +14,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
+	"github.com/weilence/mailvell/internal/roaming"
 	"github.com/weilence/mailvell/internal/vault"
 	"github.com/zalando/go-keyring"
 )
@@ -191,10 +192,6 @@ func (c Config) EffectiveSync() SyncSettings {
 
 type Keyring struct{}
 
-func (Keyring) Delete(id string) error        { return keyring.Delete(service, id) }
-func (Keyring) Get(id string) (string, error) { return keyring.Get(service, id) }
-func (Keyring) Set(id, secret string) error   { return keyring.Set(service, id, secret) }
-
 func NewID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -280,16 +277,32 @@ type credentialWrite struct{ key, old, secret string }
 // Publish the entire account in one file replacement. A failed second
 // credential write must not invalidate the previous IMAP or SMTP password.
 func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, error) {
-	var staged []string
+	var staged []credentialWrite
 	rollback := func(cause error) (Config, error) {
-		for _, key := range staged {
-			cause = errors.Join(cause, s.Secrets.Delete(key))
+		for _, w := range staged {
+			if w.secret != "" {
+				if err := s.Secrets.Set(w.key, w.secret); err != nil {
+					cause = errors.Join(cause, err)
+				}
+			} else {
+				if err := s.Secrets.Delete(w.key); err != nil {
+					cause = errors.Join(cause, err)
+				}
+			}
 		}
 		return before, cause
 	}
 	for _, w := range writes {
 		if w.secret == "" {
 			continue
+		}
+		undo := credentialWrite{key: w.key}
+		if shared(w.key) && w.key == w.old {
+			prev, e := s.Secrets.Get(w.key)
+			if e != nil && !errors.Is(e, roaming.ErrMissing) {
+				return rollback(e)
+			}
+			undo.secret = prev
 		}
 		set := s.Secrets.Set
 		if file, ok := s.Secrets.(*vault.FileSecrets); ok && !strings.HasPrefix(w.key, "oauth:") {
@@ -298,7 +311,7 @@ func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, e
 		if err := set(w.key, w.secret); err != nil {
 			return rollback(err)
 		}
-		staged = append(staged, w.key)
+		staged = append(staged, undo)
 	}
 	next.CLIQuery = slices.DeleteFunc(slices.Clone(next.CLIQuery), func(g CLIGrant) bool {
 		a, ok := next.AccountByID(g.ID)
@@ -331,8 +344,6 @@ func (e *CleanupError) Error() string {
 func (s Store) PutAccount(c Config, a account.Account, inSecret, outSecret string) (Config, error) {
 	return s.putAccount(c, a, inSecret, outSecret, "")
 }
-
-// ValidatePasswordEdit checks a saved mailbox without touching its credentials.
 
 func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refresh string) (Config, error) {
 	configWriteMu.Lock()
@@ -396,7 +407,9 @@ func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refr
 				return c, errors.New("授权账号不匹配")
 			}
 			if old.Grant.ID == "" && old.UpgradeProvider() == a.Grant.Provider {
-				oldKey, oldSMTP = old.SecretKey(), old.DefaultSender().SecretKey()
+				if !Discoverable(old) || s.Keys.IsPlain() {
+					oldKey, oldSMTP = old.SecretKey(), old.DefaultSender().SecretKey()
+				}
 				a.IMAPCredential, a.SMTPCredential = "", ""
 			} else if old.Grant.Provider != a.Grant.Provider {
 				return c, errors.New("授权账号不匹配")
@@ -407,40 +420,53 @@ func (s Store) putAccount(c Config, a account.Account, inSecret, outSecret, refr
 		}
 		return s.commit(c, next, credentialWrite{a.Grant.Key(), oldKey, refresh}, credentialWrite{old: oldSMTP})
 	}
-	var oldIn, oldOut string
+	var prior account.Account
+	index := len(c.Accounts)
 	if a.ID == "" {
 		if inSecret == "" || outSecret == "" {
 			return c, errors.New("请填写收信和发信密码或授权码")
 		}
 		a.ID = NewID()
-		a.IMAPCredential = ""
-		a.SMTPCredential = ""
-		next.Accounts = append(next.Accounts, a)
+		next.Accounts = append(next.Accounts, account.Account{})
 	} else {
-		j := slices.IndexFunc(c.Accounts, func(v account.Account) bool { return v.ID == a.ID })
-		if j < 0 {
+		index = slices.IndexFunc(c.Accounts, func(v account.Account) bool { return v.ID == a.ID })
+		if index < 0 {
 			return c, errors.New("unknown mailbox")
 		}
-		old := c.Accounts[j]
-		if old.Grant.ID != "" {
+		prior = c.Accounts[index]
+		if prior.Grant.ID != "" {
 			return c, errors.New("请使用浏览器重新授权")
 		}
-		if err := a.ValidatePasswordEdit(old, inSecret != "", outSecret != ""); err != nil {
+		if err := a.ValidatePasswordEdit(prior, inSecret != "", outSecret != ""); err != nil {
 			return c, err
 		}
-		a.IMAPCredential = old.IMAPCredential
-		a.SMTPCredential = old.SMTPCredential
-		if inSecret != "" {
-			oldIn = old.SecretKey()
-			a.IMAPCredential = NewID()
-		}
-		if outSecret != "" {
-			oldOut = old.DefaultSender().SecretKey()
-			a.SMTPCredential = NewID()
-		}
-		next.Accounts[j] = a
 	}
-	return s.commit(c, next, credentialWrite{a.SecretKey(), oldIn, inSecret}, credentialWrite{a.DefaultSender().SecretKey(), oldOut, outSecret})
+	a.IMAPCredential, a.SMTPCredential = prior.IMAPCredential, prior.SMTPCredential
+	if err := s.preparePair(&a, prior, &inSecret, &outSecret); err != nil {
+		return c, err
+	}
+	var oldIn, oldOut string
+	if prior.ID != "" {
+		// A different shared pair may still be in use on another device.
+		if s.Keys.IsPlain() || !Discoverable(prior) || a.IMAPCredential == prior.IMAPCredential {
+			if inSecret != "" {
+				oldIn = prior.SecretKey()
+			}
+			if outSecret != "" {
+				oldOut = prior.DefaultSender().SecretKey()
+			}
+		}
+		if !Discoverable(a) || s.Keys.IsPlain() {
+			if inSecret != "" {
+				a.IMAPCredential = NewID()
+			}
+			if outSecret != "" {
+				a.SMTPCredential = NewID()
+			}
+		}
+	}
+	next.Accounts[index] = a
+	return s.commitMailbox(c, next, index, credentialWrite{a.SecretKey(), oldIn, inSecret}, credentialWrite{a.DefaultSender().SecretKey(), oldOut, outSecret})
 }
 
 // PutSyncSettings persists only global scheduling and autosave timings. It
@@ -536,6 +562,9 @@ func (s Store) PutIdentity(c Config, i account.Identity, secret string) (Config,
 }
 
 func (s Store) DeleteAccount(c Config, id string) (Config, error) {
+	return s.RemoveAccount(c, id, false)
+}
+func (s Store) RemoveAccount(c Config, id string, forget bool) (Config, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 	next := c
@@ -551,7 +580,7 @@ func (s Store) DeleteAccount(c Config, id string) (Config, error) {
 	var writes []credentialWrite
 	if ac.Grant.ID != "" {
 		writes = append(writes, credentialWrite{old: ac.Grant.Key()})
-	} else {
+	} else if forget || !Discoverable(ac) || s.Keys.IsPlain() {
 		writes = append(writes, credentialWrite{old: ac.SecretKey()}, credentialWrite{old: ac.DefaultSender().SecretKey()})
 	}
 	for _, i := range next.Identities {

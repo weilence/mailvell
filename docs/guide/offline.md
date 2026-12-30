@@ -61,6 +61,16 @@ Encryption is on by default. If key creation fails on a new installation, check 
 
 In **设置 → 存储与缓存**, select **开启加密** or **关闭加密**. Save drafts and allow space for a complete copy. Confirmation restarts Mailvell immediately. Migration runs before synchronization and preserves accounts. If copying fails, retry or select **取消迁移并打开原数据**. The previous working copy is deleted after a successful switch. This does not securely erase disk traces or change external backups.
 
+## If the local profile is locked
+
+First check the OS account and unlock its keyring. The startup window offers three choices.
+
+- **恢复** retries after the original master key is available or opens a previous Mailvell backup directory containing `config` and `cache`. Mailvell validates a copy and archives the current files before switching. Choose only trusted backups from the same version. Account transfer files use a separate import flow.
+- **备份并重新开始** requires confirmation. Mailvell checks the new key and prepares an empty database before moving the original directories into a dated `backup-*` folder under the configuration root. The two directories must be on the same volume. Open the backup folder or enter the new encrypted profile and add your accounts again.
+- **退出** leaves the data in place. Canceling the confirmation also leaves the profile intact.
+
+**The backup still requires its original master key.** Without it, local drafts and pending sent copies remain inaccessible. Starting fresh leaves server mail and saved mailbox credentials intact.
+
 ## Windows files and backup
 
 These paths show encrypted storage. For plaintext storage replace `vault-v1` with `plain-v1` and omit `keyref`. Include the configuration root’s `storage-mode` file if present.

@@ -353,3 +353,119 @@ func TestPlainStartupAndCredentialRollback(t *testing.T) {
 		t.Fatal("source credentials lost", e)
 	}
 }
+
+func TestLockedProfileRecoveryUI(t *testing.T) {
+	original := testutil.Secrets{}
+	l := newLauncher(t, original)
+	d, err := l.open(retryStartup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ac := cacheTestAccount()
+	if err = d.store.Save(mc.Config{Accounts: []account.Account{ac}}); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := d.disk.SaveDraft(t.Context(), storage.Draft{AccountID: ac.ID, Body: "synthetic old draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.disk.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oldRef, err := os.ReadFile(filepath.Join(l.root.Config, "keyref"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := testutil.Secrets{}
+	l.root.Ring = fresh
+	_, err = l.open(retryStartup, nil)
+	if !errors.Is(err, vault.ErrLocked) {
+		t.Fatal(err)
+	}
+	var opened *startupData
+	exited := false
+	w := startupWindow{open: l.open, done: func(d *startupData) { opened = d }, exit: func() { exited = true }}
+	tt := ui.NewTester(func() { w.render(err) }, 520, 330)
+	defer tt.Close()
+	capture(t, tt, "locked-start")
+	cacheClick(t, tt, "退出")
+	if !exited {
+		t.Fatal("exit not called")
+	}
+	cacheClick(t, tt, "恢复")
+	cacheClick(t, tt, "取消")
+	cacheClick(t, tt, "备份并重新开始")
+	capture(t, tt, "locked-confirm")
+	cacheClick(t, tt, "取消")
+	if b, e := os.ReadFile(filepath.Join(l.root.Config, "keyref")); e != nil || !bytes.Equal(b, oldRef) || len(fresh) != 0 {
+		t.Fatal("cancel changed profile")
+	}
+	cacheClick(t, tt, "备份并重新开始")
+	cacheClick(t, tt, "确认备份并重新开始")
+	waitUI(t, tt, "backup completed", func() bool { return tt.HasText("进入 Mailvell") })
+	if opened != nil {
+		t.Fatal("opened before confirmation")
+	}
+	checkClean(t, tt)
+	cacheClick(t, tt, "进入 Mailvell")
+	if opened == nil || opened.store.Keys.IsPlain() || len(opened.cfg.Accounts) != 0 || len(fresh) != 1 {
+		t.Fatal("expected fresh encrypted profile")
+	}
+	archive := opened.backupDir
+	if b, e := os.ReadFile(filepath.Join(archive, "config", "keyref")); e != nil || !bytes.Equal(b, oldRef) {
+		t.Fatal("old reference lost")
+	}
+	if err = opened.disk.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l.close()
+	d, err = l.open(retryStartup, nil)
+	if err != nil || len(d.cfg.Accounts) != 0 {
+		t.Fatal("new profile restart", err)
+	}
+	d.disk.Close()
+	l.restoreFrom = archive
+	l.root.Ring = testutil.Secrets{}
+	if _, err = l.open(restoreProfile, nil); !errors.Is(err, errRecovery) {
+		t.Fatal("restored without original key", err)
+	}
+	l.root.Ring = original
+	d, err = l.open(restoreProfile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.disk.Close()
+	if len(d.cfg.Accounts) != 1 || d.cfg.Accounts[0].ID != ac.ID || d.backupDir == archive {
+		t.Fatal("lost old account or overwrote backup")
+	}
+	got, err := d.disk.Draft(t.Context(), draft.ID)
+	if err != nil || got.Body != "synthetic old draft" {
+		t.Fatal("lost draft", err)
+	}
+}
+
+func TestLockedProfileRecoveryFailureKeepsSource(t *testing.T) {
+	ring := testutil.Secrets{}
+	l := newLauncher(t, ring)
+	d, err := l.open(retryStartup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.disk.Close()
+	l.root.Ring = offlineRing{}
+	if _, err = l.open(newEncryptedProfile, nil); !errors.Is(err, errRecovery) {
+		t.Fatal(err)
+	}
+	l.root.Ring = ring
+	if _, err = l.open(newEncryptedProfile, nil); !errors.Is(err, errRecovery) {
+		t.Fatal("stale action accepted", err)
+	}
+	d, err = l.open(retryStartup, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.disk.Close()
+	if d.backupDir != "" || len(ring) != 1 {
+		t.Fatal("unexpected backup or key")
+	}
+}
