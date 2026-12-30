@@ -23,9 +23,9 @@ func tinyDimension(value string) bool {
 
 // Only combine evidence on the same element. Stylesheets and ancestors can
 // hide whole responsive layouts, so do not infer tracking from those alone.
-func hiddenPixel(n *html.Node) bool {
-	var width, height, style string
-	var hidden, display, visibility, transparent bool
+func hiddenPixel(n *html.Node, props map[string]cssProperty) bool {
+	var width, height string
+	var hidden bool
 	for _, attr := range n.Attr {
 		switch attr.Key {
 		case "width":
@@ -34,31 +34,18 @@ func hiddenPixel(n *html.Node) bool {
 			height = attr.Val
 		case "hidden":
 			hidden = true
-		case "style":
-			style = attr.Val
 		}
 	}
-	for decl := range strings.SplitSeq(strings.ToLower(style), ";") {
-		name, value, ok := strings.Cut(decl, ":")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), "!important"))
-		switch strings.TrimSpace(name) {
-		case "width":
-			width = value
-		case "height":
-			height = value
-		case "display":
-			display = value == "none"
-		case "visibility":
-			visibility = value == "hidden" || value == "collapse"
-		case "opacity":
-			opacity, err := strconv.ParseFloat(value, 64)
-			transparent = err == nil && opacity == 0
-		}
+	if v, ok := props["width"]; ok {
+		width = v.value
 	}
-	return (hidden || display || visibility || transparent) && tinyDimension(width) && tinyDimension(height)
+	if v, ok := props["height"]; ok {
+		height = v.value
+	}
+	opacity, err := strconv.ParseFloat(strings.TrimSuffix(props["opacity"].value, "%"), 64)
+	visibility := props["visibility"].value
+	hidden = hidden || props["display"].value == "none" || visibility == "hidden" || visibility == "collapse" || err == nil && opacity == 0
+	return hidden && tinyDimension(width) && tinyDimension(height)
 }
 
 // These identify open receipts, not every image served by a mail provider.

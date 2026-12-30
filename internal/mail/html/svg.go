@@ -36,10 +36,9 @@ func svgImage(data []byte) []byte {
 		offset := d.InputOffset()
 		token, err := d.Token()
 		if err == io.EOF && end > start {
-			if cleaned != nil {
-				return append(cleaned, data[start:end]...)
-			}
-			return data[start:end]
+			// Copy even an unmodified root. A tiny slice can otherwise retain
+			// the entire response, including a large discarded prolog.
+			return append(cleaned, data[start:end]...)
 		}
 		if err != nil {
 			return nil

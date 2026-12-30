@@ -57,7 +57,7 @@ type imageCard struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	bytes   int
-	keys    []string
+	keys    map[string]struct{}
 	pixels  map[string]bool
 	failed  map[string]string
 	blocked map[string]*blockedImage
@@ -104,11 +104,16 @@ func (s *Images) remove(id int) {
 		return
 	}
 	c.cancel()
-	for _, key := range c.keys {
+	for key := range c.keys {
 		delete(s.resources, key)
 	}
 	s.bytes -= c.bytes
 	delete(s.cards, id)
+}
+
+// Concurrent downloads share the same budget. Check it again before retaining a result.
+func (s *Images) remaining(card *imageCard) int {
+	return min(maxImage, 16<<20-card.bytes, 48<<20-s.bytes)
 }
 
 // Select revokes removed cards before the next asynchronous render begins.
@@ -171,13 +176,16 @@ func (s *Images) Replace(id int, grant uint64, urls map[string]ImageResource) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	card := &imageCard{access: s.access[id], sender: s.access[id].Sender, ctx: ctx, cancel: cancel, pixels: map[string]bool{}, blocked: map[string]*blockedImage{}}
+	card := &imageCard{
+		access: s.access[id], sender: s.access[id].Sender, ctx: ctx, cancel: cancel,
+		keys: make(map[string]struct{}, len(urls)), pixels: map[string]bool{}, blocked: map[string]*blockedImage{},
+	}
 	s.cards[id] = card
 	for key, info := range urls {
 		if info.HiddenPixel {
 			card.pixels[info.URL] = true
 		}
-		card.keys = append(card.keys, key)
+		card.keys[key] = struct{}{}
 		s.resources[key] = &resource{card: card, url: info.URL}
 	}
 }
@@ -219,16 +227,16 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Lock()
 		access := card.access
-		full := card.bytes >= 16<<20 || s.bytes >= 48<<20
+		limit := s.remaining(card)
 		s.mu.Unlock()
-		if full {
+		if limit <= 0 {
 			s.fail(card, key, errBlocked)
 			return
 		}
 		if card.ctx.Err() != nil {
 			return
 		}
-		result, err := download(card.ctx, s.transport, item.url, trackerPolicy{hosts: access.Hosts, allowAll: access.Mode == mc.ImageAll, pixels: card.pixels, exception: item.exception})
+		result, err := download(card.ctx, s.transport, item.url, limit, trackerPolicy{hosts: access.Hosts, allowAll: access.Mode == mc.ImageAll, pixels: card.pixels, exception: item.exception})
 		if err != nil {
 			if hit, ok := err.(*trackerHit); ok {
 				s.block(card, key, hit)
@@ -240,7 +248,7 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		n := len(result.data)
-		if card.ctx.Err() == nil && card.bytes+n <= 16<<20 && s.bytes+n <= 48<<20 {
+		if card.ctx.Err() == nil && n <= s.remaining(card) {
 			card.bytes += n
 			s.bytes += n
 			item.result = result

@@ -46,6 +46,7 @@
 - [命令行与桌面共享数据](architecture/cli.md)
 - [应用架构](architecture/overview.md)
 - [阅读器与会话定位](architecture/reader.md)
+- [阅读器远程资源与缓存（设计提案）](architecture/remote-resources.md)
 - [授权与内容安全](architecture/security.md)
 - [发送与草稿持久化](architecture/sending.md)
 - [本地存储与缓存一致性](architecture/storage.md)

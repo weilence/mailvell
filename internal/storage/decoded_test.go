@@ -62,7 +62,7 @@ func TestWarmReadRevalidatesMessage(t *testing.T) {
 	if _, ok := c.decoded.get(k); !ok || touched != 1 {
 		t.Fatal("warm read missed or touched disk recency", touched)
 	}
-	must(t, c.GrantImages(ctx, a, f, s))
+	must(t, c.GrantImages(ctx, a, f, s, k.hash))
 	s.Seen = true
 	m, err := c.Message(ctx, a, f, s)
 	must(t, err)

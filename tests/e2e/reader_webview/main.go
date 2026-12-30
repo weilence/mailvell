@@ -168,7 +168,7 @@ func run() {
 <meta http-equiv=refresh content="0;url=HOST/nav">
 <base href="HOST/">
 <link rel=stylesheet href="HOST/ext">
-<style>@import url(HOST/css);@font-face{font-family:evil;src:url(HOST/font)}#hero.brand{min-height:640px;color:rgb(12,34,56);background-image:url(HOST/bg);font-family:evil}</style>
+<style>@import url(HOST/css);@font-face{font-family:evil;src:url(HOST/font)}#hero.brand{min-height:640px;color:rgb(12,34,56);background-image:image-set("HOST/bg" 1x, url(HOST/bg?scale=2) 2x);font-family:evil}</style>
 </head>
 <body onload="window.ran=true">
 <script>window.ran=true;fetch('HOST/js')</script>
@@ -180,7 +180,7 @@ func run() {
 </form>
 <p id=hero class=brand style="padding:7px">Synthetic</p>
 <div style="width:3px;height:2px;background:url(HOST/pixel?private=token)"></div>
-<img id=pixel width=1 height=1 style="display:none" src="HOST/pixel?private=token">
+<img id=pixel width=1 height=1 style="display:/**/none!important;display:block" src="HOST/pixel?private=token">
 <img id=recover width=3 height=2 src="HOST/retry?private=token">
 <img id=cid src="cid:logo"><img id=vector width=3 height=2 src="cid:vector">
 <img id=a width=3 height=2 src="HOST/a">

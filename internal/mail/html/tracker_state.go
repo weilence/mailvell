@@ -103,18 +103,8 @@ func (s *Images) RetryFailed(id int) {
 	if card == nil || len(card.failed) == 0 {
 		return
 	}
-	if card.retry == nil {
-		card.retry = map[string]string{}
-	}
-	for i, key := range card.keys {
-		if _, ok := card.failed[key]; !ok {
-			continue
-		}
-		newKey := rand.Text()
-		s.resources[newKey] = &resource{card: card, url: s.resources[key].url}
-		delete(s.resources, key)
-		card.keys[i] = newKey
-		card.retry[ImageOrigin()+"/"+key] = ImageOrigin() + "/" + newKey
+	for key := range card.failed {
+		s.replaceKeys(card, &resource{card: card, url: s.resources[key].url}, []string{key})
 	}
 	card.failed = nil
 	s.notify(card)
@@ -154,17 +144,22 @@ func (s *Images) AllowTracker(id, trackerID int) {
 
 func (s *Images) reissue(card *imageCard, target string, b *blockedImage) {
 	delete(card.blocked, target)
+	s.replaceKeys(card, &resource{card: card, url: target, exception: target}, b.keys)
+	s.notify(card)
+}
+
+func (s *Images) replaceKeys(card *imageCard, item *resource, keys []string) {
 	newKey := rand.Text()
-	s.resources[newKey] = &resource{card: card, url: target, exception: target}
-	card.keys = append(card.keys, newKey)
+	s.resources[newKey] = item
+	card.keys[newKey] = struct{}{}
 	if card.retry == nil {
 		card.retry = map[string]string{}
 	}
-	for _, key := range b.keys {
+	for _, key := range keys {
+		delete(card.keys, key)
 		delete(s.resources, key)
 		card.retry[ImageOrigin()+"/"+key] = ImageOrigin() + "/" + newKey
 	}
-	s.notify(card)
 }
 
 func (s *Images) Changes() <-chan struct{} { return s.changes }

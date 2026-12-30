@@ -37,25 +37,29 @@ func TestImageGrantIsolationAndEviction(t *testing.T) {
 			t.Fatalf("grant for %s %s %d: want %v", a.ID, folder, m.UID, want)
 		}
 	}
-	must(t, c.GrantImages(ctx, a, "INBOX", s))
+	must(t, c.GrantImages(ctx, a, "INBOX", s, digest(raw)))
 	must(t, c.PutBody(ctx, a, "INBOX", s, raw))
 	for i, box := range boxes {
 		check(box.a, box.folder, s, i == 0)
 		check(box.a, box.folder, next, false)
 	}
-	must(t, c.GrantImages(ctx, b, "INBOX", s))
+	must(t, c.GrantImages(ctx, b, "INBOX", s, digest(raw)))
 	c.SetCacheLimit(a, 1)
 	must(t, c.Trim(ctx))
-	if err := c.GrantImages(ctx, a, "INBOX", s); !errors.Is(err, sql.ErrNoRows) {
+	if err := c.GrantImages(ctx, a, "INBOX", s, digest(raw)); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("evicted body", err)
 	}
 	c.SetCacheLimit(a, 0)
 	must(t, c.PutBody(ctx, a, "INBOX", s, raw))
 	check(a, "INBOX", s, false)
 	check(b, "INBOX", s, true)
-	must(t, c.PutBody(ctx, b, "INBOX", s, append(raw, '!')))
+	hash, err := c.PutReadBody(ctx, b, "INBOX", s, append(raw, '!'), false)
+	must(t, err)
+	if err := c.GrantImages(ctx, b, "INBOX", s, digest(raw)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("late grant accepted for a replaced body", err)
+	}
 	check(b, "INBOX", s, false)
-	must(t, c.GrantImages(ctx, b, "INBOX", s))
+	must(t, c.GrantImages(ctx, b, "INBOX", s, hash))
 	changed := s
 	changed.Validity++
 	must(t, c.StorePage(ctx, b, "INBOX", Page{Validity: changed.Validity, Items: []mail.Summary{changed}}, true))

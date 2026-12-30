@@ -151,6 +151,9 @@ func TestTrackerRedirectAndException(t *testing.T) {
 	retry := func(key string) string {
 		return strings.TrimPrefix(updates[0].Retry[ImageOrigin()+"/"+key], ImageOrigin()+"/")
 	}
+	if len(s.cards[1].keys) != 3 || len(s.resources) != 3 {
+		t.Fatal("merged tracker retained stale keys")
+	}
 	firstRetry := retry("start")
 	if firstRetry != retry("pixel") || get(firstRetry) != 404 || pixel.Load() != 1 || start.Load() != 1 || next.Load() != 0 {
 		t.Fatal("exception bypassed subsequent checks or fetched first hop twice")

@@ -2,7 +2,6 @@ package mailhtml
 
 import (
 	"crypto/rand"
-	"regexp"
 	"runtime"
 	"strings"
 )
@@ -53,21 +52,6 @@ func (l *resourceList) register(u string, pixel bool) string {
 	l.byURL[u] = id
 	l.byID[id] = ImageResource{URL: u, HiddenPixel: pixel}
 	return ImageOrigin() + "/" + id
-}
-
-// Only rewrite simple explicit URL tokens. CSP and ContentRules independently
-// block any unparsed CSS, including escaped URLs and external imports.
-var cssRemote = regexp.MustCompile(`(?i)url\s*\(\s*(?:"(https?://[^"]*)"|'(https?://[^']*)'|(https?://[^\s"'()]+))\s*\)`)
-
-func (l *resourceList) background(raw string, pixel bool) string {
-	return cssRemote.ReplaceAllStringFunc(raw, func(token string) string {
-		parts := cssRemote.FindStringSubmatch(token)
-		local := l.local(parts[1]+parts[2]+parts[3], pixel)
-		if local == "" {
-			return "none"
-		}
-		return `url("` + local + `")`
-	})
 }
 
 // A candidate URL ends at ASCII whitespace, not the first comma (notably

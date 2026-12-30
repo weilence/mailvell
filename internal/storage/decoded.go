@@ -127,6 +127,7 @@ func (c *Cache) Message(ctx context.Context, a account.Account, folder string, s
 	}
 	s.Cached = true
 	msg.Summary = s
+	msg.BodyHash = k.hash
 	msg.RemoteImagesAllowed = allowed
 	return msg, nil
 }

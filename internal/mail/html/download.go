@@ -67,13 +67,22 @@ func dialImage(ctx context.Context, address, proxy string) (net.Conn, error) {
 		}
 		targets = append(targets, net.JoinHostPort(ip.Unmap().String(), port))
 	}
+	return dialImageTargets(ctx, proxy, targets)
+}
+
+func dialImageTargets(ctx context.Context, proxy string, targets []string) (net.Conn, error) {
+	var err error
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	for _, target := range targets {
-		if proxy != "" {
-			return tunnel(ctx, &dialer, proxy, target)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		var conn net.Conn
-		conn, err = dialer.DialContext(ctx, "tcp", target)
+		if proxy != "" {
+			conn, err = tunnel(ctx, &dialer, proxy, target)
+		} else {
+			conn, err = dialer.DialContext(ctx, "tcp", target)
+		}
 		if err == nil {
 			return conn, nil
 		}
@@ -155,7 +164,7 @@ type trackerPolicy struct {
 	exception string
 }
 
-func download(ctx context.Context, tr http.RoundTripper, raw string, policy trackerPolicy) (imageData, error) {
+func download(ctx context.Context, tr http.RoundTripper, raw string, limit int, policy trackerPolicy) (imageData, error) {
 	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
 	// Construct each hop from scratch. No cookie jar, automatic Referer,
@@ -198,24 +207,28 @@ func download(ctx context.Context, tr http.RoundTripper, raw string, policy trac
 			continue
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != 200 || resp.ContentLength > maxImage {
-			return imageData{}, errBlocked
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxImage+1))
-		if err != nil || len(data) > maxImage {
-			return imageData{}, errBlocked
-		}
-		cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			if svg := svgImage(data); svg != nil {
-				return imageData{svgMIME, svg}, nil
-			}
-			return imageData{}, errBlocked
-		}
-		if !validImage(cfg, kind) {
-			return imageData{}, errBlocked
-		}
-		return imageData{"image/" + kind, data}, nil
+		return readImage(resp, limit)
 	}
 	return imageData{}, errBlocked
+}
+
+func readImage(resp *http.Response, limit int) (imageData, error) {
+	if resp.StatusCode != 200 || resp.ContentLength > int64(limit) {
+		return imageData{}, errBlocked
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil || len(data) > limit {
+		return imageData{}, errBlocked
+	}
+	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		if svg := svgImage(data); svg != nil {
+			return imageData{svgMIME, svg}, nil
+		}
+		return imageData{}, errBlocked
+	}
+	if !validImage(cfg, kind) {
+		return imageData{}, errBlocked
+	}
+	return imageData{"image/" + kind, data}, nil
 }

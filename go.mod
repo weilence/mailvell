@@ -15,6 +15,7 @@ require (
 	github.com/klauspost/compress v1.18.6
 	github.com/ncruces/go-sqlite3 v0.39.1
 	github.com/spf13/cobra v1.10.2
+	github.com/tdewolff/parse/v2 v2.25.0
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.46.0

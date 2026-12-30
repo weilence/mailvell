@@ -54,26 +54,30 @@ func writeAtomic(path string, data []byte) error {
 }
 
 func (c *Cache) PutBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte) error {
-	return c.putBody(ctx, a, folder, s, raw, false)
+	_, err := c.PutReadBody(ctx, a, folder, s, raw, false)
+	return err
 }
 
-// PutSearchBody additionally indexes an explicit remote search hit. A
-// delayed prefetch must never recreate a row removed by a newer refresh.
-func (c *Cache) PutSearchBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte) error {
-	return c.putBody(ctx, a, folder, s, raw, true)
-}
-
-func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte, search bool) error {
+// PutReadBody returns the identity of the displayed body for later image grants.
+// Only explicit remote search hits may create missing index rows.
+func (c *Cache) PutReadBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte, search bool) (string, error) {
 	if len(raw) == 0 || len(raw) > mail.MaxMessageSize {
-		return errors.New("invalid message size")
+		return "", errors.New("invalid message size")
 	}
+	hash := digest(raw)
+	if err := c.putBody(ctx, a, folder, s, raw, hash, search); err != nil {
+		return "", err
+	}
+	return hash, nil
+}
+
+func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s mail.Summary, raw []byte, hash string, search bool) error {
 	preview, hasAttachments, bodySearch := "", false, ""
 	if msg, err := codec.DecodeMessage(s, raw); err == nil {
 		preview = codec.PreviewText(msg.Body)
 		hasAttachments = len(msg.Attachments) > 0
 		bodySearch = NormalizeSearch(msg.Body)
 	}
-	hash := digest(raw)
 	path, err := c.path(hash)
 	if err != nil {
 		return err
@@ -161,11 +165,11 @@ func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s
 	return c.trim(ctx)
 }
 
-func (c *Cache) GrantImages(ctx context.Context, a account.Account, folder string, s mail.Summary) error {
+func (c *Cache) GrantImages(ctx context.Context, a account.Account, folder string, s mail.Summary, hash string) error {
 	folder = messageFolder(a, folder, s)
 	res, err := c.db.ExecContext(ctx, `INSERT OR REPLACE INTO image_grants(scope,folder,validity,uid)
  SELECT scope,folder,validity,uid FROM messages
- WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash IS NOT NULL`, Scope(a), folder, s.Validity, s.UID)
+ WHERE scope=? AND folder=? AND validity=? AND uid=? AND hash=?`, Scope(a), folder, s.Validity, s.UID, hash)
 	if err != nil {
 		return err
 	}

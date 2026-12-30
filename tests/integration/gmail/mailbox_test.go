@@ -169,7 +169,7 @@ func TestLabelsHistoryAndOfflineReplay(t *testing.T) {
 	if err != nil || len(hits.Items) != 1 || hits.Items[0].UID != s.UID {
 		t.Fatal(hits, err)
 	}
-	if err = db.PutSearchBody(ctx, a, "Label_2", hits.Items[0], msg.Raw); err != nil {
+	if _, err = db.PutReadBody(ctx, a, "Label_2", hits.Items[0], msg.Raw, true); err != nil {
 		t.Fatal(err)
 	}
 	session.Close()

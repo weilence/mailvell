@@ -1,6 +1,7 @@
 package mailhtml
 
 import (
+	"bytes"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -99,5 +100,15 @@ func TestSVGEmbeddedLayers(t *testing.T) {
 		if got := string(svgImage([]byte(raw))); got != start+image+path+end {
 			t.Fatalf("layer handling: %s", got)
 		}
+	}
+}
+
+func TestSVGReleasesDiscardedInput(t *testing.T) {
+	const root = `<svg xmlns="http://www.w3.org/2000/svg"/>`
+	data := []byte("<!--" + strings.Repeat("x", 512<<10) + "-->" + root)
+	got := svgImage(data)
+	clear(data)
+	if !bytes.Equal(got, []byte(root)) {
+		t.Fatal("SVG still aliases the discarded response")
 	}
 }

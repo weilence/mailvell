@@ -10,7 +10,6 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"golang.org/x/image/draw"
@@ -105,11 +104,8 @@ func imageURL(data []byte) string {
 	return "data:image/" + kind + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-var cssImage = regexp.MustCompile(`(?i)(url|image-set)\s*\(\s*["']?https?://`)
-var cssCID = regexp.MustCompile(`(?i)url\(\s*["']?cid:([^"')\s]+)["']?\s*\)`)
-
 // Preserve the HTML tree and cascade. CSP and native rules enforce resource
-// policy independently of URL detection, which only controls the banner.
+// policy independently of the references recognized during rendering.
 func Render(source string, inline map[string][]byte, allow, dark bool) (Document, error) {
 	if source == "" || len(source) > maxHTML {
 		return Document{}, errors.New("invalid HTML preview size")
@@ -145,15 +141,6 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		}
 		return data
 	}
-	css := func(raw string, pixel bool) string {
-		if cssImage.MatchString(raw) {
-			d.Remote = true
-			if allow {
-				raw = resources.background(raw, pixel)
-			}
-		}
-		return cssCID.ReplaceAllStringFunc(raw, func(match string) string { return "url(" + cid(cssCID.FindStringSubmatch(match)[1]) + ")" })
-	}
 	var head *html.Node
 	budget := 512
 	var clean func(*html.Node, bool)
@@ -181,12 +168,22 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			case "style":
 				linkify = false
 				if n.FirstChild != nil {
-					n.FirstChild.Data = css(n.FirstChild.Data, false)
+					raw := n.FirstChild.Data
+					n.FirstChild.Data = parseStyle(raw, false).rewrite(raw, &d, &resources, cid, allow, false)
 				}
 			}
-			pixel := allow && hiddenPixel(n)
+			var style mailStyle
+			styleIndex := -1
+			for i, attr := range n.Attr {
+				if attr.Key == "style" {
+					styleIndex = i
+					style = parseStyle(attr.Val, true)
+					break
+				}
+			}
+			pixel := allow && hiddenPixel(n, style.properties)
 			attrs := n.Attr[:0]
-			for _, a := range n.Attr {
+			for i, a := range n.Attr {
 				if a.Namespace != "" || strings.HasPrefix(a.Key, "on") || strings.HasPrefix(a.Key, "data-mailvell-") {
 					continue
 				}
@@ -205,7 +202,10 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 					}
 					a.Val = strings.Join(kept, " ")
 				case "style":
-					a.Val = css(a.Val, pixel)
+					if i != styleIndex {
+						continue
+					}
+					a.Val = style.rewrite(a.Val, &d, &resources, cid, allow, pixel)
 				case "href":
 					dest, ok := linkTarget(a.Val)
 					if !ok || (tag != "a" && tag != "area") {

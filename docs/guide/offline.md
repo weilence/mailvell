@@ -24,11 +24,13 @@ Remote and embedded CID images support static SVG logos. Common bitmap formats e
 
 Under **设置 → 邮件隐私 → 远程图片**, select a mode and click **保存** for that account. The change applies to open messages immediately. **严格保护** (default) requires permission. **智能加载** loads ordinary images automatically. Both block suspected trackers. **全部加载** also loads suspected trackers automatically. Returning to strict mode restores the existing message and sender permissions.
 
+Once a conversation appears, expanded messages may load remote images according to your settings, even before you scroll to them. Collapsed messages do not request images. Loading images alone does not mark a message as read.
+
 When blocking is enabled, Mailvell checks images locally using built-in checks and selected EasyPrivacy and Trocker rules shipped with the app. These checks also apply to redirects. Expand **详情** to review the domain and reason. To restore a blocked image, choose **仅本次加载** and confirm. The exception expires when you close the message. Ordinary images can still reveal when you read mail.
 
 For known uses, such as GitHub notification read status, select **官方说明** to open the provider’s documentation without allowing the image. **始终允许此来源** allows all tracking images matching this account, sender and exact image host. Sender addresses can be spoofed. Remove the exception under **设置 → 邮件隐私 → 允许跟踪图片的来源**. This exception does not grant permission to load remote images.
 
-In **网络与代理**, enter an HTTP proxy IP and port or use system settings. System mode reads static HTTP proxy settings on macOS and Windows and the HTTP_PROXY, HTTPS_PROXY and NO_PROXY environment variables on Linux. Configure a manual proxy if you rely on automatic discovery or scripts. Mailvell resolves image hosts locally. The proxy must support CONNECT to the target IP and port. A failed proxy connection never falls back to a direct connection.
+In **网络与代理**, enter an HTTP proxy IP and port or use system settings. System mode reads static HTTP proxy settings on macOS and Windows and the HTTP_PROXY, HTTPS_PROXY and NO_PROXY environment variables on Linux. On Windows, system mode may connect directly if only automatic discovery is enabled. Configure a manual proxy if you rely on automatic discovery or scripts. Mailvell resolves image hosts locally. The proxy must support CONNECT to the target IP and port. A failed proxy connection never falls back to a direct connection.
 
 ## Pending changes
 

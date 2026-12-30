@@ -28,6 +28,7 @@ func TestConversationReader(t *testing.T) {
 		return &mailmodel.Message{Summary: r, HTML: `<style>body{background:url(https://example.org/pixel)}</style><a href="https://example.org/read">Read</a>`, Raw: []byte("secret"), Attachments: []mailmodel.Attachment{{Name: "file", Data: []byte("secret")}}}
 	}
 	notification := msg(reply)
+	notification.BodyHash = "original"
 	const inner = "From: alice@example.org\r\nTo: bob@example.org\r\nSubject: Inner\r\n" +
 		"Date: Tue, 1 Jan 2019 12:00:00 +0000\r\nX-Test: secret\r\nContent-Type: text/html\r\n\r\n" +
 		"<script>secret</script><img src='https://example.org/tracker'><a href='https://example.org/inner'>Nested</a>"
@@ -39,7 +40,12 @@ func TestConversationReader(t *testing.T) {
 	var pending func(Key, *mailmodel.Message, error)
 	var loading context.Context
 	v := NewView(state, Actions{
-		GrantImages:    func(k Key) { grant = k },
+		GrantImages: func(k Key, hash string) {
+			if hash != notification.BodyHash {
+				t.Fatal("wrong grant version")
+			}
+			grant = k
+		},
 		Respond:        func(k Key, _ *mailmodel.Message, _ string) { respond = k },
 		SaveAttachment: func(a mailmodel.Attachment) { saved = a.Name },
 		LoadThread: func(ctx context.Context, keys []Key, done func(Key, *mailmodel.Message, error)) {
@@ -180,6 +186,15 @@ func TestConversationReader(t *testing.T) {
 	action("link", nested.LinkOffset)
 	if opened != "https://example.org/inner" {
 		t.Fatal("wrong nested link")
+	}
+	replacement := msg(reply)
+	replacement.BodyHash = "replaced"
+	state.Message.Set(replacement)
+	tt.Frame()
+	grant = Key{}
+	action("images", 0) // Old page command arriving after replacement.
+	if grant != (Key{}) || snap.Items[1].Allow || snap.Selected == id {
+		t.Fatal("a different body inherited image access")
 	}
 	state.Chosen.Set(box.Key(single))
 	state.Message.Set(&mailmodel.Message{Summary: single, Body: "Hi\n> reply\nhttps://example.org"})

@@ -36,7 +36,7 @@ func TestLoadImagesSurvivesRestart(t *testing.T) {
 		// Exercise the persistence callback independently of the native web engine.
 		tt := ui.NewTester(func() {
 			if !restart {
-				ui.Current().Post(func() { a.actions().GrantImages(a.Chosen.Peek()) })
+				ui.Current().Post(func() { a.actions().GrantImages(a.Chosen.Peek(), m.BodyHash) })
 			}
 		}, 400, 120)
 		if restart != m.RemoteImagesAllowed {

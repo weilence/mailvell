@@ -94,11 +94,7 @@ func (a *app) read(k key) {
 		var snapshot operations.Snapshot
 		queued := false
 		if a.disk != nil {
-			save := a.disk.PutBody
-			if remoteHit {
-				save = a.disk.PutSearchBody
-			}
-			if err = save(ctx, b.Account, b.Folder, s, m.Raw); err == nil {
+			if m.BodyHash, err = a.disk.PutReadBody(ctx, b.Account, b.Folder, s, m.Raw, remoteHit); err == nil {
 				m.Summary.Cached = true
 				if !s.Seen {
 					if err = a.operations.Enqueue(ctx, b.Account, b.Folder, s, storage.ActionSeen, "true"); err != nil {

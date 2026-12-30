@@ -27,6 +27,7 @@ type Summary struct {
 }
 
 type Message struct {
+	BodyHash            string `json:"-"`
 	RemoteImagesAllowed bool
 	Raw                 []byte
 	Summary             Summary

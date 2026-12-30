@@ -87,12 +87,12 @@ func TestDownloadImage(t *testing.T) {
 			w.Write(pic)
 		}
 	})
-	d, err := download(t.Context(), tr, "http://images.example/start", trackerPolicy{})
+	d, err := download(t.Context(), tr, "http://images.example/start", maxImage, trackerPolicy{})
 	if err != nil || d.mime != "image/png" || !bytes.Equal(d.data, pic) {
 		t.Fatalf("image %v", err)
 	}
 	for _, path := range []string{"/loop", "/local", "/user", "/bad", "/huge", "/missing"} {
-		if _, err := download(t.Context(), tr, "http://images.example"+path, trackerPolicy{}); err == nil {
+		if _, err := download(t.Context(), tr, "http://images.example"+path, maxImage, trackerPolicy{}); err == nil {
 			t.Error("accepted", path)
 		}
 	}
@@ -108,7 +108,7 @@ func TestImageProxyDenied(t *testing.T) {
 	defer proxy.Close()
 	tr := imageTransport(mc.ImageProxySettings{Mode: mc.ImageProxyManual, URL: proxy.URL})
 	defer tr.CloseIdleConnections()
-	if _, err := download(t.Context(), tr, "https://93.184.216.34/a", trackerPolicy{}); err == nil || !strings.Contains(err.Error(), errBlocked.Error()) {
+	if _, err := download(t.Context(), tr, "https://93.184.216.34/a", maxImage, trackerPolicy{}); err == nil || !strings.Contains(err.Error(), errBlocked.Error()) {
 		t.Fatalf("proxy error %v", err)
 	}
 }
@@ -130,7 +130,7 @@ func TestImageFakeIPProxy(t *testing.T) {
 		{"http://127.0.0.1/a", ""},
 		{"https://img.localhost./a", ""},
 	} {
-		if _, err := download(t.Context(), tr, tc.raw, trackerPolicy{}); err == nil {
+		if _, err := download(t.Context(), tr, tc.raw, maxImage, trackerPolicy{}); err == nil {
 			t.Fatal("unexpected success")
 		}
 		var got string
@@ -142,4 +142,36 @@ func TestImageFakeIPProxy(t *testing.T) {
 			t.Errorf("%s: CONNECT %q, want %q", tc.raw, got, tc.want)
 		}
 	}
+}
+
+func TestImageReadLimit(t *testing.T) {
+	for _, size := range []int64{1024, -1} {
+		body := bytes.NewReader(make([]byte, 1024))
+		resp := &http.Response{StatusCode: 200, ContentLength: size, Body: io.NopCloser(body)}
+		_, err := readImage(resp, 32)
+		want := 0
+		if size < 0 {
+			want = 33 // One extra byte distinguishes overflow from EOF.
+		}
+		if err != errBlocked || 1024-body.Len() != want {
+			t.Fatal(size, err, body.Len())
+		}
+	}
+}
+
+func TestImageProxyTriesNextAddress(t *testing.T) {
+	const second = "198.18.0.77:443"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != second {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxy.Close()
+	conn, err := dialImageTargets(t.Context(), proxy.Listener.Addr().String(), []string{"[2001:db8::1]:443", second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
 }

@@ -153,3 +153,35 @@ func TestImageModeSwitch(t *testing.T) {
 		t.Fatal(hits.Load())
 	}
 }
+
+func TestImageRemainingBudget(t *testing.T) {
+	png := testPNG(t)
+	s := NewImages(new(mygo.Page), mc.ImageProxySettings{})
+	defer s.Close()
+	s.transport = fixtureTransport(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/chunked" {
+			w.(http.Flusher).Flush()
+		}
+		w.Write(png)
+	})
+	grant := s.Select(1, map[int]ImageAccess{1: {Mode: mc.ImageSmart}})[1]
+	s.Replace(1, grant, map[string]ImageResource{
+		"known":   {URL: "http://images.example/known"},
+		"chunked": {URL: "http://images.example/chunked"},
+	})
+	s.Show(1)
+	card := s.cards[1]
+	card.bytes = 16<<20 - len(png) + 1
+	s.bytes = card.bytes
+	for _, key := range []string{"known", "chunked"} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", "mailvell-resource://localhost/"+key, nil))
+		if w.Code != 404 || s.remaining(card) != len(png)-1 {
+			t.Fatal("over-budget image retained")
+		}
+	}
+	s.RetryFailed(1)
+	if len(card.keys) != 2 || len(s.resources) != 2 || len(card.retry) != 2 {
+		t.Fatal("retry retained obsolete references")
+	}
+}

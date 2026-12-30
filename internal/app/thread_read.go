@@ -96,8 +96,9 @@ func (a *app) readThread(parent context.Context, keys []key, deliver func(key, *
 					post(item, nil, err)
 					return
 				}
-				if cache != nil && cache.PutBody(ctx, account, folder, item, m.Raw) == nil {
-					m.Summary.Cached = true
+				if cache != nil {
+					m.BodyHash, err = cache.PutReadBody(ctx, account, folder, item, m.Raw, false)
+					m.Summary.Cached = err == nil
 				}
 				m.Raw = nil
 				post(item, &m, nil)

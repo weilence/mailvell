@@ -290,6 +290,14 @@ func (c *conversation) watch(rows *ui.Memo[[]Row], jump *ui.Signal[*Key]) {
 		}
 		if m := in.message; m != nil && v.state.Box.Peek().Key(m.Summary) == in.chosen {
 			if card := c.find(in.chosen); card != nil {
+				// Retire the old page commands as well as the immediate grant.
+				if old := card.message; old != nil && old != m && (old.BodyHash == "" || old.BodyHash != m.BodyHash) {
+					delete(c.links, card.id)
+					delete(c.embedded, card.id)
+					c.nextID++
+					card.id = c.nextID
+					card.granted = false
+				}
 				card.message = m
 				card.failed = false
 			}
@@ -552,7 +560,7 @@ func (c *conversation) dispatch(id int, action string, n int) {
 			}
 		case "images":
 			if !card.granted && v.actions.GrantImages != nil {
-				v.actions.GrantImages(k)
+				v.actions.GrantImages(k, m.BodyHash)
 			}
 			card.granted = true
 			c.publish()
