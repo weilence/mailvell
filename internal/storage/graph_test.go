@@ -1,16 +1,18 @@
 package storage
 
 import (
+	"testing"
+
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/protocol"
-	"testing"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestGraphFolderCursorsAndSharedMoves(t *testing.T) {
 	ctx := t.Context()
-	db, err := Open(t.TempDir())
+	db, err := Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

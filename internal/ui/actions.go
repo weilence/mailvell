@@ -91,6 +91,8 @@ type Actions struct {
 	SaveIdentity        func(IdentitySubmission, func())
 
 	// Cache settings.
+	PlainStorage      bool
+	SwitchEncryption  func()
 	CacheAvailable    func() bool
 	RefreshCacheUsage func()
 	QueueCacheSave    func(accountID string)

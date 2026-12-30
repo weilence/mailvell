@@ -11,11 +11,12 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func openTest(t *testing.T, dir string) *Cache {
 	t.Helper()
-	c, err := Open(dir)
+	c, err := Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,17 +38,17 @@ func TestOpenCurrentIsolatesUnsupportedSchema(t *testing.T) {
 	must(t, original.Close())
 
 	a := account.Account{ID: "test"}
-	c, err := OpenCurrent(dir)
+	c, err := OpenCurrent(dir, testutil.Keys)
 	must(t, err)
 	must(t, c.StorePage(t.Context(), a, "INBOX", Page{Folders: []mail.Folder{{Name: "Archive"}}}, true))
 	must(t, c.Close())
-	if _, err := Open(dir); !errors.Is(err, errSchema) {
+	if _, err := Open(dir, testutil.Keys); !errors.Is(err, errSchema) {
 		t.Fatalf("original schema replaced: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cache-v6", "mail.db")); err != nil {
 		t.Fatalf("isolated cache-v6 database missing: %v", err)
 	}
-	c, err = OpenCurrent(dir)
+	c, err = OpenCurrent(dir, testutil.Keys)
 	must(t, err)
 	defer c.Close()
 	folders, err := c.Folders(t.Context(), a)
@@ -63,13 +64,13 @@ func TestOpenCurrentPreservesOldV5Cache(t *testing.T) {
 	_, err := old.db.Exec("PRAGMA user_version=5")
 	must(t, err)
 	must(t, old.Close())
-	current, err := OpenCurrent(dir)
+	current, err := OpenCurrent(dir, testutil.Keys)
 	must(t, err)
 	defer current.Close()
 	if _, err := os.Stat(filepath.Join(dir, "cache-v6", "mail.db")); err != nil {
 		t.Fatalf("cache-v6 was not created: %v", err)
 	}
-	kept, err := Open(filepath.Join(dir, "cache-v6"))
+	kept, err := Open(filepath.Join(dir, "cache-v6"), testutil.Keys)
 	must(t, err)
 	must(t, kept.Close())
 	if _, err := os.Stat(filepath.Join(dir, "mail.db")); err != nil {
@@ -114,7 +115,7 @@ func TestPendingSentReopen(t *testing.T) {
 	_, err = c.db.Exec("PRAGMA user_version=100")
 	must(t, err)
 	must(t, c.Close())
-	if newer, err := Open(dir); err == nil {
+	if newer, err := Open(dir, testutil.Keys); err == nil {
 		newer.Close()
 		t.Fatal("unsupported schema opened")
 	}

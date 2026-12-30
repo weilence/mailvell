@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 
 	view "github.com/weilence/mailvell/internal/ui"
@@ -21,9 +20,12 @@ func (a *app) layoutPath() string {
 // Read before starting the event loop and save after it exits. Changing a
 // preference never writes the account configuration.
 func (a *app) loadLayout() {
-	data, err := os.ReadFile(a.layoutPath())
+	data, _ := a.store.Keys.ReadFile(a.layoutPath())
+	a.applyLayout(data)
+}
+func (a *app) applyLayout(data []byte) {
 	var state layoutState
-	if err != nil || json.Unmarshal(data, &state) != nil {
+	if json.Unmarshal(data, &state) != nil {
 		return
 	}
 	if state.Sidebar >= 174 && state.Sidebar <= 360 {
@@ -48,12 +50,9 @@ func (a *app) loadLayout() {
 
 func (a *app) saveLayout() error {
 	path := a.layoutPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	data, err := json.Marshal(layoutState{a.SideWidth.Peek(), a.ListWidth.Peek(), a.Density.Peek(), a.Appearance.Peek(), a.TextSize.Peek(), a.Startup.Peek()})
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0600)
+	return a.store.Keys.WriteFile(path, data)
 }

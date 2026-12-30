@@ -13,6 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/oauthmock"
 )
 
@@ -63,7 +64,7 @@ func TestSaveProtocolAndRefreshCredentials(t *testing.T) {
 			}
 			ac := account.Account{ID: "one", Email: p.Incoming.Username, Incoming: p.Incoming, Outgoing: p.Outgoing, ServerSaves: true, Grant: oauth.Grant{ID: "old", Provider: test.provider, Protocol: account.IMAP}}
 			keys := testKeyring{ac.Grant.Key(): "old"}
-			store := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+			store := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 			cfg := mc.Config{Accounts: []account.Account{ac}}
 			if err := store.Save(cfg); err != nil {
 				t.Fatal(err)

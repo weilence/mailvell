@@ -12,18 +12,19 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func TestReadingSessionRestart(t *testing.T) {
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer disk.Close()
 	ac := cacheTestAccount()
 	cfg := mc.Config{Accounts: []account.Account{{ID: "other"}, ac}}
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: testKeyring{}}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: testKeyring{}}
 	path := filepath.Join(filepath.Dir(st.Path), "session.json")
 	const folder = "Apache"
 	ctx := t.Context()
@@ -45,7 +46,7 @@ func TestReadingSessionRestart(t *testing.T) {
 	pos := view.Position{Key: box.Key(items[17]), Offset: 11}
 	branch := view.FolderBranch{Scope: storage.Scope(ac), ID: folder}
 	saved := sessionState{Branches: []view.FolderBranch{branch}, Scope: storage.Scope(ac), Folder: folder, Sidebar: map[string]bool{"other": false}, Reading: view.ReadingSession{Selected: k, List: pos}}
-	if err = writeSession(path, saved); err != nil {
+	if err = writeSession(st.Keys, path, saved); err != nil {
 		t.Fatal(err)
 	}
 	start := func(mode string) *app {
@@ -134,8 +135,8 @@ func TestStartupWithoutReadingSession(t *testing.T) {
 	for _, name := range []string{"welcome", "inbox", "invalid-session"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
-			disk, err := storage.Open(t.TempDir())
+			st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
+			disk, err := storage.Open(t.TempDir(), testutil.Keys)
 			if err != nil {
 				t.Fatal(err)
 			}

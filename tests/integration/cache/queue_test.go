@@ -6,12 +6,13 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestQueuePersistsOrderAndReapply(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	c, err := storage.Open(dir)
+	c, err := storage.Open(dir, testutil.Keys)
 	must(t, err)
 
 	a := account.Account{ID: "a", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user"}}
@@ -54,7 +55,7 @@ func TestQueuePersistsOrderAndReapply(t *testing.T) {
 	}
 	must(t, c.Close())
 
-	c, err = storage.Open(dir)
+	c, err = storage.Open(dir, testutil.Keys)
 	must(t, err)
 	defer c.Close()
 	ops, err := c.Operations(ctx)
@@ -102,7 +103,7 @@ func TestQueueCompleteFailRetryAbandon(t *testing.T) {
 	a := account.Account{ID: "a"}
 	s1 := mail.Summary{UID: 1, Validity: 2, Subject: "one"}
 	s2 := mail.Summary{UID: 2, Validity: 2, Subject: "two"}
-	c, err := storage.Open(dir)
+	c, err := storage.Open(dir, testutil.Keys)
 	must(t, err)
 	must(t, c.StorePage(ctx, a, "INBOX", storage.Page{Items: []mail.Summary{s2, s1}}, true))
 	op1, err := c.EnqueueOperation(ctx, a, "INBOX", s1, storage.ActionSeen, "true")
@@ -121,7 +122,7 @@ func TestQueueCompleteFailRetryAbandon(t *testing.T) {
 		t.Fatalf("failed stats %d/%d %q", pending, failed, reason)
 	}
 	must(t, c.Close())
-	c, err = storage.Open(dir)
+	c, err = storage.Open(dir, testutil.Keys)
 	must(t, err)
 	defer c.Close()
 	ops, err := c.Operations(ctx)

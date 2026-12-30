@@ -11,12 +11,13 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestStartupFolderRefreshKeepsPendingInboxPage(t *testing.T) {
 	ac := account.Account{ID: "local", Email: "user@example.org"}
 	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestEmptyFolderAfterRestart(t *testing.T) {
 	} {
 		t.Run(ac.ID, func(t *testing.T) {
 			dir := t.TempDir()
-			disk, err := storage.Open(dir)
+			disk, err := storage.Open(dir, testutil.Keys)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +79,7 @@ func TestEmptyFolderAfterRestart(t *testing.T) {
 			a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
 			a.stopSync()
 			a.syncs = nil
-			a.disk, err = storage.Open(dir)
+			a.disk, err = storage.Open(dir, testutil.Keys)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +108,7 @@ func TestFolderOpenWaitsForLocalPage(t *testing.T) {
 		{ID: "outlook", Grant: oauth.Grant{ID: "grant", Provider: oauth.Outlook, Protocol: account.Graph}},
 	} {
 		t.Run(ac.ID, func(t *testing.T) {
-			disk, err := storage.Open(t.TempDir())
+			disk, err := storage.Open(t.TempDir(), testutil.Keys)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -135,7 +136,7 @@ func TestFolderOpenWaitsForLocalPage(t *testing.T) {
 func TestGmailSwitchReadsSharedLabelsOffline(t *testing.T) {
 	ctx := t.Context()
 	ac := account.Account{ID: "gmail", Name: "离线邮箱", Email: "user@example.org", Grant: oauth.Grant{Provider: oauth.Google, ID: "grant"}}
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

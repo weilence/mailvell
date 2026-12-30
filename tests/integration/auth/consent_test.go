@@ -25,7 +25,7 @@ func TestGoogleProtocolSwitchDenied(t *testing.T) {
 	cfg := mc.Config{Accounts: []account.Account{old}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	next, err := client.AuthorizeMailbox(ctx, mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, oauth.Google, account.IMAP, func(raw string) error {
+	next, err := client.AuthorizeMailbox(ctx, mc.Store{Keys: testutil.Keys, Secrets: keys, Path: filepath.Join(t.TempDir(), "accounts.json")}, cfg, old, oauth.Google, account.IMAP, func(raw string) error {
 		u, err := url.Parse(raw)
 		if err != nil {
 			return err
@@ -51,7 +51,7 @@ func TestDeniedConsent(t *testing.T) {
 	for _, provider := range []oauth.Provider{oauth.Google, oauth.Outlook, oauth.Microsoft365} {
 		t.Run(string(provider), func(t *testing.T) {
 			keys := testutil.Secrets{}
-			store := mc.Store{Secrets: keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+			store := mc.Store{Keys: testutil.Keys, Secrets: keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
 			client := mc.Client{Secrets: keys, OAuth: oauth.New(keys)}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()

@@ -19,6 +19,8 @@ go tool mygo build -skip-installer .
 
 ## First launch
 
+By default Mailvell creates an encryption key in the system keyring. If creation fails on a fresh installation, retry or explicitly choose plaintext storage. Existing encrypted profiles require the original key. See [storage modes and backup](offline.md).
+
 Select **添加邮箱** (Add mailbox) and follow [account setup](accounts.md). The first sync needs network access. Open a message to cache it before going [offline](offline.md). On restart, the default is to resume reading. Change this under **设置 → 阅读与外观 → 启动时**.
 
 ## Reading in dark mode

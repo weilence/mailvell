@@ -48,10 +48,29 @@ The sync timeout starts when a job begins and includes connection setup. Jobs fo
 
 Drafts and attachments are local only. Reopening a draft never sends it. Re-select the sender if the account or identity changed. A crash may lose recent edits. If storage fails, drafts cannot be saved. After a successful submission use **仅重试归档** to retry only the sent copy. A crash between acceptance and saving the copy can leave it unavailable.
 
+## Local encryption
+
+Encryption is on by default. If key creation fails on a new installation, check macOS Keychain, Windows Credential Manager or Linux Secret Service. Retry or explicitly confirm **使用明文存储**. If an existing encrypted profile is locked, restore access to the original key before changing modes.
+
+**Plaintext mode runs without a system keyring.** Programs that can read local files can read mail, drafts, attachments and settings and may gain mailbox access. The configuration directory’s `plain-v1/credentials.json` holds IMAP and SMTP passwords or app codes, including independent senders, and OAuth refresh tokens. Keep the directory writable so Mailvell can replace the file on token rotation. Access tokens stay in memory. Earlier plaintext development builds using temporary or keyring logins require signing in again.
+
+- Set `MAILVELL_STORAGE_MODE=plain` on first launch to skip key creation and confirmation. The default is `encrypted`. Existing profiles ignore this variable. The desktop app still needs a graphical session.
+- In plaintext mode, enter `env:MAILVELL_SECRET_WORK_PASSWORD` in a password or app code field. Supply `MAILVELL_SECRET_WORK_PASSWORD` to the process. Names must start with `MAILVELL_SECRET_` followed by letters, digits or underscores. Only the name is saved. An unset or empty variable blocks login. Restart after changing the launch environment. Refresh tokens cannot use environment references.
+- On Linux use a dedicated user. New configuration directories use `0700` and credential files use `0600`. Restrict access to the process environment, files and backups.
+- Enabling encryption copies current password values to the keyring and drops variable references. Disabling encryption writes active credentials to disk in plaintext. Historical keyring entries are retained.
+
+In **设置 → 存储与缓存**, select **开启加密** or **关闭加密**. Save drafts and allow space for a complete copy. Confirmation restarts Mailvell immediately. Migration runs before synchronization and preserves accounts. If copying fails, retry or select **取消迁移并打开原数据**. The previous working copy is deleted after a successful switch. This does not securely erase disk traces or change external backups.
+
 ## Windows files and backup
 
-- `%APPDATA%\mailvell` contains mailboxes.json (accounts and preferences), layout.json (appearance) and session.json (reading position).
-- `%LOCALAPPDATA%\Mailvell` holds mail.db, SQLite side files, compressed messages, drafts, pending changes and sent copies. Include any cache-v6 subdirectory.
-- Windows Credential Manager holds credentials. Mail and drafts on disk are unencrypted and can include Bcc details.
+These paths show encrypted storage. For plaintext storage replace `vault-v1` with `plain-v1` and omit `keyref`. Include the configuration root’s `storage-mode` file if present.
 
-Exit all instances and copy both directories in full for the same version. Never remove the database or WAL separately. Reconfigure credentials on the destination system. Clearing the entire cache directory deletes local drafts and may lose the only sent copy. It does not delete remote mail. See [account setup](accounts.md).
+- `%APPDATA%\mailvell\vault-v1` contains keyref (the key reference), mailboxes.json (accounts and preferences), layout.json (appearance) and session.json (reading position).
+- `%LOCALAPPDATA%\Mailvell\vault-v1` holds mail.db, SQLite side files, compressed messages, drafts, pending changes and sent copies. Include any cache-v6 subdirectory.
+- Windows Credential Manager stores the local master key and account credentials. The JSON files, database, WAL and compressed messages are encrypted. Files you export are outside this protection.
+
+On macOS the two directories are under `~/Library/Application Support/mailvell` and `~/Library/Caches/Mailvell`. Linux uses `$XDG_CONFIG_HOME/mailvell` and `$XDG_CACHE_HOME/Mailvell` (normally `~/.config/mailvell` and `~/.cache/Mailvell`). Include the `vault-v1` subdirectory in each case.
+
+Add mailboxes and sending identities again when upgrading from the older plaintext layout that predates storage modes. Mailvell leaves old files unencrypted in their original locations. Preserve any local drafts and pending sent copies before removing old files.
+
+Exit all instances and copy both directories in full for the same version. Never remove the database or WAL separately. Restoring an encrypted profile requires both keyref and the original keyring entry. A file backup alone cannot recover encrypted drafts. If unlocking fails, check the original OS account and unlock its keyring. Never replace the key reference. There is no recovery password. Clearing the entire cache directory deletes local drafts and may lose the only sent copy. It does not delete remote mail. See [account setup](accounts.md).

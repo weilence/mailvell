@@ -26,7 +26,7 @@ func loopbackClient(ac account.Account, roots *x509.CertPool) mc.Client {
 
 func openInbox(t *testing.T, dir string, ac account.Account, client mc.Client, offline bool) (*inboxSession, *ui.Tester) {
 	t.Helper()
-	disk, err := storage.Open(dir)
+	disk, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +36,9 @@ func openInbox(t *testing.T, dir string, ac account.Account, client mc.Client, o
 		Cache:  disk, Roots: client.Roots, DisableSync: offline,
 	})
 	tt := ui.NewTester(a.Start, 1200, 750)
+	if writes := tt.OwnedWrites(); len(writes) != 0 {
+		t.Errorf("startup wrote signals during rendering: %v", writes)
+	}
 	closeInbox := sync.OnceFunc(func() {
 		defer tt.Close()
 		a.Close()

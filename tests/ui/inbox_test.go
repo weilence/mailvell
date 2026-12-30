@@ -267,7 +267,7 @@ func TestIncrementalRefresh(t *testing.T) {
 func TestRestartRestoresCachedPagesAcrossFolders(t *testing.T) {
 	dir := t.TempDir()
 	ac := account.Account{ID: "local", Email: "user@example.org"}
-	disk, err := storage.Open(dir)
+	disk, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

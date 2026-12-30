@@ -15,11 +15,12 @@ import (
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func openTest(t *testing.T, dir string) *storage.Cache {
 	t.Helper()
-	c, err := storage.Open(dir)
+	c, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

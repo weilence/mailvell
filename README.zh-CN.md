@@ -24,7 +24,7 @@ go run .
 
 点击「添加邮箱」。浏览器登录需要[配置 OAuth](docs/guide/oauth.zh-CN.md)。构建和阅读器修复见[快速开始](docs/guide/getting-started.zh-CN.md)。
 
-**隐私**　凭证保存在系统钥匙串中。邮件缓存和本地草稿未加密，清理前请[备份本地数据](docs/guide/offline.zh-CN.md)。
+**隐私**　邮件、草稿和配置默认加密。加密模式由系统钥匙串保管主密钥和登录凭证。明文模式无需钥匙串，凭证保存在 `plain-v1/credentials.json`，密码可引用环境变量。在「设置 → 存储与缓存」切换加密后，应用会自动重启并迁移当前数据。详见[存储模式与备份](docs/guide/offline.zh-CN.md)。
 
 ## 文档
 

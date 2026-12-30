@@ -20,7 +20,7 @@ import (
 // loopback server and the test's temporary directory survive a restart.
 func withOperations(t *testing.T, dir string, ac account.Account, client mc.Client, run func(*storage.Cache, *operations.Service)) {
 	t.Helper()
-	disk, err := storage.Open(dir)
+	disk, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

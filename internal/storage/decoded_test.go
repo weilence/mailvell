@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestDecodedWorkingSet(t *testing.T) {
@@ -94,7 +95,7 @@ func TestDecodedCallerIsolation(t *testing.T) {
 }
 
 func BenchmarkReaderDecoded(b *testing.B) {
-	c, err := Open(b.TempDir())
+	c, err := Open(b.TempDir(), testutil.Keys)
 	if err != nil {
 		b.Fatal(err)
 	}

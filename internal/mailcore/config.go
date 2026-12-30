@@ -14,6 +14,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
+	"github.com/weilence/mailvell/internal/vault"
 	"github.com/zalando/go-keyring"
 )
 
@@ -201,21 +202,22 @@ func NewID() string {
 }
 
 type Store struct {
+	Keys    *vault.Keys
 	Path    string
 	Secrets account.SecretStore
 }
 
-func DefaultStore() (Store, error) {
+func DefaultConfigDir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return Store{}, err
+		return "", err
 	}
-	return Store{filepath.Join(dir, service, "mailboxes.json"), Keyring{}}, nil
+	return filepath.Join(dir, service, vault.Directory), nil
 }
 
 func (s Store) Load() (Config, error) {
 	var c Config
-	b, err := os.ReadFile(s.Path)
+	b, err := s.Keys.ReadFile(s.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
 	}
@@ -237,27 +239,7 @@ func (s Store) saveUnlocked(c Config) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(s.Path), ".accounts-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(b)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), s.Path)
+	return s.Keys.WriteFile(s.Path, b)
 }
 
 func (c Config) Senders(a account.Account) []account.Identity {
@@ -294,7 +276,7 @@ func (c Config) SenderByID(ac account.Account, id string) (account.Identity, boo
 type credentialWrite struct{ key, old, secret string }
 
 // Publish the entire account in one file replacement. A failed second
-// keyring write must not invalidate the previous IMAP or SMTP password.
+// credential write must not invalidate the previous IMAP or SMTP password.
 func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, error) {
 	var staged []string
 	rollback := func(cause error) (Config, error) {
@@ -307,7 +289,11 @@ func (s Store) commit(before, next Config, writes ...credentialWrite) (Config, e
 		if w.secret == "" {
 			continue
 		}
-		if err := s.Secrets.Set(w.key, w.secret); err != nil {
+		set := s.Secrets.Set
+		if file, ok := s.Secrets.(*vault.FileSecrets); ok && !strings.HasPrefix(w.key, "oauth:") {
+			set = file.SetPassword
+		}
+		if err := set(w.key, w.secret); err != nil {
 			return rollback(err)
 		}
 		staged = append(staged, w.key)

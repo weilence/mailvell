@@ -81,6 +81,7 @@ func (a *app) installMenu() {
 }
 
 func (a *app) openMainWindow() {
+	a.prepareMainView()
 	w := a.newWindow(windowSpec{
 		title: "Mailvell", frameless: customTitleBar, stateKey: "mail",
 		width: 1280, height: 820, minWidth: 1080, minHeight: 700,

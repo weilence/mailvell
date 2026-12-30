@@ -36,7 +36,7 @@ func TestIncrementalSync(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatal(items, err)
 	}
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

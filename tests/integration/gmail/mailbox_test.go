@@ -16,7 +16,7 @@ import (
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mail/sync"
+	mailsync "github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/storage"
@@ -53,7 +53,7 @@ func mailbox(t *testing.T, handler http.HandlerFunc) (mc.Client, account.Account
 
 func openCache(t *testing.T, dir string) *storage.Cache {
 	t.Helper()
-	c, err := storage.OpenCurrent(dir)
+	c, err := storage.OpenCurrent(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

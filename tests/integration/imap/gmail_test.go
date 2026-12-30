@@ -9,9 +9,10 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mail/sync"
+	mailsync "github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -30,7 +31,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	off := 0
 	ac.OfflineDays = &off
 	dir := t.TempDir()
-	db, err := storage.Open(dir)
+	db, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestGmailIMAPAccountViews(t *testing.T) {
 	load("Out", 1)
 	worker.Stop()
 	db.Close()
-	db, err = storage.Open(dir)
+	db, err = storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +217,7 @@ func TestGmailIMAPSentOutsideRecentWindow(t *testing.T) {
 	if _, err = session.Folders(ctx); err != nil {
 		t.Fatal(err)
 	}
-	cache, err := storage.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

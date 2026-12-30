@@ -22,8 +22,9 @@ import (
 
 type app struct {
 	*view.State
-	sessions  *sessionStore
-	resumeKey key
+	switchMode bool
+	sessions   *sessionStore
+	resumeKey  key
 
 	directories      map[string][]mail.Folder
 	disk             *storage.Cache
@@ -177,6 +178,8 @@ func (a *app) actions() view.Actions {
 		CacheAvailable: func() bool {
 			return a.disk != nil
 		},
+		PlainStorage:               a.store.Keys.IsPlain(),
+		SwitchEncryption:           a.restartForMigration,
 		RefreshCacheUsage:          a.refreshCacheUsage,
 		QueueCacheSave:             a.queueCacheSave,
 		SaveSyncSettings:           a.saveSyncSettingsFromPanel,
@@ -318,8 +321,12 @@ func (a *app) postAcrossWindows(primary *ui.Context, fn func()) {
 	}
 }
 
-func (a *app) start() {
+// Set the loading state before the first frame so the empty folder hint stays hidden.
+func (a *app) prepareMainView() {
 	a.LocalFolderLoading.Set(a.disk != nil && a.Box.Peek().Account.ID != "" && !a.Restoring.Peek())
+}
+
+func (a *app) start() {
 	a.view()
 	c := ui.Current()
 	a.watchSession()

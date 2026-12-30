@@ -60,7 +60,7 @@ func (v *View) settingsCategories() {
 			})
 		})
 		ui.Dynamic(func() {
-			el := ui.Button("").Label("存储与缓存").Tooltip("每个邮箱的自动离线范围与正文缓存上限").Style(item).Disabled(v.state.Locked).OnClick(func() {
+			el := ui.Button("").Label("存储与缓存").Tooltip("本地数据加密、自动离线范围与正文缓存上限").Style(item).Disabled(v.state.Locked).OnClick(func() {
 				v.state.PrefsOpen.Set(false)
 				v.state.StorageOpen.Set(true)
 				v.state.SyncOpen.Set(false)
@@ -76,7 +76,7 @@ func (v *View) settingsCategories() {
 			el.Children(func() {
 				ui.Column().Style(grow, s.Gap(0)).Children(func() {
 					ui.Text("存储与缓存").Style(wide, s.MaxLines(1))
-					ui.Text("自动离线范围与正文缓存上限").Style(v.muted(), wide, s.MaxLines(1))
+					ui.Text("本地加密、离线范围与缓存上限").Style(v.muted(), wide, s.MaxLines(1))
 				})
 			})
 		})

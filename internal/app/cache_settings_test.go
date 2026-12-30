@@ -19,6 +19,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail/codec"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	view "github.com/weilence/mailvell/internal/ui"
 )
@@ -75,7 +76,7 @@ func cacheClick(t *testing.T, tt *ui.Tester, label string) {
 func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	dir := t.TempDir()
 	keys := testKeyring{}
-	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: keys}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: keys}
 	work := cacheTestAccount()
 	off := 0
 	personal := work
@@ -87,7 +88,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	initial, err := os.ReadFile(st.Path)
+	initial, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 		t.Fatalf("default cache fields serialized: %s", initial)
 	}
 
-	disk, err := storage.Open(filepath.Join(dir, "cache"))
+	disk, err := storage.Open(filepath.Join(dir, "cache"), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestCacheSettingsPagePersistsAndPreservesFields(t *testing.T) {
 	if loaded.Accounts[1].OfflineWindow() != 0 || loaded.Accounts[1].CacheLimit != 2<<30 || loaded.Accounts[1].Incoming != personal.Incoming {
 		t.Fatalf("other account changed: %+v", loaded.Accounts[1])
 	}
-	raw, err := os.ReadFile(st.Path)
+	raw, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,13 +264,13 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 		Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"},
 		Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user@example.org", Security: "TLS"},
 	}
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: fakeSecrets{}}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: fakeSecrets{}}
 	cfg := mc.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	disk, err := storage.Open(dir)
+	disk, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +351,7 @@ func TestCacheSettingsPrefetchWindowAndManualCache(t *testing.T) {
 
 func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	dir := t.TempDir()
-	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
 	work := cacheTestAccount()
 	personal := work
 	personal.ID, personal.Name, personal.Email = "personal", "个人邮箱", "personal@example.org"
@@ -359,7 +360,7 @@ func TestCacheSettingsLowerLimitEvictsAccountBodies(t *testing.T) {
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := storage.Open(filepath.Join(dir, "cache"))
+	disk, err := storage.Open(filepath.Join(dir, "cache"), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +511,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 		if err := os.MkdirAll(badPath, 0700); err != nil {
 			t.Fatal(err)
 		}
-		st := mc.Store{Path: badPath, Secrets: testKeyring{}}
+		st := mc.Store{Keys: testutil.Keys, Path: badPath, Secrets: testKeyring{}}
 		ac := cacheTestAccount()
 		cfg := mc.Config{Accounts: []account.Account{ac}}
 		a := newApp(st, cfg)
@@ -547,7 +548,7 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 
 	t.Run("unavailable cache still saves settings", func(t *testing.T) {
 		dir := t.TempDir()
-		st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
+		st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
 		ac := cacheTestAccount()
 		cfg := mc.Config{Accounts: []account.Account{ac}}
 		if err := st.Save(cfg); err != nil {
@@ -588,13 +589,13 @@ func TestCacheSettingsFailuresAndUnavailableCache(t *testing.T) {
 
 	t.Run("usage read and trim failures are reported", func(t *testing.T) {
 		dir := t.TempDir()
-		st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
+		st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: testKeyring{}}
 		ac := cacheTestAccount()
 		cfg := mc.Config{Accounts: []account.Account{ac}}
 		if err := st.Save(cfg); err != nil {
 			t.Fatal(err)
 		}
-		disk, err := storage.Open(filepath.Join(dir, "cache"))
+		disk, err := storage.Open(filepath.Join(dir, "cache"), testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -24,7 +24,7 @@ go run .
 
 Select **添加邮箱** (Add mailbox). Browser sign-in requires [OAuth configuration](docs/guide/oauth.md). See [Getting started](docs/guide/getting-started.md) for build and recovery steps.
 
-**Privacy.** Credentials use the system keyring. Cached mail and local drafts are unencrypted. [Back up local data](docs/guide/offline.md) before clearing it.
+**Privacy.** Local mail, drafts and settings are encrypted by default. The system keyring protects the master key and login credentials in encrypted mode. Plaintext mode runs without a keyring and stores credentials in `plain-v1/credentials.json`. Passwords can reference environment variables. Change encryption under **设置 → 存储与缓存**. Mailvell restarts and migrates the current profile. [Storage modes and backup](docs/guide/offline.md).
 
 ## Documentation
 

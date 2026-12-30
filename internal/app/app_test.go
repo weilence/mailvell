@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -371,7 +371,7 @@ func TestListDensityAndPreview(t *testing.T) {
 
 func TestPreferencesSettings(t *testing.T) {
 	dir := t.TempDir()
-	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json")}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json")}
 	ac := account.Account{ID: "a", Name: "主邮箱", Email: "main@example.org"}
 	cfg := mc.Config{Accounts: []account.Account{ac}}
 	a := newApp(st, cfg)
@@ -445,7 +445,7 @@ func TestPreferencesSettings(t *testing.T) {
 		t.Fatal("theme source mapping")
 	}
 	// Unknown stored values fall back to the defaults without losing widths.
-	if err := os.WriteFile(filepath.Join(dir, "layout.json"), []byte(`{"Sidebar":200,"List":320,"Density":"未知","Appearance":"紫","TextSize":"巨"}`), 0600); err != nil {
+	if err := st.Keys.WriteFile(filepath.Join(dir, "layout.json"), []byte(`{"Sidebar":200,"List":320,"Density":"未知","Appearance":"紫","TextSize":"巨"}`)); err != nil {
 		t.Fatal(err)
 	}
 	broken := newApp(st, cfg)

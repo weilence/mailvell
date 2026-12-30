@@ -8,7 +8,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail/operations"
-	"github.com/weilence/mailvell/internal/mail/sync"
+	mailsync "github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
 	"github.com/weilence/mailvell/internal/testutil"
@@ -32,7 +32,7 @@ func TestTwoAccountSync(t *testing.T) {
 		secrets[account.AccountSecret(id)] = "test"
 		cfg.Accounts = append(cfg.Accounts, account.Account{ID: id, Email: id + "@example.org", Incoming: endpoint(t, srv.Addr(), id, false)})
 	}
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

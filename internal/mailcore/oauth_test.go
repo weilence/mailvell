@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/textproto"
-	"os"
+
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,7 +24,7 @@ import (
 
 func TestOAuthMailboxStorage(t *testing.T) {
 	keys := testutil.Secrets{}
-	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "mail@example.org"
 	p, err := account.OAuthPreset(oauth.Google, email)
 	if err != nil {
@@ -35,7 +35,7 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(st.Path)
+	raw, err := st.Keys.ReadFile(st.Path)
 	if err != nil || strings.Contains(string(raw), "synthetic-refresh") {
 		t.Fatal("credential persisted outside keyring")
 	}
@@ -54,7 +54,7 @@ func TestOAuthMailboxStorage(t *testing.T) {
 	}
 	old := ac.Grant
 	ac.Grant.ID = NewID()
-	bad := Store{Path: t.TempDir(), Secrets: keys}
+	bad := Store{Keys: testutil.Keys, Path: t.TempDir(), Secrets: keys}
 	if _, err = bad.putAccount(cfg, ac, "", "", "replacement"); err == nil || len(keys) != 1 || keys[old.Key()] == "" {
 		t.Fatal("failed save affected existing credentials")
 	}
@@ -77,7 +77,7 @@ func TestOAuthMailboxStorage(t *testing.T) {
 
 func TestSwitchGoogleProtocols(t *testing.T) {
 	keys := testutil.Secrets{}
-	st := Store{Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: keys}
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "accounts.json"), Secrets: keys}
 	a := account.Account{Email: "test@example.org"}
 	cfg := Config{}
 	for _, mode := range []account.Protocol{account.Gmail, account.IMAP, account.Gmail} {
@@ -198,7 +198,7 @@ func TestXOAUTH2Wire(t *testing.T) {
 
 func TestOAuthUpgradeFromGmailPassword(t *testing.T) {
 	keys := testutil.Secrets{}
-	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	const email = "synthetic@gmail.com"
 	p, _ := account.LookupPreset(email)
 	cfg, err := st.PutAccount(Config{}, account.Account{Email: email, Incoming: p.Incoming, Outgoing: p.Outgoing}, "pw1", "pw2")

@@ -13,11 +13,12 @@ import (
 	acct "github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/testutil"
+	"github.com/weilence/mailvell/internal/vault"
 )
 
 func TestIndependentIdentities(t *testing.T) {
 	sec := testutil.Secrets{}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
 	account := acct.Account{Name: "163", Email: "me@example.org", Incoming: acct.Endpoint{Host: "imap.example.org", Port: "993", Username: "me@example.org", Security: "TLS"}}
 	account.Outgoing = acct.Endpoint{Host: "smtp.example.org", Port: "465", Username: account.Email, Security: "TLS"}
 	cfg, err := st.PutAccount(mailcore.Config{}, account, "imap-secret", "primary-secret")
@@ -40,7 +41,7 @@ func TestIndependentIdentities(t *testing.T) {
 	if len(loaded.Accounts) != 1 || len(loaded.Identities) != 1 || len(loaded.Senders(loaded.Accounts[0])) != 2 || loaded.Accounts[0].Outgoing.Host != "smtp.example.org" || loaded.Identities[0].Outgoing.Host != "relay.example.net" {
 		t.Fatalf("wrong config %+v", loaded)
 	}
-	raw, err := os.ReadFile(st.Path)
+	raw, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestIndependentIdentities(t *testing.T) {
 
 func TestMailboxRequiresBothProtocols(t *testing.T) {
 	sec := testutil.Secrets{}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
 	a := acct.Account{Email: "me@example.org", Incoming: acct.Endpoint{Host: "imap.example.org", Port: "993", Username: "imap-user", Security: "TLS"}}
 	if _, err := st.PutAccount(mailcore.Config{}, a, "in", "out"); err == nil || len(sec) > 0 {
 		t.Fatal("missing SMTP accepted")
@@ -98,7 +99,7 @@ func (s failSMTP) Set(k, v string) error {
 }
 func TestAddPreset(t *testing.T) {
 	sec := testutil.Secrets{}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
 	ctx := t.Context()
 	checks := 0
 	verify := func(_ context.Context, p acct.Preset, secret string) error {
@@ -143,7 +144,7 @@ func TestAddPreset(t *testing.T) {
 	if _, err := st.AddPreset(ctx, cfg, "TEST@163.COM", "", "synthetic", verify); err == nil || checks != before {
 		t.Fatal("duplicate login")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := st.Keys.ReadFile(path)
 	if err != nil || strings.Contains(string(raw), "synthetic") {
 		t.Fatal("invalid credential storage", err)
 	}
@@ -151,7 +152,7 @@ func TestAddPreset(t *testing.T) {
 
 func TestCredentialRollback(t *testing.T) {
 	sec := testutil.Secrets{}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "existing"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "existing"), Secrets: sec}
 	st.Path = filepath.Dir(st.Path)
 	ep := acct.Endpoint{Host: "localhost", Port: "993", Username: "user", Security: "TLS"}
 	cfg, err := st.PutAccount(mailcore.Config{}, acct.Account{Email: "me@example.org", Incoming: ep, Outgoing: ep}, "in", "password")
@@ -168,7 +169,7 @@ func TestCredentialRollback(t *testing.T) {
 func TestRotate(t *testing.T) {
 	sec := testutil.Secrets{}
 	dir := t.TempDir()
-	st := mailcore.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: sec}
 	ep := acct.Endpoint{Host: "localhost", Port: "993", Username: "user", Security: "TLS"}
 	cfg, err := st.PutAccount(mailcore.Config{}, acct.Account{Email: "me@example.org", Incoming: ep, Outgoing: ep}, "old", "smtp")
 	if err != nil {
@@ -183,5 +184,44 @@ func TestRotate(t *testing.T) {
 	next, err := st.PutAccount(cfg, ac, "new", "")
 	if err != nil || next.Accounts[0].ID != ac.ID || len(sec) != 2 || sec[acct.AccountSecret(next.Accounts[0].IMAPCredential)] != "new" {
 		t.Fatal("rotation failed", err)
+	}
+}
+
+func TestPlainPresetEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	st := mailcore.Store{Keys: vault.Plain(), Secrets: vault.NewFileSecrets(dir), Path: filepath.Join(dir, "mailboxes.json")}
+	const name = "MAILVELL_SECRET_WORK_PASSWORD"
+	t.Setenv(name, "synthetic-value")
+	verified := false
+	add := func() (mailcore.Config, error) {
+		return st.AddPreset(t.Context(), mailcore.Config{}, "sample@163.com", "", "env:"+name, func(_ context.Context, _ acct.Preset, secret string) error {
+			verified = true
+			if secret != "synthetic-value" {
+				t.Fatal("wrong verification input")
+			}
+			return nil
+		})
+	}
+	cfg, err := add()
+	if err != nil || !verified {
+		t.Fatal("verification", err)
+	}
+	for _, file := range []string{st.Path, filepath.Join(dir, vault.CredentialsFile)} {
+		raw, e := os.ReadFile(file)
+		if e != nil || bytes.Contains(raw, []byte("synthetic-value")) {
+			t.Fatal("plaintext value leaked", e)
+		}
+	}
+	ac := cfg.Accounts[0]
+	t.Setenv(name, "changed")
+	for _, key := range []string{ac.SecretKey(), ac.DefaultSender().SecretKey()} {
+		if v, e := vault.NewFileSecrets(dir).Get(key); e != nil || v != "changed" {
+			t.Fatal("reference lost", e)
+		}
+	}
+	t.Setenv(name, "")
+	verified = false
+	if _, err = add(); err == nil || verified {
+		t.Fatal("missing environment must stop before verification")
 	}
 }

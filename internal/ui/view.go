@@ -117,6 +117,7 @@ func (v *View) Root() {
 		if CustomTitleBar {
 			v.windowBar()
 		}
+		v.loginWarning()
 		ui.Show(func() bool { return len(v.state.Config.Get().Accounts) > 0 }, v.inbox, v.welcome)
 	})
 }
@@ -215,4 +216,10 @@ func (v *View) inbox() {
 			v.actions.SelectionChanged(delivered, prev)
 		}
 	})
+}
+
+func (v *View) loginWarning() {
+	if v.actions.PlainStorage {
+		ui.Text("明文模式 · 邮件和登录凭证保存在本机，能读取文件的程序可访问邮箱。").Style(wide, s.Padding(8), s.TextColor(s.Palette.Danger))
+	}
 }

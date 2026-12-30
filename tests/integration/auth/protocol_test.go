@@ -9,11 +9,12 @@ import (
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	cache, err := storage.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestGoogleProtocolCacheRoundTrip(t *testing.T) {
 
 func TestSwitchRequiresEmptyMailboxQueue(t *testing.T) {
 	ctx := t.Context()
-	cache, err := storage.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

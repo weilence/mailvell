@@ -9,6 +9,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
 
@@ -23,7 +24,7 @@ func TestCopyOriginalMIME(t *testing.T) {
 			selected = mail.Summary{UID: 2, Validity: 3, Subject: "Re: Original", Parent: "root", MessageID: "reply", Seen: true, Cached: true}
 			items = []mail.Summary{selected, item}
 		}
-		disk, err := storage.Open(t.TempDir())
+		disk, err := storage.Open(t.TempDir(), testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}

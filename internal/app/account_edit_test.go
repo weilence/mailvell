@@ -14,6 +14,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestQuickSetupDuplicate(t *testing.T) {
@@ -86,7 +87,7 @@ func (s *concurrentKeyring) count() int {
 
 func TestManualAccountThenExtraIdentity(t *testing.T) {
 	keys := &concurrentKeyring{keys: testKeyring{}}
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	a := newApp(st, mc.Config{})
 	h := installTestWindows(t, a)
 	defer a.stopSync()
@@ -226,7 +227,7 @@ func TestManualAccountThenExtraIdentity(t *testing.T) {
 
 func TestSettingsAccountContext(t *testing.T) {
 	keys := testKeyring{}
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	newAccount := func(id, name, email string) account.Account {
 		return account.Account{ID: id, Name: name, Email: email,
 			Incoming: account.Endpoint{Host: "imap." + id + ".example", Port: "993", Username: email, Security: "TLS"},
@@ -403,7 +404,7 @@ func TestSettingsAccountContext(t *testing.T) {
 func TestOAuthAccountEditor(t *testing.T) {
 	t.Setenv("MAILVELL_GOOGLE_CLIENT_ID", "")
 	t.Setenv("MAILVELL_MICROSOFT_CLIENT_ID", "")
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: testKeyring{}}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: testKeyring{}}
 	a := newApp(st, mc.Config{})
 	defer a.stopSync()
 	h := installTestWindows(t, a)
@@ -473,7 +474,7 @@ func TestGoogleProtocolSwitchWithPendingWork(t *testing.T) {
 			if kind == "memory archive" {
 				a.delivery.RecordArchiveFailure("", ac, ac.DefaultSender(), []byte("synthetic"))
 			} else {
-				disk, err := storage.Open(t.TempDir())
+				disk, err := storage.Open(t.TempDir(), testutil.Keys)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -596,12 +597,12 @@ func TestDeleteAccount(t *testing.T) {
 	cfg.Accounts = append(cfg.Accounts, other)
 	cfg.ImageSenders = []mc.ImageSender{{AccountID: ac.ID, Address: "sender@example.org"}}
 	keys := testKeyring{ac.SecretKey(): "in", ac.DefaultSender().SecretKey(): "out", alias.SecretKey(): "alias", other.Grant.Key(): "oauth"}
-	store := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	store := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	if err := store.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
 	a := newApp(store, cfg)
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

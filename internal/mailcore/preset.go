@@ -13,6 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/protocol"
 	imapadapter "github.com/weilence/mailvell/internal/protocol/imap"
+	"github.com/weilence/mailvell/internal/vault"
 )
 
 // LOGIN can succeed even when the provider denies mailbox access.
@@ -72,7 +73,15 @@ func (s Store) AddPreset(ctx context.Context, cfg Config, address, name, secret 
 			return cfg, errors.New("此邮箱已添加，请在账号管理中编辑邮箱或添加发件身份")
 		}
 	}
-	if err := verify(ctx, p, secret); err != nil {
+	password := secret
+	if file, ok := s.Secrets.(*vault.FileSecrets); ok {
+		var err error
+		password, err = file.ResolvePassword(secret)
+		if err != nil {
+			return cfg, err
+		}
+	}
+	if err := verify(ctx, p, password); err != nil {
 		return cfg, err
 	}
 	if err := ctx.Err(); err != nil {

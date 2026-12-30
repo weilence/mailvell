@@ -14,7 +14,7 @@ import (
 
 func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 	secrets := testutil.Secrets{}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
 	ac := account.Account{ID: "a", Name: "主邮箱", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}, Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"}}
 	id := account.Identity{ID: "alias", AccountID: "a", Email: "alias@example.org", Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "alias", Security: "TLS"}}
 	cfg := mailcore.Config{Accounts: []account.Account{ac}, Identities: []account.Identity{id}}
@@ -48,7 +48,7 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 		got.SelectedFolderSeconds != 45 || got.DraftDebounceMilliseconds != 250 {
 		t.Fatalf("unset fields did not use defaults: %+v", got)
 	}
-	raw, err := os.ReadFile(st.Path)
+	raw, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 		t.Fatalf("default-valued overrides were persisted: %+v %v", next.Sync, err)
 	}
 	// A hand-edited or legacy file with missing Sync section still loads safely.
-	if err := os.WriteFile(st.Path, []byte(`{"Accounts":[{"ID":"a"}]}`), 0600); err != nil {
+	if err := os.WriteFile(st.Path, st.Keys.Seal(filepath.Base(st.Path), []byte(`{"Accounts":[{"ID":"a"}]}`)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	legacy, err := st.Load()
@@ -114,7 +114,7 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 	if got := legacy.EffectiveSync(); got != mailcore.DefaultSyncSettings() {
 		t.Fatalf("legacy config defaults: %+v", got)
 	}
-	if err := os.WriteFile(st.Path, []byte(`{"Sync":{"SelectedFolderSeconds":-2,"BackoffBaseSeconds":700,"BackoffMaxSeconds":600}}`), 0600); err != nil {
+	if err := os.WriteFile(st.Path, st.Keys.Seal(filepath.Base(st.Path), []byte(`{"Sync":{"SelectedFolderSeconds":-2,"BackoffBaseSeconds":700,"BackoffMaxSeconds":600}}`)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	corrupt, err := st.Load()
@@ -128,7 +128,7 @@ func TestStorePutSyncSettingsPreservesAccountsAndCredentials(t *testing.T) {
 
 func TestConcurrentAccountAndSyncSettingsSavesPreserveBoth(t *testing.T) {
 	secrets := testutil.Secrets{}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
 	ac := account.Account{ID: "a", Name: "旧名称", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}, Outgoing: account.Endpoint{Host: "smtp.example.org", Port: "465", Username: "user", Security: "TLS"}}
 	cfg := mailcore.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {

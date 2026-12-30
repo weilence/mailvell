@@ -8,6 +8,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestLoadImagesSurvivesRestart(t *testing.T) {
@@ -15,7 +16,7 @@ func TestLoadImagesSurvivesRestart(t *testing.T) {
 	ac := cacheTestAccount()
 	item := mail.Summary{UID: 1, Validity: 3, Subject: "Pictures", From: "sender@example.org", Seen: true, Cached: true}
 	for _, restart := range []bool{false, true} {
-		disk, err := storage.OpenCurrent(dir)
+		disk, err := storage.OpenCurrent(dir, testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -23,7 +23,7 @@ func (unchangedGraphSession) Sync(context.Context, string, protocol.SyncState, u
 
 func TestGraphUnchangedFinishesCheck(t *testing.T) {
 	ac := account.Account{ID: "graph", Grant: oauth.Grant{ID: "grant", Protocol: account.Graph, Provider: oauth.Outlook}}
-	db, err := storage.Open(t.TempDir())
+	db, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

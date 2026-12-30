@@ -6,6 +6,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
@@ -39,7 +40,7 @@ func TestSyncFillsMissingThreadReferences(t *testing.T) {
 	page.Items[0].Headers = mail.MessageHeaders{}
 	page.Items[0].Parent = ""
 	page.Items[0].MessageID = ""
-	cache, err := storage.Open(t.TempDir())
+	cache, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

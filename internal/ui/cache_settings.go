@@ -23,6 +23,7 @@ func (v *View) cacheUsageText(ac account.Account, p *CachePanel) string {
 
 func (v *View) cacheSettings() {
 	ui.Text("存储与缓存").Style(v.heading())
+	v.encryptionSettings()
 	ui.Text("每个邮箱单独设置自动离线范围和正文缓存上限，修改后立即保存。关闭自动离线后不会在后台预取正文，打开邮件时仍会按需缓存。").Style(v.muted(), wide)
 	if v.actions.CacheAvailable != nil && !v.actions.CacheAvailable() {
 		ui.Text("本地缓存不可用：用量不可读，正文不会缓存；下方设置仍可保存。").Style(s.TextColor(s.Palette.Danger), wide)
@@ -74,4 +75,22 @@ func (v *View) cacheSettingsAccount(ac account.Account) {
 			v.actions.QueueCacheSave(ac.ID)
 		}
 	})
+}
+
+func (v *View) encryptionSettings() {
+	if v.actions.SwitchEncryption == nil {
+		return
+	}
+	status, action := "本地数据已加密", "关闭加密"
+	explain := "邮件、草稿、附件、邮箱密码、授权码和 OAuth 刷新令牌将以明文保存在本机。能读取文件的程序可能获得邮箱访问权限。"
+	if v.actions.PlainStorage {
+		status, action = "本地数据未加密", "开启加密"
+		explain = "将加密本地邮件和配置，登录凭证转入系统钥匙串。环境变量会解析为当前值，不再保留引用。请先解锁钥匙串。"
+	}
+	confirm := ui.NewSignal(false)
+	ui.Row().Style(wide, s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Text(status).Style(grow, s.FontWeight(s.Bold))
+		ui.Button(action).Disabled(v.state.Locked).OnClick(func() { confirm.Set(true) })
+	})
+	ui.AlertDialog(confirm, action+"并重启？", explain+"确认后将立即退出并自动重启迁移。请预留一份数据副本的空间，迁移期间请勿关机。", ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认并重启", Destructive: !v.actions.PlainStorage, OnClick: v.actions.SwitchEncryption})
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail/drafts"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func draftTestConfig() (mc.Config, acct.Account, acct.Identity) {
@@ -33,7 +34,7 @@ func draftTestConfig() (mc.Config, acct.Account, acct.Identity) {
 
 func openDraftTestApp(t *testing.T, dir string, cfg mc.Config) (*app, *storage.Cache) {
 	t.Helper()
-	disk, err := storage.Open(dir)
+	disk, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +485,7 @@ func TestDraftSaveInFlightEditAndSendDeleteRace(t *testing.T) {
 func TestReplyDraftRestoresStandalone(t *testing.T) {
 	dir := t.TempDir()
 	a1, tt1, h, _, _, _ := inlineReplyFixture(t)
-	disk1, err := storage.Open(dir)
+	disk1, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +533,7 @@ func TestReplyDraftRestoresStandalone(t *testing.T) {
 
 	cfg := *a1.Config.Peek()
 	a2 := newApp(mc.Store{Secrets: fakeSecrets{}}, cfg)
-	disk2, err := storage.Open(dir)
+	disk2, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,7 +618,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("deleted sender requires a new choice", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := storage.Open(dir)
+		seedDisk, err := storage.Open(dir, testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -679,7 +680,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("modified sender requires a new choice", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := storage.Open(dir)
+		seedDisk, err := storage.Open(dir, testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -724,7 +725,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("deleted account can reselect another account", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := storage.Open(dir)
+		seedDisk, err := storage.Open(dir, testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -790,7 +791,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("modified account requires a new choice", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := storage.Open(dir)
+		seedDisk, err := storage.Open(dir, testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -835,7 +836,7 @@ func TestDraftRecoveryWithMissingOrChangedIdentity(t *testing.T) {
 	t.Run("deleted account with no accounts left", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1, ac, alias := draftTestConfig()
-		seedDisk, err := storage.Open(dir)
+		seedDisk, err := storage.Open(dir, testutil.Keys)
 		if err != nil {
 			t.Fatal(err)
 		}

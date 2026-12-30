@@ -60,11 +60,11 @@ func TestLegacyAccountConfigUsesCacheDefaults(t *testing.T) {
 		t.Fatalf("legacy fixture has cache fields: %s", data)
 	}
 	path := filepath.Join(t.TempDir(), "mailboxes.json")
-	if err = os.WriteFile(path, data, 0600); err != nil {
+	if err = os.WriteFile(path, testutil.Keys.Seal(filepath.Base(path), data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	sec := &countingSecrets{Secrets: testutil.Secrets{}}
-	st := mailcore.Store{Path: path, Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: path, Secrets: sec}
 	cfg, err := st.Load()
 	if err != nil || len(cfg.Accounts) != 1 {
 		t.Fatalf("load legacy config: %v %+v", err, cfg)
@@ -100,7 +100,7 @@ func TestLegacyAccountConfigUsesCacheDefaults(t *testing.T) {
 
 func TestPutAccountCacheSettingsPreserveCredentials(t *testing.T) {
 	sec := &countingSecrets{Secrets: testutil.Secrets{}}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
 	cfg, err := st.PutAccount(mailcore.Config{}, testAccount(), "imap-code", "smtp-code")
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestPutAccountCacheSettingsPreserveCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(st.Path)
+	raw, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +164,12 @@ func TestPutAccountCacheSettingsPreserveCredentials(t *testing.T) {
 
 func TestPutAccountRejectsInvalidCacheSettings(t *testing.T) {
 	sec := &countingSecrets{Secrets: testutil.Secrets{}}
-	st := mailcore.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
+	st := mailcore.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: sec}
 	cfg, err := st.PutAccount(mailcore.Config{}, testAccount(), "imap-code", "smtp-code")
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(st.Path)
+	before, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPutAccountRejectsInvalidCacheSettings(t *testing.T) {
 			t.Fatalf("cache limit %d accepted", limit)
 		}
 	}
-	after, err := os.ReadFile(st.Path)
+	after, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/oauthmock"
+	"github.com/weilence/mailvell/internal/vault"
 	"golang.org/x/oauth2"
 )
 
@@ -79,7 +82,11 @@ func TestBrowserFlow(t *testing.T) {
 
 func TestGrantRefresh(t *testing.T) {
 	g := Grant{Provider: Outlook, ID: "test"}
-	secrets := testutil.Secrets{g.Key(): "original"}
+	dir := t.TempDir()
+	secrets := vault.NewFileSecrets(dir)
+	if err := secrets.Set(g.Key(), "original"); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -111,7 +118,12 @@ func TestGrantRefresh(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if calls.Load() != 1 || secrets[g.Key()] != "rotated" {
+	raw, err := os.ReadFile(filepath.Join(dir, vault.CredentialsFile))
+	if err != nil || strings.Contains(string(raw), "access") {
+		t.Fatal("unexpected access token persistence", err)
+	}
+	secrets = vault.NewFileSecrets(dir)
+	if got, e := secrets.Get(g.Key()); e != nil || calls.Load() != 1 || got != "rotated" {
 		t.Fatal("expected one refresh and persisted rotation")
 	}
 	restarted := New(secrets)

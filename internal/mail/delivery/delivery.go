@@ -104,6 +104,12 @@ func (s *Service) RestorePending(ctx context.Context, cfg mc.Config) error {
 	if err != nil {
 		return err
 	}
+	s.RestoreItems(items)
+	return nil
+}
+
+// RestoreItems installs the startup snapshot without reading disk on the UI thread.
+func (s *Service) RestoreItems(items []storage.Pending) {
 	s.pendingMu.Lock()
 	for _, p := range items {
 		s.pending = append(s.pending, &PendingArchive{
@@ -111,7 +117,6 @@ func (s *Service) RestorePending(ctx context.Context, cfg mc.Config) error {
 		})
 	}
 	s.pendingMu.Unlock()
-	return nil
 }
 
 func (s *Service) pushPending(p *PendingArchive) {

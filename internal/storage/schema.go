@@ -5,14 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
 
-	_ "modernc.org/sqlite"
+	"github.com/ncruces/go-sqlite3"
+	"github.com/ncruces/go-sqlite3/driver"
+	_ "github.com/ncruces/go-sqlite3/vfs/adiantum"
+	"github.com/weilence/mailvell/internal/vault"
 )
 
 type Cache struct {
+	keys    *vault.Keys
 	decoded decodedLRU
 	db      *sql.DB
 	root    string
@@ -26,38 +31,76 @@ func DefaultDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "Mailvell"), nil
+	return filepath.Join(d, "Mailvell", vault.Directory), nil
 }
 
 var errSchema = errors.New("unsupported cache schema")
 
 // OpenCurrent keeps incompatible caches (including unsaved sent copies and
 // local drafts) separate from this build's index and message files.
-func OpenCurrent(dir string) (*Cache, error) {
+func OpenCurrent(dir string, keys *vault.Keys) (*Cache, error) {
 	separate := filepath.Join(dir, "cache-v6")
 	if _, err := os.Stat(filepath.Join(separate, "mail.db")); err == nil {
-		return Open(separate)
+		return Open(separate, keys)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	c, err := Open(dir)
+	c, err := Open(dir, keys)
 	if errors.Is(err, errSchema) {
-		return Open(separate)
+		return Open(separate, keys)
 	}
 	return c, err
 }
 
-func Open(dir string) (*Cache, error) {
+func fileURI(path string) string {
+	return "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+}
+
+func setDBKey(conn *sqlite3.Conn, keys *vault.Keys) error {
+	if !keys.IsPlain() {
+		if err := conn.Exec("PRAGMA hexkey='" + keys.DatabaseKey() + "'"); err != nil {
+			return vault.ErrLocked
+		}
+	}
+	return nil
+}
+
+func openDatabase(dir string, keys *vault.Keys) (*sql.DB, error) {
+	if keys == nil {
+		return nil, vault.ErrLocked
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dir, "mail.db")+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
+	path, err := filepath.Abs(filepath.Join(dir, "mail.db"))
+	if err != nil {
+		return nil, err
+	}
+	uri := fileURI(path) + "?_txlock=deferred"
+	if !keys.IsPlain() {
+		uri += "&vfs=adiantum"
+	}
+	db, err := driver.Open(uri, func(conn *sqlite3.Conn) error {
+		// Apply on every physical connection. Keep the key out of URIs and errors.
+		if err := setDBKey(conn, keys); err != nil {
+			return err
+		}
+		return conn.Exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY")
+	})
 	if err != nil {
 		return nil, err
 	}
 	// Serialize short metadata operations. No connection is held while
 	// waiting for IMAP or compressing a message.
 	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func Open(dir string, keys *vault.Keys) (*Cache, error) {
+	db, err := openDatabase(dir, keys)
+	if err != nil {
+		return nil, err
+	}
 	if err = initSchema(db); err == nil {
 		// Grants belong to a message, never to the shared MIME object.
 		_, err = db.Exec(`
@@ -116,7 +159,7 @@ func Open(dir string) (*Cache, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Cache{db: db, root: dir, limits: map[string]int64{}}, nil
+	return &Cache{keys: keys, db: db, root: dir, limits: map[string]int64{}}, nil
 }
 func (c *Cache) Close() error { return c.db.Close() }
 

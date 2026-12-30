@@ -9,11 +9,12 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
 func TestLayoutRestart(t *testing.T) {
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
 	cfg := mc.Config{Accounts: []account.Account{{ID: "work", Name: "工作", Email: "work@example.org"}, {ID: "home", Email: "home@example.org"}}}
 	a := newApp(st, cfg)
 	a.directories["home"] = []mail.Folder{{Name: "Personal", Selectable: true}}

@@ -143,7 +143,7 @@ func (m *Manager) Access(ctx context.Context, g Grant) (string, error) {
 	}
 	refresh, err := m.secrets.Get(g.Key())
 	if err != nil || refresh == "" {
-		return "", errors.New("无法读取邮箱授权，请检查钥匙串或重新授权")
+		return "", errors.New("无法读取邮箱授权，请检查凭证存储或重新授权")
 	}
 	t, err := c.TokenSource(tokenContext(ctx), &oauth2.Token{RefreshToken: refresh}).Token()
 	if err != nil {
@@ -158,7 +158,7 @@ func (m *Manager) Access(ctx context.Context, g Grant) (string, error) {
 	}
 	if t.RefreshToken != "" && t.RefreshToken != refresh {
 		if err = m.secrets.Set(g.Key(), t.RefreshToken); err != nil {
-			return "", errors.New("更新钥匙串失败，请重新授权")
+			return "", errors.New("无法保存新的刷新令牌，请检查凭证存储并重新授权")
 		}
 	}
 	s.access, s.expires = t.AccessToken, t.Expiry
@@ -178,7 +178,7 @@ func (m *Manager) acquire(ctx context.Context, g Grant) (*slot, error) {
 func (s *slot) release() { <-s.busy }
 
 // Install waits for any earlier refresh to finish before replacing its
-// keyring entry. Only publish the new access token after a successful save.
+// stored credential. Only publish the new access token after a successful save.
 func (m *Manager) Install(ctx context.Context, old, next Grant, token *oauth2.Token, save func(string) error) error {
 	var previous *slot
 	if old.ID != "" {

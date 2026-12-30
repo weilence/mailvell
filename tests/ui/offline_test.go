@@ -14,6 +14,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
@@ -554,7 +555,7 @@ func TestQueueUIDValidityConflictThroughView(t *testing.T) {
 	}
 	actual := serverItems[0]
 	dir := t.TempDir()
-	seed, err := storage.Open(dir)
+	seed, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

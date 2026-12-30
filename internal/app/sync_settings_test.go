@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"net"
 	"net/http/httptest"
-	"os"
+
+	"github.com/weilence/mailvell/internal/testutil"
+
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,7 +25,7 @@ import (
 
 func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
 	ac := account.Account{ID: "local", Name: "本机邮箱", Email: "user@example.org"}
 	cfg := mc.Config{Accounts: []account.Account{ac}}
 	if err := st.Save(cfg); err != nil {
@@ -149,7 +151,7 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	if got := loaded.EffectiveSync(); got != effective {
 		t.Fatalf("omitted fields did not use defaults: %+v", got)
 	}
-	raw, err := os.ReadFile(st.Path)
+	raw, err := st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +180,7 @@ func TestSyncSettingsUIValidationPersistenceAndRestore(t *testing.T) {
 	if got := loaded.EffectiveSync(); got != defaults {
 		t.Fatalf("restored config effective defaults: %+v", got)
 	}
-	raw, err = os.ReadFile(st.Path)
+	raw, err = st.Keys.ReadFile(st.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,12 +235,12 @@ func TestSyncSettingsRuntimeApplyWithoutReconnect(t *testing.T) {
 		SelectedFolderSeconds: 1800, OtherFolderSeconds: 1800, FolderListSeconds: 1800,
 	}
 	dir := t.TempDir()
-	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: fakeSecrets{}}
 	cfg := mc.Config{Accounts: []account.Account{ac}, Sync: &initial}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

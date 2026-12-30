@@ -3,6 +3,13 @@ package integration_test
 import (
 	"encoding/base64"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
@@ -10,13 +17,8 @@ import (
 	"github.com/weilence/mailvell/internal/protocol"
 	"github.com/weilence/mailvell/internal/protocol/graph"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"golang.org/x/oauth2"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
 )
 
 type graphTransport func(*http.Request) (*http.Response, error)
@@ -26,7 +28,7 @@ func (f graphTransport) RoundTrip(r *http.Request) (*http.Response, error) { ret
 func TestGraphMailbox(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	db, err := storage.Open(dir)
+	db, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,7 @@ func TestGraphMailbox(t *testing.T) {
 		t.Fatal("incomplete round pruned previous view", e)
 	}
 	db.Close()
-	db, err = storage.Open(dir)
+	db, err = storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

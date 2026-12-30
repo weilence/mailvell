@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -81,7 +82,7 @@ func (c *Cache) putBody(ctx context.Context, a account.Account, folder string, s
 	if err != nil {
 		return err
 	}
-	data := enc.EncodeAll(raw, nil)
+	data := c.keys.Seal("message/"+hash, enc.EncodeAll(raw, nil))
 	enc.Close()
 	c.files.Lock()
 	defer c.files.Unlock()
@@ -205,7 +206,7 @@ func (c *Cache) loadObject(ctx context.Context, hash string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := readObject(path)
+	raw, err := c.readObjectLimit(path, hash, mail.MaxMessageSize)
 	if err != nil || digest(raw) != hash {
 		if err == nil {
 			err = errors.New("cached message checksum mismatch")
@@ -221,14 +222,27 @@ func (c *Cache) loadObject(ctx context.Context, hash string) ([]byte, error) {
 	return raw, nil
 }
 
-func readObject(path string) ([]byte, error) { return readObjectLimit(path, mail.MaxMessageSize) }
-func readObjectLimit(path string, limit int) ([]byte, error) {
+func (c *Cache) readObjectLimit(path, hash string, limit int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	dec, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(32<<20))
+	// Bound the ciphertext before allocating for authentication. Leave
+	// headroom for Zstandard framing, incompressible input and the AEAD.
+	maxSize := int64(limit + (1 << 20))
+	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxSize {
+		return nil, errors.New("oversize encrypted message")
+	}
+	compressed, err := c.keys.Open("message/"+hash, data)
+	if err != nil {
+		return nil, err
+	}
+	dec, err := zstd.NewReader(bytes.NewReader(compressed), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(32<<20))
 	if err != nil {
 		return nil, err
 	}

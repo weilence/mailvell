@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
+	"github.com/weilence/mailvell/internal/vault"
 )
 
 // Persist only navigation identifiers. The account's endpoint is represented
@@ -26,6 +26,7 @@ type sessionState struct {
 }
 
 type sessionStore struct {
+	keys    *vault.Keys
 	path    string
 	updates chan sessionState
 	done    chan struct{}
@@ -33,11 +34,16 @@ type sessionStore struct {
 
 func (a *app) prepareSession() {
 	path := filepath.Join(filepath.Dir(a.store.Path), "session.json")
-	a.sessions = &sessionStore{path: path, updates: make(chan sessionState, 1), done: make(chan struct{})}
+	data, _ := a.store.Keys.ReadFile(path)
+	a.startSession(data)
+}
+func (a *app) startSession(data []byte) {
+	path := filepath.Join(filepath.Dir(a.store.Path), "session.json")
+	a.sessions = &sessionStore{keys: a.store.Keys, path: path, updates: make(chan sessionState, 1), done: make(chan struct{})}
 	go a.sessions.run()
-	data, err := os.ReadFile(path)
+
 	var saved sessionState
-	if err != nil || json.Unmarshal(data, &saved) != nil {
+	if json.Unmarshal(data, &saved) != nil {
 		return
 	}
 	scopes := map[string]bool{}
@@ -192,7 +198,7 @@ func (s *sessionStore) run() {
 	var tick <-chan time.Time
 	flush := func() {
 		if pending.Sidebar != nil {
-			if err := writeSession(s.path, pending); err != nil {
+			if err := writeSession(s.keys, s.path, pending); err != nil {
 				log.Print("could not save reading session")
 			}
 			pending = sessionState{}
@@ -224,28 +230,10 @@ func (s *sessionStore) run() {
 
 func (s *sessionStore) close() { close(s.updates); <-s.done }
 
-func writeSession(path string, s sessionState) error {
+func writeSession(keys *vault.Keys, path string, s sessionState) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".session-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return keys.WriteFile(path, data)
 }

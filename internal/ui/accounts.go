@@ -26,6 +26,9 @@ func setupHint(address string) string {
 
 func (v *View) accounts() {
 	ui.Column().Style(wide, grow, s.Padding(20, 24), s.Gap(16)).Children(func() {
+		if v.actions.PlainStorage {
+			ui.Text("明文模式 · 密码和授权码可填 env:MAILVELL_SECRET_WORK，文件只保存变量名。直接输入的密码和 OAuth 刷新令牌将明文保存。").Style(wide, v.muted())
+		}
 		ui.Row().Style(wide, grow, s.Gap(16), s.MinHeight(0)).Children(func() {
 			v.accountsList()
 			ui.Column().Style(grow, s.Height(s.Fill), s.Padding(24), s.Gap(14), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {

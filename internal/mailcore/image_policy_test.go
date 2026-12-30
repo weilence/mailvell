@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"github.com/weilence/mailvell/internal/account"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func TestRemoteImageSenderPolicy(t *testing.T) {
-	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
 	cfg := Config{Accounts: []account.Account{{ID: "one"}, {ID: "two"}}}
 	if cfg.AllowsRemoteImages("one", "Alice <alice@example.org>") {
 		t.Fatal("remote images should be blocked by default")
@@ -35,7 +36,7 @@ func TestRemoteImageSenderPolicy(t *testing.T) {
 }
 
 func TestImageProxyPersistence(t *testing.T) {
-	st := Store{Path: filepath.Join(t.TempDir(), "mailboxes.json")}
+	st := Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json")}
 	cfg := Config{Accounts: []account.Account{{ID: "one"}}}
 	if cfg.EffectiveImageProxy().Mode != ImageProxySystem {
 		t.Fatal("default should be system")

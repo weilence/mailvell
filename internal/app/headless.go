@@ -43,6 +43,7 @@ func NewHeadless(o HeadlessOptions) *Headless {
 		a.client.IDs = a.disk
 		a.restoreFolders()
 	}
+	a.prepareMainView()
 	return &Headless{a}
 }
 

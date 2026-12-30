@@ -16,6 +16,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 )
 
 func rawPlainMessage(subject, body string) []byte {
@@ -72,7 +73,7 @@ func TestSearchThroughViewOffline(t *testing.T) {
 	ac := account.Account{ID: "local", Name: "Local", Email: "user@example.org",
 		Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	folders := searchFolders()
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +283,7 @@ func TestSearchAsyncOrderingAndFallbackStates(t *testing.T) {
 	ctx := t.Context()
 	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "127.0.0.1", Port: "1", Username: "user", Security: "TLS"}}
 	folders := searchFolders()
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +430,7 @@ func TestSearchResultMutationsOffline(t *testing.T) {
 	ctx := t.Context()
 	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "127.0.0.1", Port: "1", Username: "user", Security: "TLS"}}
 	folders := searchFolders()
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +669,7 @@ func TestSearchUncachedBodyUsesOnDemandRead(t *testing.T) {
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
 	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: host, Port: port, Username: "user", Security: "TLS"}}
 	folders := searchFolders()
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -761,7 +762,7 @@ func TestSearchFallbackWithoutCache(t *testing.T) {
 func TestSearchTruncationNotice(t *testing.T) {
 	ac := account.Account{ID: "local", Email: "user@example.org", Incoming: account.Endpoint{Host: "imap.example.org", Port: "993", Username: "user", Security: "TLS"}}
 	folders := []mail.Folder{{Name: "INBOX", Selectable: true}}
-	disk, err := storage.Open(t.TempDir())
+	disk, err := storage.Open(t.TempDir(), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

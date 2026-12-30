@@ -5,7 +5,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net/http/httptest"
+
+	"github.com/weilence/mailvell/internal/vault"
 )
+
+// Keys lets temporary stores reopen within a test process without a system keyring.
+var Keys = vault.Ephemeral()
 
 // Secrets is a per-test keyring. Populate it before starting background readers.
 type Secrets map[string]string

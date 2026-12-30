@@ -9,6 +9,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 	"github.com/weilence/mailvell/internal/testutil/uitest"
 )
@@ -120,7 +121,7 @@ func TestThreadChildRevealsANewerBody(t *testing.T) {
 
 func TestCachedThreadGroupsOffline(t *testing.T) {
 	dir := t.TempDir()
-	cache, err := storage.Open(dir)
+	cache, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}

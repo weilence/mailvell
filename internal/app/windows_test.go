@@ -13,6 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	mc "github.com/weilence/mailvell/internal/mailcore"
+	"github.com/weilence/mailvell/internal/testutil"
 	view "github.com/weilence/mailvell/internal/ui"
 )
 
@@ -221,7 +222,7 @@ func TestSettingsMenuOpensSeparateWindows(t *testing.T) {
 
 func TestInlineAccountDraftValidationAndFirstRun(t *testing.T) {
 	keys := testKeyring{}
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: keys}
 	a := newApp(st, mc.Config{})
 	h := installTestWindows(t, a)
 	tt := ui.NewTester(a.view, 1100, 720)
@@ -298,7 +299,7 @@ func TestInlineAccountDraftValidationAndFirstRun(t *testing.T) {
 func TestInlineAccountEditKeepsMainContextAndDoesNotDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	keys := testKeyring{}
-	st := mc.Store{Path: filepath.Join(dir, "mailboxes.json"), Secrets: keys}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(dir, "mailboxes.json"), Secrets: keys}
 	off := 30
 	ac := account.Account{ID: "work", Name: "工作邮箱", Email: "work@example.org",
 		Incoming:    account.Endpoint{Host: "imap.work.example", Port: "993", Username: "work@example.org", Security: "TLS"},
@@ -464,7 +465,7 @@ func TestComposeForcedCloseProcessesLateResultOnce(t *testing.T) {
 func TestInlineAccountSaveCompletesAfterOwnerAndMainCloseWithComposeOpen(t *testing.T) {
 	cfg, ac, _ := draftTestConfig()
 	secrets := &blockingSecrets{release: make(chan struct{}), started: make(chan struct{})}
-	st := mc.Store{Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
+	st := mc.Store{Keys: testutil.Keys, Path: filepath.Join(t.TempDir(), "mailboxes.json"), Secrets: secrets}
 	if err := st.Save(cfg); err != nil {
 		t.Fatal(err)
 	}

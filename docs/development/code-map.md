@@ -11,16 +11,17 @@
 | account | 账户、身份、服务器预设与凭证引用规则 | account/oauth |
 | mail | 邮件与目录模型、本地邮件键、邮件头和 Gmail 视图规则 | 无 |
 | mail/codec | MIME 构建、解析、地址显示与正文预览 | account、mail |
-| app | 应用装配、窗口生命周期、异步结果与用户操作 | account、account/oauth、mail、mail/codec、mail/delivery、mail/drafts、mail/html、mail/operations、mail/sync、mailcore、protocol、storage、ui、ui/composer |
+| app | 应用装配、存储启动与迁移、窗口生命周期、异步结果与用户操作 | account、account/oauth、mail、mail/codec、mail/delivery、mail/drafts、mail/html、mail/operations、mail/sync、mailcore、protocol、storage、ui、ui/composer、vault |
 | ui | 原生控件、阅读器、视图状态和交互 | account、account/oauth、mail、mail/codec、mail/html、mailcore、storage、ui/composer |
 | ui/composer | 单个写信窗口的表单状态、输入控件和操作回调 | mail |
 | mail/drafts | 草稿串行保存与删除 | account、mailcore、storage |
 | mail/sync | 账户调度、目录同步和预取 | account、mail、mailcore、protocol、storage |
 | mail/operations | 离线标记、移动和标签操作的重放、失败与重试 | account、mail、mailcore、protocol、storage |
 | mail/delivery | 邮件提交、已发送副本归档与重试 | account、mail、mailcore、storage |
-| storage | SQLite 索引、正文对象与待办持久化 | account、mail、mail/codec、mailcore、protocol |
+| vault | 本地密钥初始化、派生、文件存储模式与明文凭证 | 无 |
+| storage | SQLite 索引、正文对象与待办持久化 | account、mail、mail/codec、mailcore、protocol、vault |
 | mail/html | 邮件 HTML 清理和渲染 | mailcore |
-| mailcore | 配置写入与凭证事务、后端选择与收发路由 | account、account/oauth、mail、mail/codec、protocol、protocol/gmail、protocol/imap、protocol/smtp |
+| mailcore | 配置写入与凭证事务、后端选择与收发路由 | account、account/oauth、mail、mail/codec、protocol、protocol/gmail、protocol/imap、protocol/smtp、vault |
 | protocol | 会话与可选能力契约、连接依赖、协议错误 | account、account/oauth、mail |
 | protocol/imap | IMAP 会话、Gmail 扩展、同步和归档 | account、mail、mail/codec、protocol |
 | protocol/smtp | SMTP 登录与提交 | account、mail、mail/codec、protocol |

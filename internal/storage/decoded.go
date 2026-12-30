@@ -149,7 +149,7 @@ func (c *Cache) WarmMessage(ctx context.Context, a account.Account, folder strin
 	if err != nil || ctx.Err() != nil {
 		return
 	}
-	raw, err := readObjectLimit(path, maxDecodedEntry)
+	raw, err := c.readObjectLimit(path, k.hash, maxDecodedEntry)
 	if err != nil || ctx.Err() != nil || digest(raw) != k.hash {
 		return
 	}

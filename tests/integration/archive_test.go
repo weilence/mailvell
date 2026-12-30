@@ -12,12 +12,13 @@ import (
 	"github.com/weilence/mailvell/internal/mail/delivery"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	"github.com/weilence/mailvell/internal/storage"
+	"github.com/weilence/mailvell/internal/testutil"
 	"github.com/weilence/mailvell/internal/testutil/imapmock"
 )
 
 func withDelivery(t *testing.T, dir string, client mc.Client, run func(*storage.Cache, *delivery.Service)) {
 	t.Helper()
-	disk, err := storage.Open(dir)
+	disk, err := storage.Open(dir, testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,7 @@ func withDelivery(t *testing.T, dir string, client mc.Client, run func(*storage.
 
 func TestPendingArchiveStackAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	disk, err := storage.Open(filepath.Join(dir, "cache"))
+	disk, err := storage.Open(filepath.Join(dir, "cache"), testutil.Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
