@@ -1,10 +1,7 @@
 package ui
 
 import (
-	"regexp"
 	"strings"
-
-	"github.com/weilence/mailvell/internal/mail/html"
 )
 
 type plainBlock struct {
@@ -53,54 +50,5 @@ func plainBlocks(body string) []plainBlock {
 			return append(blocks, plainBlock{depth, buf.String()})
 		}
 		body = rest
-	}
-}
-
-var plainURL = regexp.MustCompile(`(?i)\b(?:https?://|www\.)[^\s\p{Z}\p{C}<>"'“”‘’，。！？、；：（）【】《》]+`)
-
-func trimPlainURL(raw string) string {
-	extraParen := strings.Count(raw, ")") - strings.Count(raw, "(")
-	extraBracket := strings.Count(raw, "]") - strings.Count(raw, "[")
-	return strings.TrimRightFunc(raw, func(r rune) bool {
-		switch r {
-		case ')':
-			extraParen--
-			return extraParen >= 0
-		case ']':
-			extraBracket--
-			return extraBracket >= 0
-		}
-		return strings.ContainsRune(".,;:!?}", r)
-	})
-}
-
-func splitPlainRuns(text string, budget *int, emit func(string, string)) {
-	start := 0
-	for _, span := range plainURL.FindAllStringIndex(text, *budget) {
-		i := span[0]
-		if i > 0 && strings.ContainsRune("@/", rune(text[i-1])) {
-			continue
-		}
-		label := trimPlainURL(text[i:span[1]])
-		if len(label) < 5 || len(label) > 8192 {
-			continue
-		}
-		target := label
-		if strings.EqualFold(label[:4], "www.") {
-			target = "https://" + label
-		}
-		dest, ok := mailhtml.WebURL(target)
-		if !ok {
-			continue
-		}
-		if start < i {
-			emit(text[start:i], "")
-		}
-		emit(label, dest)
-		*budget--
-		start = i + len(label)
-	}
-	if start < len(text) || text == "" {
-		emit(text[start:], "")
 	}
 }

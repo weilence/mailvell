@@ -3,6 +3,7 @@ package mailhtml
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"html"
 	"image"
 	"image/png"
@@ -144,5 +145,28 @@ func TestStageAuthorizedImages(t *testing.T) {
 				t.Fatal("incorrect image staging", attr, allow)
 			}
 		}
+	}
+}
+
+func TestRenderVisibleWebAddresses(t *testing.T) {
+	raw := `<style>p{color:red}/* www.example.org */</style>
+<p style="color:navy">查看（example.org/docs?a=1&amp;b=2）。<a href="//go.example.org/path"><b>https://label.example.org</b></a></p>
+<pre>www.example.org</pre><a href="javascript:alert(1)">www.invalid.org</a>
+<p>user@example.org file:///example.org/report.txt report.pdf</p>`
+	d, err := Render(raw, nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://example.org/docs?a=1&b=2", "https://go.example.org/path", "https://www.example.org"}
+	if len(d.Links) != len(want) || strings.Count(d.HTML, "href=") != len(want) {
+		t.Fatal(d.Links, d.HTML)
+	}
+	for i, target := range want {
+		if d.Links[fmt.Sprintf("https://mailvell-preview.invalid/link/%d", i)] != target {
+			t.Fatal(d.Links)
+		}
+	}
+	if !strings.Contains(d.HTML, `>example.org/docs?a=1&amp;b=2</a>）。`) || !strings.Contains(d.HTML, "<b>https://label.example.org</b>") {
+		t.Fatal(d.HTML)
 	}
 }

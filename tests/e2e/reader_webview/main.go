@@ -265,6 +265,12 @@ func run() {
 				}
 				expected := fmt.Sprintf(`["rgb(12, 34, 56)","7px","rgb(24, 24, 27)",3,%d,%d,true,true,true,"https://mailvell-preview.invalid/link/0#card"]`, width, width)
 				check(got == expected, "DOM", i, got, err)
+				target, err := eval(`document.querySelector("a").target`)
+				expectedTarget := ""
+				if runtime.GOOS == "darwin" {
+					expectedTarget = "_top"
+				}
+				check(err == nil && target == expectedTarget, "unexpected link target", target, err)
 				time.Sleep(300 * time.Millisecond)
 				if i == 0 {
 					layout()

@@ -8,6 +8,8 @@ After a restart, folders that were empty at the last sync still appear empty. Ma
 
 Check the offline count at the bottom of the list. A cached subject or search result does not guarantee that the body is available. Search covers the current folder and returns up to 200 local matches. Only an explicit Gmail search sends your query to Google (up to 100 results).
 
+Select a web link in a plain text or HTML message to open it in your default browser. Mailvell also recognizes addresses such as `www.example.org` and `example.org/docs` and uses HTTPS for them. Right-click a link to copy its address.
+
 ## Attached messages
 
 Select **邮件附件** to expand or collapse a message. Mailvell previews one level and blocks remote images inside the preview. Choose **另存为 .eml** to keep the original message with all its attachments.

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"maps"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +29,9 @@ var readerSource string
 //go:embed reader/darkmode.js
 var readerColors string
 
-var readerJS = "(" + readerSource + ")(" + readerColors + ")"
+const nativeFrameLinks = runtime.GOOS == "darwin"
+
+var readerJS = "(" + readerSource + ")(" + readerColors + "," + strconv.FormatBool(nativeFrameLinks) + ")"
 
 // Snapshots contain immutable references. Only the wire types below are
 // serialized. In particular, raw MIME and attachment bytes never cross.
@@ -158,7 +161,7 @@ func renderContent(item readerItem, dark bool) (*wireBody, []string) {
 	budget := 512
 	for _, block := range plainBlocks(m.Body) {
 		b := wireBlock{Depth: block.depth}
-		splitPlainRuns(block.text, &budget, func(text, url string) {
+		mailhtml.SplitLinks(block.text, &budget, func(text, url string) {
 			run := wireRun{Text: text}
 			if url != "" {
 				links = append(links, url)
@@ -285,7 +288,7 @@ func queueReaderUpdate(updates chan readerSnapshot, next readerSnapshot) {
 
 func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot) {
 	host := ui.Current()
-	c.openURL = host.OpenURL
+	c.openURL = browserOpener(host)
 	life, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(func() { cancel(); web.Destroy() })
 	page := web.Page()
@@ -321,8 +324,13 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 		}
 	}))
 	ui.OnCleanup(page.OnWillNavigate(func(e *mygo.NavigateEvent) {
-		if e.UserInitiated || !(mailhtml.PreviewNavigation(e.URL, readerHTML) || e.URL == "about:srcdoc") {
-			e.PreventDefault()
+		id, index, ok := readerNavigation(e)
+		if nativeFrameLinks && ok {
+			host.Post(func() {
+				if life.Err() == nil && active.Peek() {
+					c.dispatch(id, "link", index)
+				}
+			})
 		}
 	}))
 	reportFailure := func() {
@@ -424,16 +432,34 @@ func (c *conversation) mount(web *mygo.WebView, fail func()) func(readerSnapshot
 	return send
 }
 
-// Link indices are local to a message. Resolve only current placeholders.
-func (c *conversation) readerLink(raw string) string {
+// Cancel synchronously, before the WebView can leave the reader. Only a
+// user gesture on a local placeholder can request an external browser.
+func readerNavigation(e *mygo.NavigateEvent) (int, int, bool) {
+	if !e.UserInitiated && (mailhtml.PreviewNavigation(e.URL, readerHTML) || e.URL == "about:srcdoc") {
+		return 0, 0, false
+	}
+	e.PreventDefault()
+	if !e.UserInitiated {
+		return 0, 0, false
+	}
+	return readerLinkID(e.URL)
+}
+
+func readerLinkID(raw string) (int, int, bool) {
 	ref, ok := strings.CutPrefix(raw, "https://mailvell-preview.invalid/link/")
 	if !ok {
-		return ""
+		return 0, 0, false
 	}
 	index, card, ok := strings.Cut(ref, "#")
 	id, idErr := strconv.Atoi(card)
 	n, indexErr := strconv.Atoi(index)
-	if !ok || idErr != nil || indexErr != nil || n < 0 || n >= len(c.links[id]) {
+	return id, n, ok && idErr == nil && indexErr == nil && id > 0 && n >= 0 && strconv.Itoa(id) == card && strconv.Itoa(n) == index
+}
+
+// Link indices are local to a message. Resolve only current placeholders.
+func (c *conversation) readerLink(raw string) string {
+	id, n, ok := readerLinkID(raw)
+	if !ok || n >= len(c.links[id]) {
 		return ""
 	}
 	return c.links[id][n]
@@ -477,4 +503,18 @@ func (c *conversation) readerMenu(host *ui.Context, e *mygo.ContextMenuEvent) {
 		return
 	}
 	e.Menu = mygo.NewMenu(items)
+}
+
+func browserOpener(host *ui.Context) func(string) {
+	return func(raw string) {
+		target, ok := mailhtml.WebURL(raw)
+		if !ok {
+			return
+		}
+		host.OpenURLThen(target, func(err error) {
+			if err != nil {
+				host.AddToast(ui.Toast{Title: "无法打开浏览器，请检查默认浏览器设置或右键复制链接地址"})
+			}
+		})
+	}
 }

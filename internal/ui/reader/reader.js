@@ -1,4 +1,4 @@
-(adaptColors) => {
+(adaptColors, nativeFrameLinks) => {
   "use strict";
   const host = document.getElementById("conversation");
   if (!host) return false;
@@ -156,13 +156,30 @@
     reading = {frame, el, top:el.getBoundingClientRect().top};
   }, {passive:true});
 
+  function bindLink(card, link, localIndex, native = false) {
+    const index = localIndex + (card.offset || 0);
+    link.setAttribute("href","https://mailvell-preview.invalid/link/"+index+"#"+card.id);
+    // WebKit suppresses click handlers inside script-disabled frames.
+    // The host cancels the top-level request and resolves the placeholder.
+    if (native) {
+      link.target = "_top";
+      return;
+    }
+    link.addEventListener("click", e => {
+      e.preventDefault();
+      if (e.isTrusted) send(card.id,"link",index);
+    });
+  }
+
   function frameBody(card, source, previousHeight) {
     const frame = node("iframe", card.nested ? "nested" : "main");
     frame.title = "邮件正文";
     if (previousHeight) frame.style.height = previousHeight + "px";
     // Same-origin access is for the parent observer only. Never add
     // allow-scripts. No sender node or stylesheet enters the outer document.
-    frame.setAttribute("sandbox", "allow-same-origin");
+    frame.setAttribute("sandbox", nativeFrameLinks
+      ? "allow-same-origin allow-top-navigation-by-user-activation"
+      : "allow-same-origin");
     frame.referrerPolicy = "no-referrer";
     frame.srcdoc = source;
     const slot = node("div");
@@ -245,22 +262,13 @@
       for (const event of ["wheel","pointerdown","touchstart","keydown"]) {
         doc.addEventListener(event, release, {capture:true, passive:true});
       }
-      doc.addEventListener("pointerdown", () => send(card.id,"select"), true);
-      // Identify the message in native context menu requests.
-      for (const link of doc.querySelectorAll("a[href],area[href]")) {
-        if (card.offset) {
-          const match = /^\/link\/(\d+)$/.exec(link.pathname);
-          if (match) link.pathname = "/link/"+(card.offset+Number(match[1]));
-        }
-        link.hash = String(card.id);
-      }
-      doc.addEventListener("click", e => {
-        const a = e.target.closest("a,area");
-        if (!a) return;
-        e.preventDefault();
-        const match = /^https:\/\/mailvell-preview\.invalid\/link\/(\d+)#\d+$/.exec(a.getAttribute("href"));
-        if (match && e.isTrusted) send(card.id,"link",Number(match[1]));
+      doc.addEventListener("pointerdown", e => {
+        if (!e.target.closest("a[href],area[href]")) send(card.id,"select");
       }, true);
+      for (const link of doc.querySelectorAll("a[href],area[href]")) {
+        const match = /^https:\/\/mailvell-preview\.invalid\/link\/(\d+)$/.exec(link.getAttribute("href"));
+        if (match) bindLink(card,link,Number(match[1]),nativeFrameLinks);
+      }
       measure();
 
       // Keep remote requests out of the initial srcdoc navigation. Give the
@@ -328,10 +336,8 @@
       }
       for (const run of block.Runs || []) {
         if (!run.Link) { line.append(run.Text); continue; }
-        const index = run.Link-1+(card.offset || 0);
         const link = node("a",null,run.Text);
-        link.href = "https://mailvell-preview.invalid/link/"+index+"#"+card.id;
-        link.onclick = e => { e.preventDefault(); send(card.id,"link",index); };
+        bindLink(card,link,run.Link-1);
         line.append(link);
       }
     }

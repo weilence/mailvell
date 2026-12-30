@@ -446,6 +446,10 @@ func (c *conversation) command(text string) {
 	if err != nil || e != nil || n < 0 {
 		return
 	}
+	c.dispatch(id, fields[2], n)
+}
+
+func (c *conversation) dispatch(id int, action string, n int) {
 	v := c.view
 	if v.state.Locked.Peek() || v.state.Chosen.Peek() != c.selected {
 		return
@@ -455,15 +459,15 @@ func (c *conversation) command(text string) {
 			continue
 		}
 		k, m := card.row.Key, card.message
-		if fields[2] == "position" {
+		if action == "position" {
 			if n <= 10000000 {
 				c.resume = nil
 				v.state.BodyPosition.Set(Position{Key: k, Offset: float32(n)})
 			}
 			return
 		}
-		if fields[2] == "toggle" || fields[2] == "select" {
-			if fields[2] == "toggle" && len(c.cards) > 1 {
+		if action == "toggle" || action == "select" {
+			if action == "toggle" && len(c.cards) > 1 {
 				card.open = !card.open
 			}
 			if card.open && k != c.selected {
@@ -471,7 +475,7 @@ func (c *conversation) command(text string) {
 				v.state.Chosen.Set(k)
 				return
 			}
-			if fields[2] == "toggle" {
+			if action == "toggle" {
 				c.publish()
 			}
 			return
@@ -479,14 +483,14 @@ func (c *conversation) command(text string) {
 		if !card.open {
 			return
 		}
-		if fields[2] == "viewed" {
+		if action == "viewed" {
 			if n == c.focus && len(c.cards) > 1 && k != c.selected && m != nil && !card.row.Seen && !card.readReported && v.actions.ThreadSeen != nil {
 				card.readReported = true
 				v.actions.ThreadSeen(k)
 			}
 			return
 		}
-		if fields[2] == "retry" && m == nil {
+		if action == "retry" && m == nil {
 			card.failed = false
 			if k == c.selected && v.actions.Read != nil {
 				v.actions.Read(k)
@@ -497,7 +501,7 @@ func (c *conversation) command(text string) {
 		if m == nil {
 			return
 		}
-		switch fields[2] {
+		switch action {
 		case "plain":
 			card.plain = true
 			c.publish()

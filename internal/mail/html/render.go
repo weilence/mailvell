@@ -141,8 +141,13 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		return cssCID.ReplaceAllStringFunc(raw, func(match string) string { return "url(" + cid(cssCID.FindStringSubmatch(match)[1]) + ")" })
 	}
 	var head *html.Node
-	var clean func(*html.Node)
-	clean = func(n *html.Node) {
+	budget := 512
+	var clean func(*html.Node, bool)
+	clean = func(n *html.Node, linkify bool) {
+		if linkify && n.Type == html.TextNode {
+			d.linkText(n, &budget)
+			return
+		}
 		if n.Type == html.ElementNode {
 			if n.Namespace != "" {
 				n.Parent.RemoveChild(n)
@@ -153,9 +158,14 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			case "script", "iframe", "frame", "frameset", "object", "embed", "applet", "portal", "fencedframe", "form", "input", "button", "select", "textarea", "link", "base", "meta", "template", "noscript", "audio", "video", "track":
 				n.Parent.RemoveChild(n)
 				return
+			case "body":
+				linkify = true
+			case "a", "code", "title", "xmp", "plaintext", "noembed", "noframes":
+				linkify = false
 			case "head":
 				head = n
 			case "style":
+				linkify = false
 				if n.FirstChild != nil {
 					n.FirstChild.Data = css(n.FirstChild.Data)
 				}
@@ -182,12 +192,11 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 				case "style":
 					a.Val = css(a.Val)
 				case "href":
-					dest, ok := WebURL(a.Val)
+					dest, ok := linkTarget(a.Val)
 					if !ok || (tag != "a" && tag != "area") {
 						continue
 					}
-					a.Val = fmt.Sprintf("https://mailvell-preview.invalid/link/%d", len(d.Links))
-					d.Links[a.Val] = dest
+					a.Val = d.addLink(dest)
 				case "srcset":
 					if tag != "img" && tag != "source" {
 						continue
@@ -231,11 +240,11 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		}
 		for child := n.FirstChild; child != nil; {
 			next := child.NextSibling
-			clean(child)
+			clean(child, linkify)
 			child = next
 		}
 	}
-	clean(root)
+	clean(root, false)
 	if head == nil {
 		return Document{}, errors.New("missing HTML head")
 	}
@@ -275,4 +284,10 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	}
 	d.HTML = b.String()
 	return d, nil
+}
+
+func (d *Document) addLink(dest string) string {
+	ref := fmt.Sprintf("https://mailvell-preview.invalid/link/%d", len(d.Links))
+	d.Links[ref] = dest
+	return ref
 }

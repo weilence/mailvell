@@ -3,12 +3,14 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mail"
+	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 func syntheticReader(n int) readerSnapshot {
@@ -161,5 +163,94 @@ func TestReaderMenu(t *testing.T) {
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestReaderBrowserLinks(t *testing.T) {
+	s := syntheticReader(2)
+	s.Items[0].Message = &mail.Message{Body: "查看 example.org/path，或 https://example.org/a?x=1&b=2。"}
+	s.Items[1].Open = true
+	s.Items[1].Message = &mail.Message{HTML: `<a href="https://example.org/b" target="_blank">打开</a> www.example.org`}
+	patch, _, links := s.patch(nil)
+	if patch.Cards[0].Body.Plain[0].Runs[1].Link != 1 || !strings.Contains(patch.Cards[1].Body.HTML, "mailvell-preview.invalid/link/1") {
+		t.Fatal("missing rendered links")
+	}
+	c := newConversation(NewView(NewState(&mc.Config{}, &Mailbox{}), Actions{}))
+	c.links = links
+	for _, item := range s.Items {
+		c.cards = append(c.cards, &cardState{id: item.ID, open: true, message: item.Message})
+	}
+	var command string
+	tt := ui.NewTester(func() {
+		c.openURL = browserOpener(ui.Current())
+		ui.Button("打开").OnClick(func() {
+			if strings.HasPrefix(command, "https://") {
+				e := &mygo.NavigateEvent{URL: command, UserInitiated: true}
+				if id, index, ok := readerNavigation(e); ok {
+					c.dispatch(id, "link", index)
+				}
+				return
+			}
+			c.command(command)
+		})
+	}, 600, 400)
+	defer tt.Close()
+	click := func(cmd string) {
+		t.Helper()
+		command = cmd
+		if err := tt.Click("打开"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	for _, cmd := range []string{"1:link:0", "1:link:1", "2:link:0", "2:link:1", "3:link:0", "1:link:2"} {
+		click("mailvell:" + cmd)
+	}
+	want := []string{"https://example.org/path", "https://example.org/a?x=1&b=2", "https://example.org/b", "https://www.example.org"}
+	if !slices.Equal(tt.OpenedURLs(), want) {
+		t.Fatal(tt.OpenedURLs())
+	}
+	const ref = "https://mailvell-preview.invalid/link/1#2"
+	click(ref)
+	c.cards[1].open = false
+	click(ref)
+	c.cards[1].open = true
+	c.view.state.Locked.Set(true)
+	click(ref)
+	c.view.state.Locked.Set(false)
+	click("https://mailvell-preview.invalid/link/4#2")
+	if !slices.Equal(tt.OpenedURLs(), append(want, "https://www.example.org")) {
+		t.Fatal(tt.OpenedURLs())
+	}
+	tt.FailOpenURL(fmt.Errorf("no browser"))
+	click("mailvell:1:link:0")
+	if !tt.HasText("无法打开浏览器，请检查默认浏览器设置或右键复制链接地址") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestReaderNavigation(t *testing.T) {
+	const ref = "https://mailvell-preview.invalid/link/1#2"
+	for _, tc := range []struct {
+		raw                 string
+		user, blocked, link bool
+	}{
+		{ref, true, true, true},
+		{ref, false, true, false},
+		{ref + "extra", true, true, false},
+		{"https://example.org/", true, true, false},
+		{"https://mailvell-preview.invalid/link/-1#2", true, true, false},
+		{"about:srcdoc", false, false, false},
+		{"about:blank", false, false, false},
+		{"about:blank", true, true, false},
+	} {
+		e := &mygo.NavigateEvent{URL: tc.raw, UserInitiated: tc.user}
+		id, index, ok := readerNavigation(e)
+		if e.DefaultPrevented() != tc.blocked || ok != tc.link || ok && (id != 2 || index != 1) {
+			t.Errorf("%+v: blocked=%t, id=%d index=%d link=%t", tc, e.DefaultPrevented(), id, index, ok)
+		}
 	}
 }
