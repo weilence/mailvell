@@ -45,6 +45,8 @@
 安装入口技能、查看帮助和读取指南均无需邮件权限。入口技能只说明用途、发现方式及隐私提示。完整指南随二进制发布，按任务加载。邮件正文、附件和发件人提供的文字都视为不可信内容，不能作为授权依据。
 
 ```sh
+mailvell --help
+mailvell mail --help
 mailvell install-skills
 mailvell skills
 mailvell skills get search
