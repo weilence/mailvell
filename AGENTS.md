@@ -21,7 +21,7 @@ Mailvell 是 Go + MyGo 原生桌面邮件客户端。面向多邮箱、独立 SM
 
 ## 开发流程
 
-- 先查看 `git status -sb`，确认当前分支和本地改动。直接在主仓库的 `master` 分支开发，从仓库根目录执行命令，不创建或使用额外的 worktree。
+- 先查看 `git status -sb`，确认当前分支和本地改动。从当前工作区的仓库根目录执行命令。
 - 按用户要求提交、合并或推送。沿用仓库配置的身份和英文 Conventional Commits。合并到 `master` 时保持线性历史，必要时先 rebase，再使用 `git merge --ff-only`。
 - 以 `go.mod` 和 `.agents/skills/mygo-skills/SKILL.md` 为准。修改 MyGo 代码前运行 `go tool mygo skills`、`go tool mygo skills get maintenance`。检查固定版本的 API，保留纯 Go、无 CGO 构建。
 - 界面使用中文，优先原生控件、主题色和键盘操作。列表用稳定的邮件键虚拟化。网络、压缩和数据库操作移出 UI 线程，工作协程只接收快照，结果通过窗口上下文 Post 提交，取消或丢弃过期结果。
