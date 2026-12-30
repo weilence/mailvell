@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,6 +44,25 @@ func TestImageAddressPolicy(t *testing.T) {
 	}
 	if _, err := dialImage(t.Context(), "localhost:80", ""); err == nil {
 		t.Fatal("accepted local DNS result")
+	}
+}
+
+func TestImageTargetsMixedDNS(t *testing.T) {
+	ips := []netip.Addr{
+		netip.MustParseAddr("fd00::1"),
+		netip.MustParseAddr("198.18.0.1"),
+		netip.MustParseAddr("::ffff:127.0.0.1"),
+		netip.MustParseAddr("2001:db8::1"),
+		netip.MustParseAddr("10.0.0.1"),
+	}
+	if got := imageTargets(ips, "443"); !slices.Equal(got, []string{"198.18.0.1:443", "[2001:db8::1]:443"}) {
+		t.Fatalf("unexpected connection targets: %v", got)
+	}
+	if got := imageTargets([]netip.Addr{ips[0], ips[2], ips[4]}, "443"); len(got) != 0 {
+		t.Fatalf("accepted local targets: %v", got)
+	}
+	if _, err := dialImage(t.Context(), "[fd00::1]:443", ""); err != errBlocked {
+		t.Fatalf("private-only result: %v", err)
 	}
 }
 

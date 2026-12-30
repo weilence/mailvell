@@ -16,7 +16,7 @@ Select **邮件附件** to expand or collapse a message. Mailvell previews one l
 
 ## Remote images and proxies
 
-Smart mode already permits ordinary images, so there is no **加载图片** button. If downloads fail, select **重试加载** to retry only failed images. All platforms allow common Fake-IP addresses such as `198.18.0.0/15` and shared addresses in `100.64.0.0/10`. Internal services using these ranges may receive requests. The VPN controls the final destination. IPv6 mappings in `fc00::/7` remain blocked.
+Smart mode already permits ordinary images, so there is no **加载图片** button. If downloads fail, select **重试加载** to retry only failed images. All platforms allow common Fake-IP addresses such as `198.18.0.0/15` and shared addresses in `100.64.0.0/10`. Internal services using these ranges may receive requests. The VPN controls the final destination. If a domain resolves to both an allowed IPv4 address and a local IPv6 address in `fc00::/7`, Mailvell skips the blocked IPv6 address and uses IPv4.
 
 Remote images are blocked by default. Permission can apply to one message or one sender in this account. Removing or replacing the body clears message permission. Loading images may reveal your IP address and reading time. Mailvell downloads permitted images locally and blocks loopback, link-local and standard private address ranges.
 

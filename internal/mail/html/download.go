@@ -58,17 +58,23 @@ func dialImage(ctx context.Context, address, proxy string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(ips) == 0 {
+	targets := imageTargets(ips, port)
+	if len(targets) == 0 {
 		return nil, errBlocked
 	}
+	return dialImageTargets(ctx, proxy, targets)
+}
+
+// A tunnel can return a usable IPv4 mapping alongside a private IPv6
+// address. Only pass vetted numeric targets to the dialer, including retries.
+func imageTargets(ips []netip.Addr, port string) []string {
 	var targets []string
 	for _, ip := range ips {
-		if !allowedImageIP(ip) {
-			return nil, errBlocked
+		if allowedImageIP(ip) {
+			targets = append(targets, net.JoinHostPort(ip.Unmap().String(), port))
 		}
-		targets = append(targets, net.JoinHostPort(ip.Unmap().String(), port))
 	}
-	return dialImageTargets(ctx, proxy, targets)
+	return targets
 }
 
 func dialImageTargets(ctx context.Context, proxy string, targets []string) (net.Conn, error) {
