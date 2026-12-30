@@ -22,6 +22,7 @@ type cssProperty struct {
 }
 
 type cssImage struct {
+	kind       resourceKind
 	start, end int
 	url        string
 }
@@ -43,7 +44,7 @@ func withinStyleBudget(input *parse.Input) bool {
 
 func parseStyle(raw string, inline bool) mailStyle {
 	var style mailStyle
-	if len(raw) > maxDocument || !inline && !strings.Contains(raw, "(") {
+	if len(raw) > maxDocument || !inline && !strings.ContainsAny(raw, "(@") {
 		return style
 	}
 	input := parse.NewInputString(raw)
@@ -56,6 +57,7 @@ func parseStyle(raw string, inline bool) mailStyle {
 	}
 	p := css.NewParser(input, inline)
 	depth := 0
+	fontDepth := 0
 	for {
 		start := p.Offset()
 		kind, _, name := p.Next()
@@ -64,12 +66,22 @@ func parseStyle(raw string, inline bool) mailStyle {
 			if !p.HasParseError() || p.Offset() <= start {
 				return style
 			}
+		case css.AtRuleGrammar:
+			if !inline && depth == 0 && strings.EqualFold(cssUnescape(string(name)), "@import") {
+				style.scanImages(raw[start:p.Offset()], start, styleKind)
+			}
 		case css.BeginAtRuleGrammar, css.BeginRulesetGrammar:
 			depth++
+			if !inline && strings.EqualFold(string(name), "@font-face") {
+				fontDepth = depth
+			}
 			if depth > maxStyleDepth {
 				return style
 			}
 		case css.EndAtRuleGrammar, css.EndRulesetGrammar:
+			if fontDepth == depth {
+				fontDepth = 0
+			}
 			depth--
 		case css.DeclarationGrammar, css.CustomPropertyGrammar:
 			if inline && depth != 0 {
@@ -77,6 +89,10 @@ func parseStyle(raw string, inline bool) mailStyle {
 			}
 			key := strings.ToLower(cssUnescape(string(name)))
 			switch key {
+			case "src":
+				if fontDepth > 0 && depth == fontDepth {
+					style.scanImages(raw[start:p.Offset()], start, fontKind)
+				}
 			case "width", "height", "opacity", "display", "visibility":
 				if inline {
 					style.record(key, p.Values())
@@ -84,10 +100,10 @@ func parseStyle(raw string, inline bool) mailStyle {
 			case "background", "background-image", "border-image", "border-image-source",
 				"list-style", "list-style-image", "content", "mask", "mask-image",
 				"-webkit-mask", "-webkit-mask-image", "cursor", "shape-outside":
-				style.scanImages(raw[start:p.Offset()], start)
+				style.scanImages(raw[start:p.Offset()], start, imageKind)
 			default:
 				if kind == css.CustomPropertyGrammar {
-					style.scanImages(raw[start:p.Offset()], start)
+					style.scanImages(raw[start:p.Offset()], start, imageKind)
 				}
 			}
 		}
@@ -123,8 +139,8 @@ func (s *mailStyle) record(key string, tokens []css.Token) {
 
 // Only a string at the beginning of an image-set option is a URL.
 // Strings inside type(), content, comments or selectors stay untouched.
-func (s *mailStyle) scanImages(decl string, offset int) {
-	if !strings.Contains(decl, "(") {
+func (s *mailStyle) scanImages(decl string, offset int, kindRef resourceKind) {
+	if kindRef != styleKind && !strings.Contains(decl, "(") {
 		return
 	}
 	input := parse.NewInputString(decl)
@@ -187,7 +203,7 @@ func (s *mailStyle) scanImages(decl string, offset int) {
 				_, value, _ = strings.Cut(string(data[:len(data)-1]), "(")
 			}
 		case css.StringToken:
-			if candidate {
+			if candidate || kindRef == styleKind {
 				value = string(data)
 			}
 		}
@@ -200,10 +216,11 @@ func (s *mailStyle) scanImages(decl string, offset int) {
 			value = value[1 : len(value)-1]
 		}
 		value = cssUnescape(value)
-		if len(value) >= 4 && strings.EqualFold(value[:4], "cid:") {
-			s.images = append(s.images, cssImage{offset + start, offset + end, value})
-		} else if u, ok := WebURL(value); ok {
-			s.images = append(s.images, cssImage{offset + start, offset + end, u})
+		if value != "" && !strings.HasPrefix(value, "#") {
+			s.images = append(s.images, cssImage{kindRef, offset + start, offset + end, value})
+			if kindRef == styleKind {
+				return
+			}
 		}
 	}
 }
@@ -257,14 +274,42 @@ func (s mailStyle) rewrite(raw string, doc *Document, resources *resourceList, c
 	pos := 0
 	for _, img := range s.images {
 		var local string
-		if strings.EqualFold(img.url[:4], "cid:") {
-			local = cid(img.url[4:])
-		} else {
-			doc.Remote = true
-			if !allow {
+		if img.kind == imageKind && len(img.url) >= 4 && strings.EqualFold(img.url[:4], "cid:") {
+			if cid == nil {
 				continue
 			}
-			local = resources.register(img.url, pixel)
+			local = cid(img.url[4:])
+		} else {
+			target := img.url
+			if resources.base != nil {
+				resolved, err := resources.base.Parse(target)
+				if err != nil {
+					continue
+				}
+				target = resolved.String()
+			} else if strings.HasPrefix(target, "//") {
+				target = "https:" + target
+			}
+			u, ok := WebURL(target)
+			if !ok {
+				continue
+			}
+			switch img.kind {
+			case imageKind:
+				doc.Remote = true
+				if !allow {
+					continue
+				}
+			case styleKind:
+				if !resources.external.Styles {
+					continue
+				}
+			case fontKind:
+				if !resources.external.Fonts {
+					continue
+				}
+			}
+			local = resources.add(img.kind, u, pixel && img.kind == imageKind)
 		}
 		out.WriteString(raw[pos:img.start])
 		if local == "" {

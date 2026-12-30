@@ -20,11 +20,12 @@ type Tracker struct {
 }
 
 type TrackerUpdate struct {
-	Card    int
-	Blocked []Tracker
-	Failed  int
-	Failure string
-	Retry   map[string]string `json:",omitempty"`
+	Remote, Sender bool
+	Card           int
+	Blocked        []Tracker
+	Failed         int
+	Failure        string
+	Retry          map[string]string `json:",omitempty"`
 }
 
 type trackerHit struct {
@@ -173,7 +174,10 @@ func (s *Images) TrackerUpdates() []TrackerUpdate {
 		if !card.changed {
 			continue
 		}
-		u := TrackerUpdate{Card: id, Retry: card.retry, Failed: len(card.failed)}
+		if len(card.retry) > 0 && card.styles > 0 {
+			s.retryStyles(card)
+		}
+		u := TrackerUpdate{Remote: card.remote, Sender: card.sender != "", Card: id, Retry: card.retry, Failed: len(card.failed)}
 		for _, reason := range card.failed {
 			if u.Failure != "" && u.Failure != reason {
 				u.Failure = "部分图片无法连接或不符合加载要求"

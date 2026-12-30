@@ -2,8 +2,11 @@ package mailhtml
 
 import (
 	"crypto/rand"
+	"net/url"
 	"runtime"
 	"strings"
+
+	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
 const imageScheme = "mailvell-resource"
@@ -18,28 +21,35 @@ func ImageOrigin() string {
 }
 
 type resourceList struct {
-	byURL map[string]string
-	byID  map[string]ImageResource
+	styles     int
+	external   mc.ExternalResources
+	base       *url.URL
+	dependency func(resourceKind, string) string
+	byURL      map[string]string
+	byID       map[string]ImageResource
 }
 
-func (l *resourceList) local(raw string, pixel bool) string {
-	if l.byURL[raw] != "" {
-		return l.register(raw, pixel)
-	}
-	u, ok := WebURL(raw)
-	if !ok {
-		return ""
-	}
-	return l.register(u, pixel)
-}
-
-func (l *resourceList) register(u string, pixel bool) string {
+func (l *resourceList) register(u string, pixel bool) string { return l.add(imageKind, u, pixel) }
+func (l *resourceList) add(kind resourceKind, u string, pixel bool) string {
 	u, _, _ = strings.Cut(u, "#")
-	if id := l.byURL[u]; id != "" {
+	if l.dependency != nil {
+		return l.dependency(kind, u)
+	}
+	key := u
+	if kind != imageKind {
+		key = kind.destination() + ":" + u
+	}
+	if id := l.byURL[key]; id != "" {
 		if pixel {
 			l.byID[id] = ImageResource{URL: u, HiddenPixel: true}
 		}
 		return ImageOrigin() + "/" + id
+	}
+	if kind == styleKind {
+		if l.styles >= maxSheets {
+			return ""
+		}
+		l.styles++
 	}
 	if len(l.byID) >= 256 {
 		return ""
@@ -49,38 +59,7 @@ func (l *resourceList) register(u string, pixel bool) string {
 		l.byURL = make(map[string]string)
 	}
 	id := rand.Text()
-	l.byURL[u] = id
-	l.byID[id] = ImageResource{URL: u, HiddenPixel: pixel}
+	l.byURL[key] = id
+	l.byID[id] = ImageResource{URL: u, HiddenPixel: pixel, kind: kind}
 	return ImageOrigin() + "/" + id
-}
-
-// A candidate URL ends at ASCII whitespace, not the first comma (notably
-// for data: URLs). Leave descriptor selection to the browser.
-func (l *resourceList) candidates(raw string, pixel bool) string {
-	const space = " \t\n\r\f"
-	var out []string
-	for {
-		raw = strings.TrimLeft(raw, space+",")
-		if raw == "" {
-			break
-		}
-		end := strings.IndexAny(raw, space)
-		if end < 0 {
-			end = len(raw)
-		}
-		token := raw[:end]
-		raw = raw[end:]
-		var desc string
-		if !strings.HasSuffix(token, ",") {
-			desc, raw, _ = strings.Cut(raw, ",")
-		}
-		token = strings.TrimRight(token, ",")
-		if !strings.HasPrefix(strings.ToLower(token), "data:image/") {
-			token = l.local(token, pixel)
-		}
-		if token != "" {
-			out = append(out, token+desc)
-		}
-	}
-	return strings.Join(out, ", ")
 }

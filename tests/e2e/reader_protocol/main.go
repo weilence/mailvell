@@ -88,7 +88,7 @@ func run() {
 	origin := mailhtml.ImageOrigin()
 	host, err := os.ReadFile("internal/ui/reader/index.html")
 	must(err)
-	outer := strings.Replace(string(host), "{{IMAGE_ORIGIN}}", origin, 1)
+	outer := strings.ReplaceAll(string(host), "{{IMAGE_ORIGIN}}", origin)
 	doc, err := mailhtml.Render(`<p>正文</p><img id="product"><img id="unknown"><img id="responsive"><img src="`+server.URL+`/direct"><div style="height:5px;background:url(`+server.URL+`/css)"></div>`, nil, false, false)
 	must(err)
 	inner := strings.Replace(doc.HTML, "img-src data:;", "img-src data: "+origin+";", 1)

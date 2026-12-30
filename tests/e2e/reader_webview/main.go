@@ -32,6 +32,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 	view "github.com/weilence/mailvell/internal/ui"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 func check(ok bool, args ...any) {
@@ -68,6 +69,7 @@ func run() {
 	const fixtureHost = "93.184.216.34"
 	const fixtureURL = "http://" + fixtureHost
 	logo := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="42" height="28" viewBox="0 0 42 28"><defs><image id="mark" width="3" height="2" xlink:href="data:image/png;base64,` + base64.StdEncoding.EncodeToString(pic.Bytes()) + `"/></defs><use xlink:href="#mark"/><image href="` + fixtureURL + `/must-not-load"/><style>.logo{fill:#2684ff}</style><path class="logo" d="M0 0H42V28H0Z"/></svg>`
+	var tiles, fonts atomic.Int32
 	var pixelRequests, retryRequests atomic.Int32
 	var mu sync.Mutex
 	count, active, peak := 0, 0, 0
@@ -75,6 +77,26 @@ func run() {
 		if r.Method == http.MethodConnect {
 			fmt.Println("denied CONNECT", r.Host)
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/extra/theme.css":
+			w.Header().Set("Content-Type", "text/css")
+			io.WriteString(w, `@import "child.css";@font-face{font-family:Probe;src:url(test.ttf) format("truetype")}#probe{font-family:Probe;background-image:url(tile.png)}`)
+			return
+		case "/extra/child.css":
+			w.Header().Set("Content-Type", "text/css")
+			io.WriteString(w, "#probe{padding-left:37px}")
+			return
+		case "/extra/test.ttf":
+			fonts.Add(1)
+			w.Header().Set("Content-Type", "font/ttf")
+			w.Write(goregular.TTF)
+			return
+		case "/extra/tile.png":
+			tiles.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(pic.Bytes())
 			return
 		}
 		if r.URL.Path == "/retry" {
@@ -422,6 +444,32 @@ func run() {
 			check(warm == true && count == 4, "cached images missing or fetched again", warm, count)
 			mu.Unlock()
 			fmt.Println("reopened redirected PNG and SVG with zero extra requests")
+			for _, full := range []bool{false, true} {
+				m.host.Post(func() {
+					next := cfg
+					next.External = map[string]mc.ExternalResources{ac.ID: {Styles: true, Fonts: full}}
+					state.Config.Set(&next)
+					state.Message.Set(&mail.Message{Summary: item, RemoteImagesAllowed: full, HTML: `<link rel="stylesheet" href="` + fixtureURL + `/extra/theme.css"><p id="probe">Test</p>`})
+				})
+				layout()
+				var probe any
+				want := "37px/"
+				if full {
+					want += "loaded"
+				}
+				for n := 0; n < 120; n++ {
+					probe, _ = eval(`window.probe && getComputedStyle(window.probe).paddingLeft+"/"+[...document.fonts].filter(f=>f.status==="loaded").map(f=>f.status).join(",")`)
+					notice, _ := m.web.Page().Eval(`!!document.querySelector(".resource-notice button")`)
+					if probe == want && notice == !full && (!full || tiles.Load() > 0) {
+						break
+					}
+					time.Sleep(25 * time.Millisecond)
+				}
+				notice, _ := m.web.Page().Eval(`!!document.querySelector(".resource-notice button")`)
+				check(probe == want && notice == !full && (fonts.Load() > 0) == full && (tiles.Load() > 0) == full, "stylesheet dependencies", full, probe, fonts.Load(), tiles.Load())
+			}
+			fmt.Println("external CSS, relative import, image and font permissions passed")
+
 			// Deliver the normal read after the thread preview. A second
 			// copy must not destroy and recreate the displayed WebView.
 			for _, index := range []int{1, 3, 1} {

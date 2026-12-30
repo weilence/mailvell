@@ -79,12 +79,15 @@ func (a *app) runNextCacheSave() {
 		defer cancel()
 		next, err := a.store.PutAccount(cfg, item, "", "")
 		var trimErr, usageErr, pageErr error
-		var used int64
+		var used, images int64
 		var page storage.Page
 		if err == nil && disk != nil {
 			disk.SetCacheLimits(cacheLimits(next))
 			if trimErr = disk.Trim(ctx); trimErr == nil {
 				used, usageErr = disk.Usage(ctx, item)
+				if usageErr == nil {
+					images, usageErr = disk.RemoteImageUsage(ctx, item)
+				}
 				if boxFolder != "" {
 					page, pageErr = disk.LoadFolder(ctx, boxAccount, boxFolder)
 				}
@@ -123,7 +126,7 @@ func (a *app) runNextCacheSave() {
 			case usageErr != nil:
 				p.Usage.Set(view.CacheUsage{Err: usageErr.Error()})
 			default:
-				p.Usage.Set(view.CacheUsage{Used: used, Checked: true})
+				p.Usage.Set(view.CacheUsage{Images: images, Used: used, Checked: true})
 			}
 			if pageErr == nil && boxFolder != "" {
 				a.mergeCachedFlags(boxAccount, boxFolder, page)

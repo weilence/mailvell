@@ -11,7 +11,7 @@ Mailvell is a native desktop email client built with Go and MyGo for Windows and
 - Remove a mailbox and its cached mail from this device while keeping drafts and server mail.
 - Manage multiple accounts with independent SMTP sender identities. Google sign-in defaults to the Gmail API. New Outlook.com and Microsoft 365 accounts default to Microsoft Graph. IMAP and SMTP remain available. Graph syncs changes per folder and keeps one local copy per message across moves. Existing IMAP accounts can switch in account settings after signing in again.
 - Read conversations, search cached mail, and mark, move or archive messages offline. Changes sync when you reconnect.
-- Compose, reply and forward with attachments. Local drafts reopen on startup. Remote images are blocked by default. Choose strict, smart or unrestricted tracker handling per account under **设置 → 邮件隐私**.
+- Compose, reply and forward with attachments. Local drafts reopen on startup. Remote images are blocked by default. Choose strict, smart or unrestricted tracker handling per account under **设置 → 邮件隐私**. External stylesheets and remote fonts each require separate opt-in. The local database caches eligible images across restarts. Clear them per account under **设置 → 存储与缓存**. No account reset is needed.
 - Allow specific accounts under **设置 → 邮件隐私** to search and read cached mail from the standalone CLI. Run `go run ./cmd/mailvell --help` for commands.
 
 ## Run from source

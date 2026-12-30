@@ -87,6 +87,7 @@ type CachePanel struct {
 }
 
 type CacheUsage struct {
+	Images  int64
 	Used    int64
 	Checked bool
 	Err     string

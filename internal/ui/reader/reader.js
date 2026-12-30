@@ -271,14 +271,14 @@
       }
       measure();
 
-      // Restore image attributes after initial layout, in a separate task.
-      // Go still waits for the conversation to be shown before serving images.
-      const images = doc.querySelectorAll("img[data-mailvell-src], img[data-mailvell-srcset], source[data-mailvell-srcset], [data-mailvell-background]");
+      // Restore resource attributes after initial layout, in a separate task.
+      // Go still waits for the conversation to be shown before serving resources.
+      const images = doc.querySelectorAll("link[data-mailvell-href],img[data-mailvell-src], img[data-mailvell-srcset], source[data-mailvell-srcset], [data-mailvell-background]");
       if (!images.length) return;
       imageTimer = setTimeout(() => {
         if (disposed || !frame.isConnected || frame.contentDocument !== doc) return;
         for (const el of images) {
-          for (const attr of ["srcset", "src", "background"]) {
+          for (const attr of ["srcset", "src", "background", "href"]) {
             const key = "data-mailvell-" + attr;
             if (!el.hasAttribute(key)) continue;
             el.setAttribute(attr, el.getAttribute(key));
@@ -437,12 +437,12 @@
       for (const [oldURL,newURL] of Object.entries(retry)) value = value.replaceAll(oldURL,newURL);
       return value;
     };
-    for (const el of doc.querySelectorAll("style,[style],img,source,[background],[data-mailvell-background]")) {
+    for (const el of doc.querySelectorAll("link[rel=stylesheet],style,[style],img,source,[background],[data-mailvell-background]")) {
       if (el.localName === "style") {
         const next = replace(el.textContent);
         if (next !== el.textContent) el.textContent = next;
       }
-      for (const key of ["style","srcset","src","background","data-mailvell-srcset","data-mailvell-src","data-mailvell-background"]) {
+      for (const key of ["href","data-mailvell-href","style","srcset","src","background","data-mailvell-srcset","data-mailvell-src","data-mailvell-background"]) {
         const value = el.getAttribute(key);
         if (!value) continue;
         const next = replace(value);
@@ -504,6 +504,9 @@
       const restore = anchor();
       let panel = card.body.querySelector(":scope > .trackers");
       if (update.Retry) retryImages(card,update.Retry);
+      if (update.Remote && !card.body.querySelector(":scope > .resource-notice")) {
+        card.body.querySelector("iframe.main").parentElement.before(imageNotice(card,{Notice:"远程图片未加载",CanLoad:true,Sender:update.Sender}));
+      }
       let failure = card.body.querySelector(":scope > .image-failure");
       if (update.Failed) {
         if (!failure) {
@@ -549,6 +552,22 @@
     return true;
   };
 
+  function imageNotice(card,data) {
+    const notice = node("div","notice resource-notice");
+    notice.append(node("span",null,data.Notice));
+    if (data.CanLoad) {
+      const load = button("加载图片", () => send(card.id,"images"));
+      load.title = "记住这封邮件的授权。图片服务器可能获知 IP 地址和阅读时间。";
+      notice.append(load);
+      if (data.Sender) {
+        const trust = button("始终允许此发件人", () => send(card.id,"sender"));
+        trust.title = "发件地址可能被冒用。可在邮件隐私设置中移除例外。";
+        notice.append(trust);
+      }
+    }
+    return notice;
+  }
+
   function body(card, data) {
     const view = card.body;
     card.el.classList.toggle("waiting", !!data.HTML);
@@ -556,21 +575,7 @@
     dispose(card);
     view.replaceChildren();
     attachments(card,data);
-    if (data.Notice) {
-      const notice = node("div","notice");
-      notice.append(node("span",null,data.Notice));
-      if (data.CanLoad) {
-        const load = button("加载图片", () => send(card.id,"images"));
-        load.title = "记住这封邮件的授权。图片服务器可能获知 IP 地址和阅读时间。";
-        notice.append(load);
-        if (data.Sender) {
-          const trust = button("始终允许此发件人", () => send(card.id,"sender"));
-          trust.title = "发件地址可能被冒用。可在邮件隐私设置中移除例外。";
-          notice.append(trust);
-        }
-      }
-      view.append(notice);
-    }
+    if (data.Notice) view.append(imageNotice(card,data));
     view.append(data.HTML ? frameBody(card,data.HTML,previousHeight) : plainBody(card,data.Plain));
   }
 

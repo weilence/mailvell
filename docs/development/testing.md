@@ -71,6 +71,16 @@ macOS 和 Windows 可运行 `CGO_ENABLED=0 go run -tags reader_smoke ./tests/e2e
 
 ### 远程图片下载验收
 
+在 Windows 的 PowerShell 下运行阅读器原生验证。确认输出包含 `external CSS, relative import, image and font permissions passed`。仅授权样式时应出现加载图片入口，字体和背景图请求数均为零。
+
+```powershell
+$env:CGO_ENABLED = "0"
+go run -tags reader_smoke ./tests/e2e/reader_protocol
+go run -tags reader_smoke ./tests/e2e/reader_webview
+```
+
+临时数据库用例验证明文和加密模式下的跨重启复用、清除与迟到写入。回环测试覆盖 304、静态图片期限和关闭共享下载中的一张卡片。
+
 运行 `go test ./internal/mail/html -run SVG` 检查矢量内容与内嵌位图保留、外部图层移除、响应头、文档导航拒绝、脚本及外部引用、伪造类型、大小和复杂度限制。阅读器冒烟测试核对远程与 CID SVG 的原生解码尺寸，以及授权前、智能加载和撤权后的显示差异。
 
 运行 `go test ./internal/mailcore ./internal/ui ./internal/mail/html -run "ImageMode|TestConversationReader"` 检查模式持久化、多邮箱独立保存、当前正文切换、旧编号失效和全部加载时的网络限制。

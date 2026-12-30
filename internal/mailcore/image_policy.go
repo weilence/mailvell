@@ -28,7 +28,9 @@ func (c Config) ImageMode(id string) string {
 	return ImageStrict
 }
 
-func (s Store) PutImageMode(c Config, id, mode string) (Config, error) {
+type ExternalResources struct{ Styles, Fonts bool }
+
+func (s Store) PutResourceSettings(c Config, id, mode string, external ExternalResources) (Config, error) {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 	next := c
@@ -39,6 +41,15 @@ func (s Store) PutImageMode(c Config, id, mode string) (Config, error) {
 	}
 	if _, ok := next.AccountByID(id); !ok || id == "" {
 		return c, errors.New("找不到要设置的邮箱")
+	}
+	next.External = maps.Clone(next.External)
+	if external == (ExternalResources{}) {
+		delete(next.External, id)
+	} else {
+		if next.External == nil {
+			next.External = make(map[string]ExternalResources)
+		}
+		next.External[id] = external
 	}
 	next.ImageModes = maps.Clone(next.ImageModes)
 	switch mode {

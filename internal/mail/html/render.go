@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 
+	mc "github.com/weilence/mailvell/internal/mailcore"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 	"golang.org/x/net/html"
@@ -32,7 +33,7 @@ type Document struct {
 	Embedded  map[string]bool
 }
 
-const policy = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:%s; connect-src 'none'; frame-src 'none'; object-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>:where(html){%s}:where(body){margin:0;overflow-wrap:anywhere;display:flow-root}:where(img){max-width:100%%}</style>`
+const policy = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'%s; img-src data:%s; connect-src 'none'; frame-src 'none'; object-src 'none'; font-src %s; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"><style>:where(html){%s}:where(body){margin:0;overflow-wrap:anywhere;display:flow-root}:where(img){max-width:100%%}</style>`
 
 func PreviewNavigation(raw, document string) bool {
 	if raw == "about:blank" {
@@ -107,6 +108,10 @@ func imageURL(data []byte) string {
 // Preserve the HTML tree and cascade. CSP and native rules enforce resource
 // policy independently of the references recognized during rendering.
 func Render(source string, inline map[string][]byte, allow, dark bool) (Document, error) {
+	return RenderWithResources(source, inline, allow, dark, mc.ExternalResources{})
+}
+
+func RenderWithResources(source string, inline map[string][]byte, allow, dark bool, external mc.ExternalResources) (Document, error) {
 	if source == "" || len(source) > maxHTML {
 		return Document{}, errors.New("invalid HTML preview size")
 	}
@@ -115,7 +120,7 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 		return Document{}, err
 	}
 	d := Document{Links: make(map[string]string)}
-	var resources resourceList
+	resources := resourceList{external: external}
 	remaining := maxDocument
 	cache := map[string]string{}
 	cid := func(raw string) string {
@@ -156,8 +161,13 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 			}
 			tag := n.Data
 			switch tag {
-			case "script", "iframe", "frame", "frameset", "object", "embed", "applet", "portal", "fencedframe", "form", "input", "button", "select", "textarea", "link", "base", "meta", "template", "noscript", "audio", "video", "track":
+			case "script", "iframe", "frame", "frameset", "object", "embed", "applet", "portal", "fencedframe", "form", "input", "button", "select", "textarea", "base", "meta", "template", "noscript", "audio", "video", "track":
 				n.Parent.RemoveChild(n)
+				return
+			case "link":
+				if !external.Styles || !stylesheetLink(n, &resources) {
+					n.Parent.RemoveChild(n)
+				}
 				return
 			case "body":
 				linkify = true
@@ -216,14 +226,14 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 					if tag != "img" && tag != "source" {
 						continue
 					}
-					lower := strings.ToLower(a.Val)
-					if strings.Contains(lower, "https://") || strings.Contains(lower, "http://") {
+					var remote bool
+					a.Val, remote = resources.candidates(a.Val, pixel, allow, cid)
+					if a.Val == "" {
+						continue
+					}
+					if remote {
 						d.Remote = true
 						if allow {
-							a.Val = resources.candidates(a.Val, pixel)
-							if a.Val == "" {
-								continue
-							}
 							a.Key = "data-mailvell-srcset"
 						}
 					}
@@ -279,10 +289,17 @@ func Render(source string, inline map[string][]byte, allow, dark bool) (Document
 	network := ""
 	if allow {
 		network = " " + ImageOrigin()
-		d.Resources = resources.byID
+	}
+	d.Resources = resources.byID
+	styles, fonts := "", "'none'"
+	if external.Styles {
+		styles = " " + ImageOrigin()
+	}
+	if external.Fonts {
+		fonts = ImageOrigin()
 	}
 	// Insert trusted nodes before all sender styles and resource references.
-	nodes, err := html.ParseFragment(strings.NewReader(fmt.Sprintf(policy, network, theme)), head)
+	nodes, err := html.ParseFragment(strings.NewReader(fmt.Sprintf(policy, styles, network, fonts, theme)), head)
 	if err != nil {
 		return Document{}, err
 	}

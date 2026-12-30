@@ -24,7 +24,7 @@ import (
 //go:embed reader/index.html
 var readerTemplate string
 
-var readerHTML = strings.Replace(readerTemplate, "{{IMAGE_ORIGIN}}", mailhtml.ImageOrigin(), 1)
+var readerHTML = strings.ReplaceAll(readerTemplate, "{{IMAGE_ORIGIN}}", mailhtml.ImageOrigin())
 
 //go:embed reader/reader.js
 var readerSource string
@@ -51,6 +51,7 @@ type readerSnapshot struct {
 	Items           []readerItem
 }
 type readerItem struct {
+	External                           mc.ExternalResources
 	TrackerHosts                       []string
 	ImageMode                          string
 	ID                                 int
@@ -139,7 +140,7 @@ func renderContent(item readerItem, dark bool) (*wireBody, []string) {
 	if item.Plain {
 		body.Notice = "HTML 预览不可用，显示纯文本"
 	} else if m.HTML != "" {
-		doc, err := mailhtml.Render(m.HTML, m.InlineImages, item.Allow, dark)
+		doc, err := mailhtml.RenderWithResources(m.HTML, m.InlineImages, item.Allow, dark, item.External)
 		if err == nil {
 			body.HTML = doc.HTML
 			body.embedded = doc.Embedded
@@ -205,7 +206,7 @@ type readerVersion struct {
 }
 
 func sameReaderBody(a, b readerItem) bool {
-	if a.ImageMode != b.ImageMode || a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From {
+	if a.External != b.External || a.ImageMode != b.ImageMode || a.Allow != b.Allow || a.Invalid != b.Invalid || a.Plain != b.Plain || a.Row.From != b.Row.From {
 		return false
 	}
 	if a.Message == b.Message {
@@ -302,6 +303,9 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 	life, cancel := context.WithCancel(context.Background())
 	page := web.Page()
 	images := mailhtml.NewImages(page, proxy)
+	if c.view != nil && c.view.actions.ImageStore != nil {
+		images.SetImageStore(c.view.actions.ImageStore())
+	}
 	c.allowTracker = images.AllowTracker
 	c.trackerFor = images.TrackerFor
 	c.retryImages = images.RetryFailed
@@ -388,8 +392,8 @@ func (c *conversation) mount(web *mygo.WebView, proxy mc.ImageProxySettings, fai
 		}
 		allowed := make(map[int]mailhtml.ImageAccess)
 		for _, item := range s.Items {
-			if item.Allow && item.Open && !item.Plain && item.Message != nil && accountScope != "" {
-				allowed[item.ID] = mailhtml.ImageAccess{Scope: accountScope, Mode: item.ImageMode, Sender: mc.ImageSenderAddress(item.Row.From), Hosts: item.TrackerHosts}
+			if (item.Allow || item.External.Styles || item.External.Fonts) && item.Open && !item.Plain && item.Message != nil && accountScope != "" {
+				allowed[item.ID] = mailhtml.ImageAccess{External: item.External, BlockImages: !item.Allow, Scope: accountScope, Mode: item.ImageMode, Sender: mc.ImageSenderAddress(item.Row.From), Hosts: item.TrackerHosts}
 			}
 		}
 		s.grants = images.Select(s.Thread, allowed)

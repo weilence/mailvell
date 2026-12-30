@@ -157,13 +157,13 @@ func (a *app) setImageSender(accountID, from string, allow bool) {
 	})
 }
 
-func (a *app) saveImageMode(id, mode string, note *myui.Signal[string]) {
+func (a *app) saveImageMode(id, mode string, external mc.ExternalResources, note *myui.Signal[string]) {
 	cfg := *a.Config.Peek()
 	a.runForm("保存远程图片模式", note, func(ctx context.Context) (func(), error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		next, err := a.store.PutImageMode(cfg, id, mode)
+		next, err := a.store.PutResourceSettings(cfg, id, mode, external)
 		if err != nil {
 			return nil, err
 		}

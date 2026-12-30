@@ -61,6 +61,18 @@ func (v *View) cacheSettingsAccount(ac account.Account) {
 			ui.SelectNamed(p.Limit, LimitKeys(), LimitLabel).Label("正文缓存上限 · " + accountName(ac)).Style(grow).Disabled(v.state.Locked)
 		})
 		ui.Text(func() string { return v.cacheUsageText(ac, p) }).Style(v.muted(), wide).Selectable()
+		if v.actions.ClearRemoteImages != nil {
+			ui.Row().Style(wide, s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string {
+					u := p.Usage.Get()
+					if !u.Checked {
+						return "远程图片"
+					}
+					return "远程图片 " + FormatCacheSize(u.Images)
+				}).Style(grow, v.muted())
+				ui.Button("清除图片缓存").Label("清除图片缓存 " + ac.Email).Disabled(v.state.Locked).OnClick(func() { v.actions.ClearRemoteImages(ac.ID) })
+			})
+		}
 		ui.Show(func() bool { return p.Note.Get() != "" }, func() {
 			ui.Text(p.Note).Style(v.muted(), wide).Selectable()
 		})

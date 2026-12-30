@@ -24,7 +24,18 @@ var protocolErr = protocol.HandleFunc(imageScheme, func(w http.ResponseWriter, r
 	session.(*Images).ServeHTTP(w, r)
 })
 
+type resourceKind uint8
+
+const (
+	imageKind resourceKind = iota
+	styleKind
+	fontKind
+)
+
 type resource struct {
+	kind  resourceKind
+	depth int
+
 	card      *imageCard
 	url       string
 	exception string
@@ -33,6 +44,8 @@ type resource struct {
 }
 
 type ImageAccess struct {
+	External            mc.ExternalResources
+	BlockImages         bool
 	Scope, Mode, Sender string
 	Hosts               []string
 }
@@ -40,7 +53,7 @@ type ImageAccess struct {
 // Revocation invalidates the old URLs and cancels outstanding downloads.
 // Adding a source can reuse the page and retry only affected images.
 func (a ImageAccess) retains(old ImageAccess) bool {
-	if a.Scope != old.Scope || a.Mode != old.Mode || a.Sender != old.Sender {
+	if a.External != old.External || a.BlockImages != old.BlockImages || a.Scope != old.Scope || a.Mode != old.Mode || a.Sender != old.Sender {
 		return false
 	}
 	for _, host := range old.Hosts {
@@ -52,17 +65,19 @@ func (a ImageAccess) retains(old ImageAccess) bool {
 }
 
 type imageCard struct {
-	sender  string
-	access  ImageAccess
-	ctx     context.Context
-	cancel  context.CancelFunc
-	bytes   int
-	keys    map[string]struct{}
-	pixels  map[string]bool
-	failed  map[string]string
-	blocked map[string]*blockedImage
-	changed bool
-	retry   map[string]string
+	remote             bool
+	styles, styleBytes int
+	sender             string
+	access             ImageAccess
+	ctx                context.Context
+	cancel             context.CancelFunc
+	bytes              int
+	keys               map[string]struct{}
+	pixels             map[string]bool
+	failed             map[string]string
+	blocked            map[string]*blockedImage
+	changed            bool
+	retry              map[string]string
 }
 
 // Images owns one ephemeral reader's grants and connection pool.
@@ -70,6 +85,9 @@ type Images struct {
 	mu          sync.Mutex
 	page        *mygo.Page
 	cache       imageCache
+	disk        ImageStore
+	epoch       uint64
+	flights     map[hopKey]*flight
 	transport   *http.Transport
 	slots       chan struct{}
 	thread      int
@@ -183,20 +201,26 @@ func (s *Images) Replace(id int, grant uint64, urls map[string]ImageResource) {
 	}
 	s.cards[id] = card
 	for key, info := range urls {
+		if !card.access.permits(info.kind) {
+			continue
+		}
+		if info.kind == styleKind {
+			card.styles++
+			if card.styles > maxSheets {
+				continue
+			}
+		}
 		if info.HiddenPixel {
 			card.pixels[info.URL] = true
 		}
 		card.keys[key] = struct{}{}
-		s.resources[key] = &resource{card: card, url: info.URL}
+		s.resources[key] = &resource{card: card, url: info.URL, kind: info.kind}
 	}
 }
 
 func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "image" {
-		http.NotFound(w, r)
-		return
-	}
+	dest := r.Header.Get("Sec-Fetch-Dest")
 	if r.Method != "GET" || r.URL.Host != "localhost" || r.URL.Scheme != imageScheme || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" || r.URL.User != nil {
 		http.NotFound(w, r)
 		return
@@ -205,7 +229,7 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(r.URL.Path, "/")
 	item, shown := s.resources[key], s.shown
 	s.mu.Unlock()
-	if item == nil {
+	if item == nil || dest != "" && dest != item.kind.destination() {
 		http.NotFound(w, r)
 		return
 	}
@@ -220,8 +244,14 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Concurrent CSS and img references share one request. Cancellation belongs
 	// to the card, not the first element (which may disappear during layout).
 	item.once.Do(func() {
+		if item.result.data != nil {
+			return
+		} // Rewritten sheet already available after an image retry.
 		result, err := s.download(item)
 		if err != nil {
+			if item.kind != imageKind {
+				return
+			}
 			if hit, ok := err.(*trackerHit); ok {
 				s.block(card, key, hit)
 			} else {
@@ -236,13 +266,16 @@ func (s *Images) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			card.bytes += n
 			s.bytes += n
 			item.result = result
-		} else if card.ctx.Err() == nil {
+		} else if card.ctx.Err() == nil && item.kind == imageKind {
 			s.failLocked(card, key, errBlocked)
 		}
 	})
 	if card.ctx.Err() != nil || item.result.data == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if item.kind == fontKind {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 	}
 	if item.result.mime == svgMIME {
 		w.Header().Set("Content-Security-Policy", svgPolicy)

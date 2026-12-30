@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"image"
 	"io"
@@ -175,7 +176,7 @@ func (item *resource) request(ctx context.Context, raw string, access ImageAcces
 	target := req.URL.String()
 	if reason := trackerReason(req.URL, item.card.pixels[target]); reason != "" {
 		host := mc.TrackerHost(req.URL.Hostname())
-		if access.Mode != mc.ImageAll && (!first || target != item.exception) && !slices.Contains(access.Hosts, host) {
+		if item.kind != imageKind || access.Mode != mc.ImageAll && (!first || target != item.exception) && !slices.Contains(access.Hosts, host) {
 			return nil, false, &trackerHit{target, host, reason}
 		}
 
@@ -185,99 +186,130 @@ func (item *resource) request(ctx context.Context, raw string, access ImageAcces
 }
 
 func (s *Images) download(item *resource) (imageData, error) {
-	ctx, raw := item.card.ctx, item.url
-	if ctx.Err() != nil {
-		return imageData{}, ctx.Err()
-	}
+	ctx, cancel := context.WithTimeout(item.card.ctx, 18*time.Second)
+	defer cancel()
 	s.mu.Lock()
 	access := item.card.access
 	s.mu.Unlock()
+	raw := item.url
 	key := imageKey{scope: access.Scope}
-	cacheable := key.scope != "" && item.exception == ""
-	var limit int
-	var until time.Time
-	// Construct each hop from scratch. No cookie jar, automatic Referer,
-	// credentials, or implicit redirect policy.
+	shareable := key.scope != "" && item.exception == ""
+	cacheable := item.kind == imageKind && shareable
+	var stale cachedImage
+	var epoch uint64
+	var chainUntil time.Time
+	heuristic := true
 	for hop := 0; hop <= 4; hop++ {
 		req, ordinary, err := item.request(ctx, raw, access, hop == 0)
 		if err != nil {
 			return imageData{}, err
 		}
-		cacheable = cacheable && ordinary
-		if hop == 0 {
-			key.url = req.URL.String()
-			if cacheable {
-				s.mu.Lock()
-				image, hit := s.cache.get(key, time.Now())
-				s.mu.Unlock()
-				if hit {
-					return image, nil
-				}
+		target := req.URL.String()
+		shareable = shareable && ordinary
+		cacheable = cacheable && shareable
+		heuristic = heuristic && req.URL.RawQuery == "" && !req.URL.ForceQuery
+		if hop == 0 && cacheable {
+			key.url = target
+			stale, epoch = s.lookup(ctx, key)
+			if time.Now().Before(stale.meta.Until) {
+				return stale.image, nil
 			}
-			// Cached reads never queue behind downloads.
-			select {
-			case s.slots <- struct{}{}:
-				defer func() { <-s.slots }()
-			case <-ctx.Done():
-				return imageData{}, ctx.Err()
-			}
-			// Other images may have filled the card while this one waited.
-			s.mu.Lock()
-			limit = s.remaining(item.card)
-			s.mu.Unlock()
-			if limit <= 0 || ctx.Err() != nil {
-				return imageData{}, errBlocked
-			}
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, 18*time.Second)
-			defer cancel()
 		}
-		req = req.WithContext(context.WithValue(ctx, dialKey{}, dialRequest{req.URL.Scheme, ctx}))
-		sent := time.Now()
-		resp, err := s.transport.RoundTrip(req)
+		s.mu.Lock()
+		limit := s.remaining(item.card)
+		s.mu.Unlock()
+		if limit <= 0 || ctx.Err() != nil {
+			return imageData{}, errBlocked
+		}
+		switch item.kind {
+		case styleKind:
+			limit = min(limit, 256<<10)
+		case fontKind:
+			limit = min(limit, 2<<20)
+		}
+		k := hopKey{url: target, limit: limit, kind: item.kind}
+		if shareable {
+			k.scope = access.Scope
+		}
+		if cacheable && stale.meta.Target == sha256.Sum256([]byte(target)) {
+			k.etag, k.modified = stale.meta.ETag, stale.meta.Modified
+			if k.etag != "" {
+				req.Header.Set("If-None-Match", k.etag)
+			}
+			if k.modified != "" {
+				req.Header.Set("If-Modified-Since", k.modified)
+			}
+		}
+		res, err := s.fetch(ctx, req, k)
 		if err != nil {
 			return imageData{}, err
 		}
-		if cacheable {
-			expires := imageExpiry(resp.Header, sent, time.Now())
-			if expires.IsZero() {
-				cacheable = false
-			} else if until.IsZero() || expires.Before(until) {
-				until = expires
-			}
-		}
-		switch resp.StatusCode {
+		switch res.status {
 		case 301, 302, 303, 307, 308:
-			resp.Body.Close()
-			loc, err := req.URL.Parse(resp.Header.Get("Location"))
-			if err != nil || resp.Header.Get("Location") == "" || req.URL.Scheme == "https" && loc.Scheme != "https" {
+			loc, err := req.URL.Parse(res.header.Get("Location"))
+			if err != nil || res.header.Get("Location") == "" || req.URL.Scheme == "https" && loc.Scheme != "https" {
 				return imageData{}, errBlocked
+			}
+			until := imageExpiry(res.header, res.sent, res.received)
+			if until.IsZero() {
+				cacheable = false
+			} else if chainUntil.IsZero() || until.Before(chainUntil) {
+				chainUntil = until
 			}
 			raw = loc.String()
 			continue
-		}
-		defer resp.Body.Close()
-		image, err := readImage(resp, limit)
-		if err == nil && cacheable {
-			s.mu.Lock()
-			if ctx.Err() == nil && len(image.data) <= s.remaining(item.card) && time.Now().Before(until) {
-				s.cache.put(key, image, until)
+		case 304:
+			if k.etag == "" && k.modified == "" {
+				return imageData{}, errBlocked
 			}
-			s.mu.Unlock()
+			res.header, err = stale.meta.merge304(res.header)
+			if err != nil {
+				return imageData{}, err
+			}
+		case 200:
+		default:
+			return imageData{}, errBlocked
 		}
-		return image, err
+		if item.kind != imageKind {
+			return s.external(item, req.URL, res)
+		}
+		image := stale.image
+		if res.status == 200 {
+			image, err = validateImage(res.data)
+			if err != nil {
+				return imageData{}, err
+			}
+		}
+		if cacheable {
+			meta, ok := responseMeta(res, target, heuristic && staticImage(req.URL))
+			if !chainUntil.IsZero() && chainUntil.Before(meta.Until) {
+				meta.Until = chainUntil
+			}
+			if ok {
+				s.remember(ctx, cachedImage{key, image, meta}, epoch, true)
+			} else if stale.image.data != nil {
+				s.remember(ctx, cachedImage{key: key}, epoch, true)
+			}
+		} else if stale.image.data != nil {
+			s.remember(ctx, cachedImage{key: key}, epoch, true)
+		}
+		return image, nil
 	}
 	return imageData{}, errBlocked
 }
 
-func readImage(resp *http.Response, limit int) (imageData, error) {
+func readResourceBody(resp *http.Response, limit int) ([]byte, error) {
 	if resp.StatusCode != 200 || resp.ContentLength > int64(limit) {
-		return imageData{}, errBlocked
+		return nil, errBlocked
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil || len(data) > limit {
-		return imageData{}, errBlocked
+		return nil, errBlocked
 	}
+	return data, nil
+}
+
+func validateImage(data []byte) (imageData, error) {
 	cfg, kind, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		if svg := svgImage(data); svg != nil {

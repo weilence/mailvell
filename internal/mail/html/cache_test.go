@@ -69,10 +69,10 @@ func TestImageCacheEviction(t *testing.T) {
 	now := time.Now()
 	key := func(i int) imageKey { return imageKey{"box", strconv.Itoa(i)} }
 	for i := range maxCachedImages {
-		cache.put(key(i), imageData{data: []byte{1}}, now.Add(time.Hour))
+		cache.put(cachedImage{key: key(i), image: imageData{data: []byte{1}}, meta: imageMeta{Until: now.Add(time.Hour)}})
 	}
 	cache.get(key(0), now)
-	cache.put(key(maxCachedImages), imageData{data: []byte{2}}, now.Add(time.Hour))
+	cache.put(cachedImage{key: key(maxCachedImages), image: imageData{data: []byte{2}}, meta: imageMeta{Until: now.Add(time.Hour)}})
 	if len(cache.items) != maxCachedImages || cache.items[key(1)] != nil || cache.items[key(0)] == nil {
 		t.Fatal("wrong LRU order")
 	}
@@ -81,7 +81,7 @@ func TestImageCacheEviction(t *testing.T) {
 	}
 	data := make([]byte, maxImage)
 	for i := range 13 {
-		cache.put(key(i), imageData{data: data}, now.Add(time.Hour))
+		cache.put(cachedImage{key: key(i), image: imageData{data: data}, meta: imageMeta{Until: now.Add(time.Hour)}})
 	}
 	if len(cache.items) != 12 || cache.items[key(0)] != nil || cache.bytes > maxCachedImageBytes {
 		t.Fatal("byte limit", len(cache.items), cache.bytes)
@@ -168,7 +168,7 @@ func TestImageCacheRedirects(t *testing.T) {
 				}
 				if path == "short" {
 					entry := s.cache.items[imageKey{"a", raw}]
-					if hits.Load() != 2 || entry == nil || time.Until(entry.Value.(cachedImage).until) > time.Minute {
+					if hits.Load() != 2 || entry == nil || time.Until(entry.Value.(cachedImage).meta.Until) > time.Minute {
 						t.Fatal("redirect lifetime")
 					}
 				} else if hits.Load() != 4 {
@@ -242,7 +242,7 @@ func TestImageCacheExpiredRedirectRestartsAtOrigin(t *testing.T) {
 	}
 	key := imageKey{"a", item.url}
 	entry := s.cache.items[key].Value.(cachedImage)
-	entry.until = time.Now().Add(-time.Minute)
+	entry.meta.Until = time.Now().Add(-time.Minute)
 	s.cache.items[key].Value = entry
 	_, err := s.download(item)
 	if _, ok := err.(*trackerHit); !ok || count.Load() != 2 || len(s.cache.items) != 0 {

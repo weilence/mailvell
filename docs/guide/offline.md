@@ -26,7 +26,9 @@ Under **设置 → 邮件隐私 → 远程图片**, select a mode and click **�
 
 Once a conversation appears, expanded messages may load remote images according to your settings, even before you scroll to them. Collapsed messages do not request images. Loading images alone does not mark a message as read.
 
-When you return to a message, the reader can reuse fresh images from the same account without contacting the server. Images with no explicit lifetime, responses that prohibit reuse and suspected trackers may require another request. This memory cache is cleared when the reader is recreated or Mailvell exits.
+Fresh images can be reused within an account, including after a restart. An expired image may trigger a request to check for changes. Static image URLs without a query or explicit lifetime may be reused for up to ten minutes. Tracker images are never cached. Use **设置 → 存储与缓存 → 清除图片缓存** to clear one account’s image cache. This leaves message bodies and permissions in place.
+
+Under **设置 → 邮件隐私**, select **允许外部样式表** or **允许远程字体** for an account and save. Both are off by default and each can reveal your IP and reading time even in strict mode. Images in a stylesheet still require image permission. Stylesheets and fonts require a network connection when a message is reopened.
 
 When blocking is enabled, Mailvell checks images locally using built-in checks and selected EasyPrivacy and Trocker rules shipped with the app. These checks also apply to redirects. Expand **详情** to review the domain and reason. To restore a blocked image, choose **仅本次加载** and confirm. The exception expires when you close the message. Ordinary images can still reveal when you read mail.
 

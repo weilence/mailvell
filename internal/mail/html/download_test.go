@@ -153,7 +153,7 @@ func TestImageReadLimit(t *testing.T) {
 	for _, size := range []int64{1024, -1} {
 		body := bytes.NewReader(make([]byte, 1024))
 		resp := &http.Response{StatusCode: 200, ContentLength: size, Body: io.NopCloser(body)}
-		_, err := readImage(resp, 32)
+		_, err := readResourceBody(resp, 32)
 		want := 0
 		if size < 0 {
 			want = 33 // One extra byte distinguishes overflow from EOF.

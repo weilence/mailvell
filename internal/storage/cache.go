@@ -177,7 +177,7 @@ func (c *Cache) DeleteAccountCache(ctx context.Context, a account.Account) error
 	}
 	defer tx.Rollback()
 	// gmail_labels, gmail_pages and image_grants cascade from their parents.
-	for _, table := range []string{"messages", "folders", "mailboxes", "folder_sync", "remote_ids", "gmail_imap_pages", "gmail_history", "graph_sync"} {
+	for _, table := range []string{"messages", "folders", "mailboxes", "folder_sync", "remote_ids", "gmail_imap_pages", "gmail_history", "graph_sync", "remote_images"} {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE scope=? OR scope IN (SELECT scope FROM account_scopes WHERE account_id=?)", Scope(a), a.ID); err != nil {
 			return err
 		}
@@ -185,6 +185,7 @@ func (c *Cache) DeleteAccountCache(ctx context.Context, a account.Account) error
 	if _, err = tx.ExecContext(ctx, "DELETE FROM account_scopes WHERE account_id=?", a.ID); err != nil {
 		return err
 	}
+	c.imageEpoch.Add(1)
 	if err = tx.Commit(); err != nil {
 		return err
 	}

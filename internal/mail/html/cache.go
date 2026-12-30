@@ -26,38 +26,44 @@ type imageKey struct{ scope, url string }
 type cachedImage struct {
 	key   imageKey
 	image imageData
-	until time.Time
+	meta  imageMeta
+}
+
+func (entry cachedImage) size() int {
+	m := entry.meta
+	return cap(entry.image.data) + len(entry.key.url) + len(m.ETag) + len(m.Modified) + len(m.Control) + len(m.Expires)
 }
 
 func (c *imageCache) remove(e *list.Element) {
 	entry := c.order.Remove(e).(cachedImage)
 	delete(c.items, entry.key)
-	c.bytes -= cap(entry.image.data) + len(entry.key.url)
+	c.bytes -= entry.size()
 }
 
-func (c *imageCache) get(key imageKey, now time.Time) (imageData, bool) {
+func (c *imageCache) get(key imageKey, now time.Time) (cachedImage, bool) {
 	e := c.items[key]
 	if e == nil {
-		return imageData{}, false
+		return cachedImage{}, false
 	}
 	entry := e.Value.(cachedImage)
-	if !now.Before(entry.until) {
+	if !now.Before(entry.meta.Until) && !entry.meta.canValidate() {
 		c.remove(e)
-		return imageData{}, false
+		return cachedImage{}, false
 	}
 	c.order.MoveToFront(e)
-	return entry.image, true
+	return entry, true
 }
 
-func (c *imageCache) put(key imageKey, image imageData, until time.Time) {
+func (c *imageCache) put(entry cachedImage) {
+	key := entry.key
 	if c.items == nil {
 		c.items = make(map[imageKey]*list.Element)
 	}
 	if prev := c.items[key]; prev != nil {
 		c.remove(prev)
 	}
-	c.items[key] = c.order.PushFront(cachedImage{key, image, until})
-	c.bytes += cap(image.data) + len(key.url)
+	c.items[key] = c.order.PushFront(entry)
+	c.bytes += entry.size()
 	for c.bytes > maxCachedImageBytes || c.order.Len() > maxCachedImages {
 		c.remove(c.order.Back())
 	}
@@ -80,8 +86,7 @@ func (s *Images) RetainImageScopes(scopes map[string]bool) {
 	}
 }
 
-// Only accept explicit freshness. Unrecognized directives, variants and
-// responses requiring validation are misses in this private, memory-only cache.
+// Compute freshness from an explicit lifetime, accounting for time in transit.
 func imageExpiry(h http.Header, sent, received time.Time) time.Time {
 	if len(h.Values("Vary")) != 0 || len(h.Values("Date")) > 1 || len(h.Values("Age")) > 1 {
 		return time.Time{}

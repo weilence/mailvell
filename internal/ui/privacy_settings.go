@@ -15,7 +15,10 @@ func (v *View) privacySettings() {
 	ui.Divider()
 
 	// Keep each account's pending choice when saving another account refreshes Config.
-	type draft struct{ mode, note *ui.Signal[string] }
+	type draft struct {
+		mode, note    *ui.Signal[string]
+		styles, fonts *ui.Signal[bool]
+	}
 	drafts := make(map[string]draft)
 	ui.ScrollView().Style(wide, grow).Children(func() {
 		ui.Dynamic(func() {
@@ -26,24 +29,25 @@ func (v *View) privacySettings() {
 			}
 			for _, ac := range cfg.Accounts {
 				current := cfg.ImageMode(ac.ID)
+				ext := cfg.External[ac.ID]
 				d, ok := drafts[ac.ID]
 				if !ok {
-					d = draft{ui.NewSignal(current), ui.NewSignal("")}
+					d = draft{ui.NewSignal(current), ui.NewSignal(""), ui.NewSignal(ext.Styles), ui.NewSignal(ext.Fonts)}
 					drafts[ac.ID] = d
 				}
 				mode, note := d.mode, d.note
-				ui.Watch(mode.Get, func(value, prev string) {
-					if prev != "" && value != prev {
-						note.Set("")
-					}
-				})
+				saved := func() bool {
+					return mode.Get() == current && d.styles.Get() == ext.Styles && d.fonts.Get() == ext.Fonts
+				}
 				ui.Row().Style(wide, s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Text(ac.Email).Style(grow, s.MaxLines(1)).Tooltip(ac.Email)
 					ui.SelectNamed(mode, []string{mc.ImageStrict, mc.ImageSmart, mc.ImageAll}, imageModeName).Label("远程图片模式 " + ac.Email).Style(s.Width(150)).Disabled(v.state.Locked)
-					ui.Button("保存").Label("保存远程图片模式 " + ac.Email).Disabled(func() bool { return v.state.Locked.Get() || mode.Get() == current }).OnClick(func() {
+					ui.Button("保存").Label("保存远程图片模式 " + ac.Email).Disabled(func() bool {
+						return v.state.Locked.Get() || saved()
+					}).OnClick(func() {
 						if v.actions.SaveImageMode != nil {
 							note.Set("正在保存…")
-							v.actions.SaveImageMode(ac.ID, mode.Peek(), note)
+							v.actions.SaveImageMode(ac.ID, mode.Peek(), mc.ExternalResources{Styles: d.styles.Peek(), Fonts: d.fonts.Peek()}, note)
 						}
 					})
 				})
@@ -57,7 +61,12 @@ func (v *View) privacySettings() {
 						return "仅加载已授权邮件或发件人的图片，仍拦截疑似跟踪器。"
 					}
 				}).Style(v.muted(), wide)
-				ui.Show(func() bool { return note.Get() != "" }, func() { ui.Text(note).Style(v.muted(), wide) })
+				ui.Row().Style(wide, s.Gap(12)).Children(func() {
+					ui.Checkbox(d.styles, "允许外部样式表").Label("允许外部样式表 " + ac.Email).Disabled(v.state.Locked)
+					ui.Checkbox(d.fonts, "允许远程字体").Label("允许远程字体 " + ac.Email).Disabled(v.state.Locked)
+				})
+				ui.Text("这两项独立于图片模式。启用后，即使在严格保护下也可能暴露 IP 和阅读时间。").Style(v.muted(), wide)
+				ui.Show(func() bool { return note.Get() != "" && (note.Get() != "已保存" || saved()) }, func() { ui.Text(note).Style(v.muted(), wide) })
 			}
 			ui.Divider()
 			ui.Text("允许跟踪图片的来源").Style(s.FontWeight(s.Bold))

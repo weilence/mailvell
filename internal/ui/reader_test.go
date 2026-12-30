@@ -133,8 +133,9 @@ func TestNetworkProxySettings(t *testing.T) {
 func TestImageModeSettings(t *testing.T) {
 	ac := account.Account{ID: "one", Email: "one@example.org"}
 	state := NewState(&mc.Config{Accounts: []account.Account{ac, {ID: "two", Email: "two@example.org"}}}, &Mailbox{Account: ac})
-	v := NewView(state, Actions{SaveImageMode: func(id, mode string, note *ui.Signal[string]) {
+	v := NewView(state, Actions{SaveImageMode: func(id, mode string, external mc.ExternalResources, note *ui.Signal[string]) {
 		c := *state.Config.Peek()
+		c.External = map[string]mc.ExternalResources{id: external}
 		c.ImageModes = map[string]string{id: mode}
 		state.Config.Set(&c)
 		note.Set("已保存")
@@ -148,6 +149,12 @@ func TestImageModeSettings(t *testing.T) {
 		}
 	}
 	click("邮件隐私")
+	click("允许外部样式表 " + ac.Email)
+	click("允许远程字体 " + ac.Email)
+	click("保存远程图片模式 " + ac.Email)
+	if x := state.Config.Peek().External[ac.ID]; !x.Styles || !x.Fonts {
+		t.Fatal(x)
+	}
 	click("远程图片模式 two@example.org")
 	click("智能加载")
 	for _, mode := range []string{mc.ImageSmart, mc.ImageAll, mc.ImageStrict} {

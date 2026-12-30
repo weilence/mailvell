@@ -53,10 +53,14 @@ func (a *app) refreshCacheUsage() {
 		readings := make(map[string]view.CacheUsage, len(accounts))
 		for _, ac := range accounts {
 			used, err := disk.Usage(ctx, ac)
+			var images int64
+			if err == nil {
+				images, err = disk.RemoteImageUsage(ctx, ac)
+			}
 			if err != nil {
 				readings[ac.ID] = view.CacheUsage{Err: err.Error()}
 			} else {
-				readings[ac.ID] = view.CacheUsage{Used: used, Checked: true}
+				readings[ac.ID] = view.CacheUsage{Images: images, Used: used, Checked: true}
 			}
 		}
 		post(func() {
@@ -133,4 +137,22 @@ func (a *app) mergeCachedFlags(account acct.Account, folder string, page storage
 	if changed {
 		a.publish(&next)
 	}
+}
+
+func (a *app) clearRemoteImages(id string) {
+	ac, ok := a.Config.Peek().AccountByID(id)
+	p, disk := a.CachePanels[id], a.disk
+	if !ok || p == nil {
+		return
+	}
+	if disk == nil {
+		p.Note.Set("本地缓存不可用")
+		return
+	}
+	a.runForm("清除图片缓存", p.Note, func(ctx context.Context) (func(), error) {
+		if err := disk.ClearRemoteImages(ctx, ac); err != nil {
+			return nil, err
+		}
+		return func() { a.refreshCacheUsage(); p.Note.Set("图片缓存已清除") }, nil
+	})
 }

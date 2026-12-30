@@ -420,6 +420,9 @@ func (c *conversation) publishWith(load ThreadLoader) {
 		}
 		if card.open {
 			item.Message = card.message
+			if !invalid {
+				item.External = cfg.External[r.Key.Box]
+			}
 			if item.Allow {
 				item.TrackerHosts = cfg.TrackerHosts(r.Key.Box, mc.ImageSenderAddress(r.From))
 			}

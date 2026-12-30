@@ -44,7 +44,7 @@ func NewView() (*mygo.WebView, error) {
  {"trigger":{"url-filter":"^about:blank","resource-type":["document"]},"action":{"type":"ignore-previous-rules"}},
  {"trigger":{"url-filter":"^about:srcdoc","resource-type":["document"]},"action":{"type":"ignore-previous-rules"}},
  {"trigger":{"url-filter":"^data:","resource-type":["image","document"]},"action":{"type":"ignore-previous-rules"}},
- {"trigger":{"url-filter":"^mailvell-resource://localhost/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}`
+ {"trigger":{"url-filter":"^mailvell-resource://localhost/","resource-type":["image","style-sheet","font"]},"action":{"type":"ignore-previous-rules"}}`
 	list, err := mygo.CompileContentRules(id, rules+"]")
 	if err != nil {
 		return nil, err

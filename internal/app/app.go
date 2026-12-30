@@ -13,6 +13,7 @@ import (
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/mail/delivery"
 	"github.com/weilence/mailvell/internal/mail/drafts"
+	"github.com/weilence/mailvell/internal/mail/html"
 	"github.com/weilence/mailvell/internal/mail/operations"
 	"github.com/weilence/mailvell/internal/mail/sync"
 	mc "github.com/weilence/mailvell/internal/mailcore"
@@ -147,23 +148,30 @@ func (a *app) actions() view.Actions {
 		CopyMIME:         a.copyMIME,
 		SetImageSender:   a.setImageSender,
 		SetTrackerSource: a.setTrackerSource,
-		SaveImageMode:    a.saveImageMode,
-		GrantImages:      a.grantImages,
-		SaveImageProxy:   a.saveImageProxy,
-		OpenFolder:       a.open,
-		OpenSettings:     a.openSettings,
-		OpenAccounts:     a.openAccounts,
-		AddAccount:       a.newAccount,
-		CloseSettings:    a.closeSettings,
-		CloseAccounts:    a.closeAccounts,
-		DiscardAccounts:  a.discardAccounts,
-		SearchChanged:    a.searchChanged,
-		SearchRemote:     a.searchRemote,
-		SelectionChanged: a.selectionChanged,
-		Read:             a.read,
-		LoadThread:       a.loadThread,
-		ThreadSeen:       a.threadSeen,
-		LoadCachedThread: a.loadCachedThread,
+		ImageStore: func() mailhtml.ImageStore {
+			if a.disk == nil {
+				return nil
+			}
+			return a.disk
+		},
+		ClearRemoteImages: a.clearRemoteImages,
+		SaveImageMode:     a.saveImageMode,
+		GrantImages:       a.grantImages,
+		SaveImageProxy:    a.saveImageProxy,
+		OpenFolder:        a.open,
+		OpenSettings:      a.openSettings,
+		OpenAccounts:      a.openAccounts,
+		AddAccount:        a.newAccount,
+		CloseSettings:     a.closeSettings,
+		CloseAccounts:     a.closeAccounts,
+		DiscardAccounts:   a.discardAccounts,
+		SearchChanged:     a.searchChanged,
+		SearchRemote:      a.searchRemote,
+		SelectionChanged:  a.selectionChanged,
+		Read:              a.read,
+		LoadThread:        a.loadThread,
+		ThreadSeen:        a.threadSeen,
+		LoadCachedThread:  a.loadCachedThread,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},

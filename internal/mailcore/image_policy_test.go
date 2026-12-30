@@ -77,19 +77,20 @@ func TestImageModePersistence(t *testing.T) {
 		t.Fatal("invalid mode granted access")
 	}
 	for _, mode := range []string{ImageSmart, ImageAll, ImageStrict} {
-		next, err := st.PutImageMode(cfg, "one", mode)
+		ext := ExternalResources{Styles: mode == ImageSmart, Fonts: mode == ImageAll}
+		next, err := st.PutResourceSettings(cfg, "one", mode, ext)
 		if err != nil || next.ImageMode("one") != mode || cfg.ImageMode("one") != ImageStrict {
 			t.Fatal(mode, err)
 		}
 		saved, err := st.Load()
-		if err != nil || saved.ImageMode("one") != mode || saved.ImageMode("two") != ImageStrict || len(saved.ImageSenders) != 0 {
+		if err != nil || saved.External["one"] != ext || saved.ImageMode("one") != mode || saved.ImageMode("two") != ImageStrict || len(saved.ImageSenders) != 0 {
 			t.Fatal(mode, err)
 		}
 	}
-	if _, err := st.PutImageMode(cfg, "one", "bad"); err == nil {
+	if _, err := st.PutResourceSettings(cfg, "one", "bad", ExternalResources{}); err == nil {
 		t.Fatal("invalid mode saved")
 	}
-	if _, err := st.PutImageMode(cfg, "missing", ImageAll); err == nil {
+	if _, err := st.PutResourceSettings(cfg, "missing", ImageAll, ExternalResources{}); err == nil {
 		t.Fatal("unknown account")
 	}
 }

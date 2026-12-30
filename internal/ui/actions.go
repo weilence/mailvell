@@ -8,6 +8,7 @@ import (
 	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/account/oauth"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
 
@@ -52,39 +53,41 @@ type IdentitySubmission struct {
 // import this package.
 type Actions struct {
 	// Main window and navigation.
-	NewMessage       func()
-	Sync             func(more bool)
-	RetryQueue       func()
-	AbandonQueue     func()
-	RetryArchive     func()
-	SaveAttachment   func(mail.Attachment)
-	SaveAttachments  func([]mail.Attachment)
-	CopyMIME         func(Key)
-	NewReaderView    ReaderFactory
-	SaveImageMode    func(string, string, *ui.Signal[string])
-	SetTrackerSource func(mc.TrackerSource, bool)
-	SetImageSender   func(string, string, bool)
-	GrantImages      func(Key, string)
-	SaveImageProxy   func(mc.ImageProxySettings, *ui.Signal[string])
-	OpenFolder       func(account.Account, string)
-	OpenSettings     func()
-	OpenAccounts     func(string)
-	AddAccount       func()
-	CloseSettings    func()
-	CloseAccounts    func()
-	DiscardAccounts  func()
-	SearchChanged    func(string)
-	SearchRemote     func(string)
-	SelectionChanged func(Key, Key)
-	Read             func(Key)
-	LoadThread       ThreadLoader
-	LoadCachedThread ThreadLoader
-	SetSeen          func(Key, bool)
-	ThreadSeen       func(Key)
-	SetLabel         func(Key, string, bool)
-	Move             func(k Key, dest, role string)
-	Respond          func(Key, *mail.Message, string)
-	Folders          func(accountID string) []mail.Folder
+	NewMessage        func()
+	Sync              func(more bool)
+	RetryQueue        func()
+	AbandonQueue      func()
+	RetryArchive      func()
+	SaveAttachment    func(mail.Attachment)
+	SaveAttachments   func([]mail.Attachment)
+	CopyMIME          func(Key)
+	NewReaderView     ReaderFactory
+	ImageStore        func() mailhtml.ImageStore
+	ClearRemoteImages func(string)
+	SaveImageMode     func(string, string, mc.ExternalResources, *ui.Signal[string])
+	SetTrackerSource  func(mc.TrackerSource, bool)
+	SetImageSender    func(string, string, bool)
+	GrantImages       func(Key, string)
+	SaveImageProxy    func(mc.ImageProxySettings, *ui.Signal[string])
+	OpenFolder        func(account.Account, string)
+	OpenSettings      func()
+	OpenAccounts      func(string)
+	AddAccount        func()
+	CloseSettings     func()
+	CloseAccounts     func()
+	DiscardAccounts   func()
+	SearchChanged     func(string)
+	SearchRemote      func(string)
+	SelectionChanged  func(Key, Key)
+	Read              func(Key)
+	LoadThread        ThreadLoader
+	LoadCachedThread  ThreadLoader
+	SetSeen           func(Key, bool)
+	ThreadSeen        func(Key)
+	SetLabel          func(Key, string, bool)
+	Move              func(k Key, dest, role string)
+	Respond           func(Key, *mail.Message, string)
+	Folders           func(accountID string) []mail.Folder
 
 	// Inline account and sender-identity editors.
 	CancelAuthorization func()

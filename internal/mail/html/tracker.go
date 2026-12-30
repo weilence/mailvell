@@ -11,6 +11,7 @@ import (
 // ImageResource stays in Go. A single URL may be referenced by multiple
 // elements, including backgrounds encountered before the hidden pixel.
 type ImageResource struct {
+	kind        resourceKind
 	URL         string
 	HiddenPixel bool
 }

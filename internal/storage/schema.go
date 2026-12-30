@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/driver"
@@ -17,13 +18,14 @@ import (
 )
 
 type Cache struct {
-	keys    *vault.Keys
-	decoded decodedLRU
-	db      *sql.DB
-	root    string
-	files   sync.Mutex
-	limitMu sync.RWMutex
-	limits  map[string]int64
+	imageEpoch atomic.Uint64
+	keys       *vault.Keys
+	decoded    decodedLRU
+	db         *sql.DB
+	root       string
+	files      sync.Mutex
+	limitMu    sync.RWMutex
+	limits     map[string]int64
 }
 
 func DefaultDir() (string, error) {
@@ -138,6 +140,11 @@ func Open(dir string, keys *vault.Keys) (*Cache, error) {
 	if err = initSchema(db); err == nil {
 		// Grants belong to a message, never to the shared MIME object.
 		_, err = db.Exec(`
+ CREATE TABLE IF NOT EXISTS remote_images (
+ scope TEXT NOT NULL, id TEXT NOT NULL, meta BLOB NOT NULL, data BLOB NOT NULL,
+ touched INTEGER NOT NULL, UNIQUE(scope,id)
+ );
+ CREATE INDEX IF NOT EXISTS remote_image_age ON remote_images(touched);
  CREATE TABLE IF NOT EXISTS account_scopes (
  account_id TEXT NOT NULL, scope TEXT NOT NULL, sent_scope TEXT NOT NULL,
  PRIMARY KEY(account_id,scope,sent_scope)
