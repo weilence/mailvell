@@ -23,8 +23,7 @@ var (
 	selectedNav = s.Of(s.Background(s.Palette.Accent.Alpha(.14)), s.FontWeight(s.Bold))
 	active      = s.Of(selectedNav, s.Hover(s.Background(s.Palette.Accent.Alpha(.2))))
 
-	threadTint       = s.Background(s.Palette.Accent.Alpha(.11))
-	threadDisclosure = s.TextColor(s.LightDark(s.Hex("#176ccd"), s.Hex("#79b8ff")))
+	threadIcon = glyph("M4 3 H15 Q17 3 17 5 V12 Q17 14 15 14 H8 L3 18 V5 Q3 3 4 3 Z M10 17 H16 L21 21 V10")
 )
 
 func glyph(path string) *ui.SVG {
@@ -60,14 +59,12 @@ func iconAction(icon *ui.SVG, label string) ui.Element {
 }
 
 func (v *View) sidebar() {
-	ui.Column().Style(full, s.Background(s.Palette.Surface), s.Padding(12), s.Gap(10)).Children(func() {
-		ui.PrimaryButton("写邮件").Style(wide, s.Height(36)).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyN)).Disabled(v.state.Locked).OnClick(func() {
-			if v.actions.NewMessage != nil {
-				v.actions.NewMessage()
-			}
-		})
+	slim := v.state.SideCollapsed.Get
+	ui.Column().Style(full, s.Background(mailSide), s.TextColor(mailInk), s.Padding(6, 12, 0, 12), s.Gap(8), s.Overflow(s.Clip)).Children(func() {
+		v.writeButton()
+		v.pinnedFolders()
 		ui.Row().Style(wide, s.Align(s.Center), s.Gap(4)).Children(func() {
-			ui.Text("邮箱").Style(grow, v.muted(), v.font(13), s.FontWeight(s.Bold), s.PaddingLeft(8))
+			ui.Text("邮箱").Hidden(slim).Style(grow, v.muted(), v.font(13), s.FontWeight(s.Bold), s.PaddingLeft(8))
 			ui.Button("").Label("账号管理").Tooltip("账号管理").Disabled(v.state.Locked).Style(flat, s.PaddingX(4), s.Width(30), s.Height(30)).OnClick(func() {
 				if v.actions.OpenAccounts != nil {
 					v.actions.OpenAccounts("")
@@ -75,7 +72,7 @@ func (v *View) sidebar() {
 			}).Children(func() { ui.Icon(accountIcon).Style(s.FontSize(20)) })
 		})
 		ui.ScrollView().Label("邮箱目录").Style(wide, grow).Children(func() {
-			ui.Column().Style(wide, s.Gap(2), s.PaddingRight(mailScrollbarGutter)).Children(func() {
+			ui.Column().Style(wide, s.Gap(2), s.PaddingRight(mailScrollbarGutter), s.When(slim, s.PaddingRight(0))).Children(func() {
 				ui.DynamicOnFunc(func() []acct.Account { return v.state.Config.Get().Accounts }, func(accounts []acct.Account) {
 					for i, ac := range accounts {
 						current := ui.NewMemo(func() bool { return ac.ID == v.state.Box.Get().Account.ID })
@@ -94,50 +91,65 @@ func (v *View) sidebar() {
 							}
 							return text
 						}
-						account := ui.ButtonBase().Label(accountLabel).Tooltip(detail).
-							Description(func() string {
-								if open.Get() {
-									return detail() + "\n收起文件夹"
-								}
-								return detail() + "\n展开文件夹"
-							}).
-							Style(sidebarNav, s.PaddingLeft(4)).
-							OnClick(func() { open.Set(!open.Peek()) })
-						if i > 0 {
-							account.Style(s.MarginTop(6))
-						}
-						account.Children(func() {
-							ui.Show(func() bool { return status.Get().Failed || expired() }, func() {
-								ui.Icon(syncWarningIcon).Label("同步异常").Style(s.TextColor(s.Palette.Danger), s.FontSize(15), s.NoShrink(true))
-							})
-							ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold), s.When(current.Get, s.TextColor(s.Palette.Accent)))
-							ui.Icon(func() *ui.SVG {
-								if open.Get() {
-									return expandedIcon
-								}
-								return collapsedIcon
-							}).Style(v.muted(), s.NoShrink(true))
+						ui.Show(slim, func() {
+							ui.ButtonBase().Label(accountLabel+" 的目录").Tooltip(detail).Disabled(v.state.Locked).
+								Style(flat, wide, s.Height(38), s.Padding(0), s.When(current.Get, s.Background(mailChosen))).
+								Menu(func(m *ui.Menu) { v.folderMenu(m, ac) }).Children(func() { avatar(accountLabel, ac.ID, 24, true) })
 						})
-						if ac.Grant.ID != "" {
-							ui.Show(expired, func() {
-								ui.Button("授权失效，重新授权").Style(flat, wide, v.font(13), s.TextColor(s.Palette.Danger)).Disabled(v.state.Locked).OnClick(func() {
-									if v.actions.OpenAccounts != nil {
-										v.actions.OpenAccounts(ac.ID)
+						ui.Show(func() bool { return !slim() }, func() {
+							account := ui.ButtonBase().Label(accountLabel).Tooltip(detail).
+								Description(func() string {
+									if open.Get() {
+										return detail() + "\n收起文件夹"
 									}
+									return detail() + "\n展开文件夹"
+								}).
+								Style(sidebarNav, s.PaddingLeft(4)).
+								OnClick(func() { open.Set(!open.Peek()) })
+							if i > 0 {
+								account.Style(s.MarginTop(6))
+							}
+							account.Children(func() {
+								avatar(accountLabel, ac.ID, 24, true)
+								ui.Show(func() bool { return status.Get().Failed || expired() }, func() {
+									ui.Icon(syncWarningIcon).Label("同步异常").Style(s.TextColor(s.Palette.Danger), s.FontSize(15), s.NoShrink(true))
 								})
+								ui.Text(accountLabel).Style(grow, s.MaxLines(1), s.FontWeight(s.Bold), s.When(current.Get, s.TextColor(s.Palette.Accent)))
+								ui.Icon(func() *ui.SVG {
+									if open.Get() {
+										return expandedIcon
+									}
+									return collapsedIcon
+								}).Style(v.muted(), s.NoShrink(true))
 							})
-						}
-						ui.Show(open.Get, func() {
-							v.sidebarFolders(ac, current.Get)
+							if ac.Grant.ID != "" {
+								ui.Show(expired, func() {
+									ui.Button("授权失效，重新授权").Style(flat, wide, v.font(13), s.TextColor(s.Palette.Danger)).Disabled(v.state.Locked).OnClick(func() {
+										if v.actions.OpenAccounts != nil {
+											v.actions.OpenAccounts(ac.ID)
+										}
+									})
+								})
+							}
+							ui.Show(open.Get, func() {
+								v.sidebarFolders(ac, current.Get)
+							})
 						})
 					}
 				}, slices.Equal[[]acct.Account])
 			})
 		})
-		v.syncNotices()
-		ui.Button("").Label("设置").Tooltip("设置 ("+ui.ShortcutText(ui.Cmd, ui.KeyComma)+")").Disabled(v.state.Locked).Style(flat, wide, s.Height(36), s.PaddingLeft(18), s.Gap(10), s.Justify(s.Start)).OnClick(v.openSettings).Children(func() {
+		ui.Show(func() bool { return !slim() }, v.syncNotices, func() {
+			ui.Show(func() bool {
+				return v.state.SyncFailed.Get() || v.state.QueueFailed.Get() > 0 || v.state.Pending.Get() || v.state.QueueWait.Get() != "" || v.actions.CacheAvailable != nil && !v.actions.CacheAvailable()
+			}, func() {
+				iconAction(syncWarningIcon, "查看同步提示").Style(s.TextColor(s.Palette.Danger)).OnClick(func() { v.state.SideCollapsed.Set(false) })
+			})
+		})
+		ui.Divider().Style(wide, s.Background(mailLine))
+		ui.Button("").Label("设置").Tooltip("设置 ("+ui.ShortcutText(ui.Cmd, ui.KeyComma)+")").Disabled(v.state.Locked).Style(flat, wide, s.Height(36), s.PaddingLeft(10), s.Gap(10), s.Justify(s.Start), s.When(slim, s.Padding(0), s.Justify(s.Center))).OnClick(v.openSettings).Children(func() {
 			ui.Icon(settingsIcon).Style(s.FontSize(17))
-			ui.Text("设置")
+			ui.Text("设置").Hidden(slim)
 		})
 	})
 }
@@ -236,21 +248,10 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 			}
 		}
 	})
-	ui.Column().Disabled(v.state.Locked).Style(full, s.Padding(12), s.Gap(10)).Children(func() {
-		ui.Text(func() string {
-			b := v.state.Box.Get()
-			if name := FolderLabels(b.Folders)[b.Folder]; name != "" {
-				return name
-			}
-			return FolderName(mail.Folder{Name: b.Folder})
-		}).Style(v.heading(), line).TooltipTruncated()
-		ui.SearchField(v.state.Query).Placeholder("搜索已缓存邮件的主题、地址和正文").Label("搜索已缓存邮件").
-			Tooltip("匹配当前文件夹全部已缓存邮件的主题、发件人、收件人、抄送和已缓存正文。不访问网络，最多显示最新 200 封。").
-			Style(wide).OnChange(func() {
-			if v.actions.SearchChanged != nil {
-				v.actions.SearchChanged(v.state.Query.Peek())
-			}
-		})
+	ui.Column().Disabled(v.state.Locked).Style(mailPane, s.PaddingX(8)).Children(func() {
+		sel := v.selection()
+		ui.Show(sel.active.Get, func() { v.selectionBar(sel) }, func() { v.listHeader(sel) })
+		local := v.draftSection()
 		rows := ui.NewMemoFunc(func() []Row {
 			if sv := v.state.Search.Get(); sv != nil {
 				return SearchRows(v.state.Box.Get(), sv)
@@ -261,7 +262,9 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		searching := ui.NewMemo(func() bool { return v.state.Search.Get() != nil })
 		ui.Show(searching.Get, func() {
 			if v.actions.SearchRemote != nil {
-				ui.Show(func() bool { return v.state.Box.Get().Account.Protocol() == acct.Gmail }, func() {
+				ui.Show(func() bool {
+					return v.state.Box.Get().Account.Protocol() == acct.Gmail && v.state.Filters.Get() == (SearchFilters{})
+				}, func() {
 					ui.Button("在 Gmail 中搜索当前标签").Tooltip("将搜索词发送给 Google，支持 Gmail 搜索语法").
 						Disabled(func() bool {
 							sv := v.state.Search.Get()
@@ -282,24 +285,40 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 		pull := v.newPullRefresh()
 		ui.Column().Style(wide, grow).OnScroll(pull.scroll).Children(func() {
 			pull.header()
-			ui.Show(func() bool { return len(rows.Get()) == 0 && !pull.loading.Get() }, func() {
+			ui.Show(func() bool { return len(rows.Get()) == 0 && !local() && !pull.loading.Get() }, func() {
 				ui.Text(func() string { return v.listEmptyText() }).Style(v.muted(), s.Padding(10))
 				ui.Show(func() bool { return v.listEmptyHint() != "" }, func() {
 					ui.Text(func() string { return v.listEmptyHint() }).Style(v.muted(), s.PaddingLeft(10), s.PaddingRight(10), s.PaddingBottom(10))
 				})
 			})
 			ui.Dynamic(func() {
-				comfortable := v.state.Density.Get() == DensityComfortable
+				density := v.state.Density.Get()
+				scale := TextSizeScale(v.state.TextSize.Get())
 				rowHeight := messageRowHeight(v.state.Density.Get(), v.state.TextSize.Get())
 				scroll := v.state.ListScroll
 				if searching.Get() {
 					scroll = v.state.SearchScroll
 				}
-				ui.List(rows.Get, func(r Row) messageListKey { return messageListKey{Key: r.Key, Child: r.Child} }, func(r Row, item ui.ListRow) {
-					item.Element().Style(s.Height(rowHeight))
-					v.messageRow(r, item, comfortable, expanded)
+				var matches searchMatches
+				if searching.Get() {
+					sv := v.state.Search.Get()
+					if sv != nil && !sv.Remote {
+						matches = compileSearchMatches(sv.Query, v.state.Filters.Get())
+					}
+				}
+				var multi *mailSelection
+				if sel.active.Get() {
+					multi = sel
+				}
+				list := ui.List(rows.Get, func(r Row) messageListKey { return messageListKey{Key: r.Key, Child: r.Child} }, func(r Row, item ui.ListRow) {
+					height := rowHeight
+					if r.Expanded {
+						height = threadHeadingHeight * scale
+					}
+					item.Element().Style(s.Height(height))
+					v.messageRow(r, item, density, expanded, multi, matches)
 				}).
-					Select(listChoice).KeepAccent().MenuKeepsSelection().EstimatedRowHeight(rowHeight).
+					KeepAccent().SelectionColor(mailChosen).SelectionTextColor(mailInk).MenuKeepsSelection().EstimatedRowHeight(rowHeight).
 					NearEnd(8).
 					EndReached(func(int) {
 						if searching.Get() || v.state.Locked.Peek() {
@@ -325,7 +344,11 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 							name += " 可离线阅读"
 						}
 						return name
-					}).Label("邮件列表").Style(wide, grow, s.PaddingRight(mailScrollbarGutter)).TrackScroll(scroll)
+					})
+				if multi == nil {
+					list.Select(listChoice)
+				}
+				list.Label("邮件列表").Style(wide, grow, s.PaddingRight(mailScrollbarGutter)).TrackScroll(scroll)
 			})
 
 		})
@@ -357,84 +380,128 @@ func (v *View) messageList(groups *ui.Memo[[][]Row], jump *ui.Signal[*Key]) {
 				})
 			})
 		})
+		ui.Show(func() bool { return !searching.Get() && len(v.state.Box.Get().Items) > 0 }, func() {
+			ui.Row().Style(wide, s.Height(36), s.PaddingX(12), s.Align(s.Center), v.font(12), s.TextColor(mailMuted), s.BorderWidth(1, 0, 0, 0), s.BorderColor(mailLine)).Children(func() {
+				ui.Text(func() string { return fmt.Sprintf("%d 封邮件", len(v.state.Box.Get().Items)) }).Style(grow).Tooltip("当前文件夹已加载的邮件")
+				ui.Text(func() string {
+					cached, unread := 0, 0
+					for _, r := range v.state.Box.Get().Items {
+						if r.Cached {
+							cached++
+						}
+						if !r.Seen {
+							unread++
+						}
+					}
+					return fmt.Sprintf("%d 封离线可读 · %d 封未读", cached, unread)
+				}).Tooltip("仅统计已加载的邮件")
+			})
+		})
 	})
 }
 
-func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui.Set[Key]) {
-	unselected := func() bool { return !item.Selected() }
-	secondary := s.When(unselected, s.TextColor(s.Palette.TextMuted))
+func (v *View) messageRow(r Row, item ui.ListRow, density string, expanded *ui.Set[Key], multi *mailSelection, matches searchMatches) {
 	row := item.Element()
+	row.Style(s.Radius(10), s.TextColor(mailInk), s.When(func() bool { return !item.Selected() }, s.Hover(s.Background(mailHover)), s.Pressed(s.Background(mailChosen))))
 	if r.Expanded || r.Child {
-		row.Style(s.When(unselected, threadTint))
+		row.Style(s.When(func() bool { return !item.Selected() }, s.Background(mailGroup)))
 		switch {
 		case r.Expanded:
-			row.Style(s.Radius(6, 6, 0, 0))
+			row.Style(s.Radius(10, 10, 0, 0))
 		case r.LastChild:
-			row.Style(s.Radius(0, 0, 6, 6))
+			row.Style(s.Radius(0, 0, 10, 10))
 		default:
 			row.Style(s.Radius(0))
 		}
 	}
-	inset := float32(20)
-	if r.Child {
-		inset = 28
+	var checkbox func()
+	if multi != nil {
+		checkbox = multi.row(r, row)
+	} else {
+		row.ContextMenu(func(menu *ui.Menu) {
+			b := v.state.Box.Peek()
+			summary, ok := v.locate(r.Key)
+			if !ok || v.state.Locked.Peek() {
+				return
+			}
+			seen := summary.Seen
+			menu.Item(markLabel(seen)).OnClick(func() {
+				if cur, ok := v.locate(r.Key); ok && cur.Seen == seen && v.actions.SetSeen != nil {
+					v.actions.SetSeen(r.Key, !seen)
+				}
+			})
+			menu.Separator()
+			v.labelMenu(menu, b, summary)
+			menu.Submenu("移动到", func(sub *ui.Menu) { v.moveMenu(sub, b, r.Key) }).Disabled(!canMove(b))
+			menu.Item("归档").OnClick(func() {
+				if v.actions.Move != nil {
+					v.actions.Move(r.Key, "", "archive")
+				}
+			})
+			menu.Item("移至废纸篓").OnClick(func() {
+				if v.actions.Move != nil {
+					v.actions.Move(r.Key, "", "trash")
+				}
+			})
+		})
+	}
+	unread := !r.Seen || r.Unread > 0
+	compact := density == DensityCompact
+	diameter := float32(36)
+	switch density {
+	case DensityStandard:
+		diameter = 32
+	case DensityCompact:
+		diameter = 26
+	}
+	inset := float32(13)
+	if !compact {
+		inset += diameter + 11
 	}
 	ui.Divider().AccessHidden(true).Style(
-		s.Position(s.Absolute), s.Top(0), s.Left(inset), s.Right(10), s.Height(1),
-		s.Background(s.Palette.Border), s.When(item.Selected, s.Background(s.Palette.AccentText.Alpha(.24))),
-		s.When(func() bool { return item.Index() == 0 }, s.Opacity(0)),
+		s.Position(s.Absolute), s.Top(0), s.Left(inset), s.Right(10), s.Height(1), s.Background(mailLine),
+		s.When(func() bool { return item.Index() == 0 || r.Expanded }, s.Opacity(0)),
 	)
-	row.ContextMenu(func(menu *ui.Menu) {
-		b := v.state.Box.Peek()
-		summary, ok := v.locate(r.Key)
-		if !ok || v.state.Locked.Peek() {
-			return
+	secondary := s.TextColor(mailMuted)
+	ui.Row().Style(full, s.PaddingX(0), s.PaddingRight(9), s.Align(s.Center)).Children(func() {
+		ui.Box().AccessHidden(true).Style(s.Width(3), s.Height(diameter), s.Radius(2), s.MarginRight(10), s.When(unread, s.Background(mailAccent)))
+		if checkbox != nil {
+			checkbox()
 		}
-		seen := summary.Seen
-		menu.Item(markLabel(seen)).OnClick(func() {
-			if cur, ok := v.locate(r.Key); ok && cur.Seen == seen && v.actions.SetSeen != nil {
-				v.actions.SetSeen(r.Key, !seen)
+		name := sender(r.From)
+		if len(r.Members) > 0 {
+			size := diameter
+			if compact {
+				size = 18
 			}
-		})
-		menu.Separator()
-		v.labelMenu(menu, b, summary)
-		menu.Submenu("移动到", func(sub *ui.Menu) { v.moveMenu(sub, b, r.Key) }).Disabled(!canMove(b))
-		menu.Item("归档").OnClick(func() {
-			if v.actions.Move != nil {
-				v.actions.Move(r.Key, "", "archive")
-			}
-		})
-		menu.Item("移至废纸篓").OnClick(func() {
-			if v.actions.Move != nil {
-				v.actions.Move(r.Key, "", "trash")
-			}
-		})
-	})
-	unread := !r.Seen || r.Unread > 0
-	ui.Row().Style(wide, s.Padding(10), s.PaddingLeft(inset-14), s.Gap(5)).Children(func() {
-		ui.Column().Style(s.Width(9), s.PaddingTop(3)).Children(func() {
-			if unread {
-				ui.Text("●").Style(s.When(unselected, s.TextColor(s.Palette.Accent)), s.FontSize(10))
-			}
-		})
-		ui.Column().Style(grow, s.Gap(5)).Children(func() {
-			ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
-				name := sender(r.From)
-				if r.Participants != "" {
-					name = r.Participants
-				}
-				ui.Text(name).Style(grow, s.MaxLines(1))
-				if r.HasAttachments {
-					ui.Icon(clipIcon).Style(secondary, v.font(13)).Label("含附件").Tooltip("含附件")
-				}
-				if r.Cached {
-					ui.Icon(offlineIcon).Style(secondary, v.font(13)).Label("可离线阅读").Tooltip("可离线阅读")
-				}
-				ui.Text(ListDate(r.Date, time.Now())).Style(secondary, v.font(12))
+			ui.Box().Style(s.Width(size), s.Align(s.Center), s.Justify(s.Center), s.MarginRight(11)).Children(func() {
+				ui.Icon(threadIcon).Style(s.FontSize(min(size, 21)), s.TextColor(mailAccent))
 			})
-			ui.Row().Style(wide, s.Gap(6), s.Align(s.Center)).Children(func() {
-				subject := ui.Text(title(r.Subject)).Style(grow, s.MaxLines(1)).TooltipTruncated()
-				if unread {
+			name = r.Participants
+		} else if !compact {
+			avatar(name, r.From, diameter, false)
+			ui.Box().Style(s.Width(11))
+		}
+		gap := float32(2)
+		if density == DensityComfortable {
+			gap = 4
+		}
+		ui.Column().Style(grow, s.Gap(gap)).Children(func() {
+			if !r.Expanded {
+				ui.Row().Style(wide, s.Gap(5), s.Align(s.Center)).Children(func() {
+					matchedText(name, matches.sender).Style(grow, s.MaxLines(1), v.font(14), s.FontWeight(s.Semibold)).TooltipTruncated()
+					if r.HasAttachments {
+						ui.Icon(clipIcon).Style(secondary, v.font(13)).Label("含附件").Tooltip("含附件")
+					}
+					if r.Cached {
+						ui.Icon(offlineIcon).Style(secondary, v.font(13)).Label("可离线阅读").Tooltip("可离线阅读")
+					}
+					ui.Text(ListDate(r.Date, time.Now())).Style(secondary, v.font(12), s.NoShrink(true))
+				})
+			}
+			ui.Row().Style(wide, s.Gap(4), s.Align(s.Center)).Children(func() {
+				subject := matchedText(title(r.Subject), matches.subject).Style(grow, v.font(14), s.MaxLines(1)).TooltipTruncated()
+				if unread || r.Expanded {
 					subject.Style(s.FontWeight(s.Bold))
 				}
 				if len(r.Members) > 0 {
@@ -442,12 +509,9 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 					if r.Expanded {
 						label, icon = "收起线程", expandedIcon
 					}
-					ui.ButtonBase().Label(label).
-						Description(fmt.Sprintf("%s，%d 封邮件", title(r.Subject), len(r.Members))).Tooltip(label).
-						Style(flat, s.PaddingX(4), s.Height(22), s.Gap(3),
-							s.When(unselected, threadDisclosure),
-							s.Hover(s.Background(s.Palette.Text.Alpha(.07))),
-							s.When(item.Selected, s.Hover(s.Background(s.Palette.AccentText.Alpha(.14))))).
+					ui.ButtonBase().Label(label).Description(fmt.Sprintf("%s，%d 封邮件", title(r.Subject), len(r.Members))).Tooltip(label).
+						Style(flat, s.PaddingX(4), s.Height(22), s.Gap(3), s.TextColor(mailAccent), s.Background(mailAccent.Alpha(.08)),
+							s.Hover(s.Background(mailAccent.Alpha(.16))), s.Pressed(s.Background(mailAccent.Alpha(.25)))).
 						OnClick(func() {
 							for _, key := range r.Members {
 								expanded.Set(key, !r.Expanded)
@@ -458,10 +522,27 @@ func (v *View) messageRow(r Row, item ui.ListRow, comfortable bool, expanded *ui
 					})
 				}
 			})
-			if comfortable && r.Preview != "" {
-				ui.Text(r.Preview).Style(secondary, v.font(13), line).Tooltip(r.Preview)
+			if !compact && !r.Expanded && r.Preview != "" {
+				matchedText(r.Preview, matches.text).Style(secondary, v.font(13), line).TooltipTruncated()
 			}
 		})
+	})
+}
+
+var avatarColors = []s.Color{s.Hex("#d7e6ff"), s.Hex("#f8e0c6"), s.Hex("#d5e7e2"), s.Hex("#f7e1de"), s.Hex("#e6defb")}
+
+func avatar(name, id string, diameter float32, square bool) {
+	var seed uint32
+	for _, r := range id {
+		seed = seed*31 + uint32(r)
+	}
+	radius := diameter / 2
+	if square {
+		radius = 7
+	}
+	ui.Box().AccessHidden(true).Style(s.Width(diameter), s.Height(diameter), s.NoShrink(true), s.Radius(radius),
+		s.Background(avatarColors[seed%uint32(len(avatarColors))]), s.TextColor(s.Hex("#303945")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(avatarInitial(name)).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.MaxLines(1))
 	})
 }
 

@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/weilence/mailvell/internal/mail"
+	"github.com/weilence/mailvell/internal/mail/codec"
 	"github.com/weilence/mailvell/internal/mail/html"
 	mc "github.com/weilence/mailvell/internal/mailcore"
 )
@@ -26,21 +27,25 @@ func (c *conversation) pane(rows *ui.Memo[[]Row], jump *ui.Signal[*Key], mount f
 	// Keep the native surface at its final size even between folders.
 	// Cover both title and content until the same page is ready.
 	covered := func() bool { return c.displayedSubject.Get() == "" && !c.unavailable.Get() }
-	ui.Column().Style(full).Children(func() {
+	ui.Column().Style(mailPane).Children(func() {
 		ui.Column().Style(full, s.PaddingX(18), s.PaddingY(12), s.Gap(10)).IgnoreInput(covered).AccessHidden(covered).Children(func() {
 			v.conversationHeader(rows, c)
-			mount()
+			if v.actions.RespondInline != nil {
+				c.readAndReply(rows, mount)
+			} else {
+				mount()
+			}
 			c.watch(rows, jump)
 		})
 		ui.Show(covered, func() {
-			ui.Column().Style(full, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Background(s.Palette.Background)).Children(v.emptyReader)
+			ui.Column().Style(full, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Background(mailPaper)).Children(v.emptyReader)
 		})
 	})
 }
 
 func (v *View) conversationHeader(rows *ui.Memo[[]Row], c *conversation) {
 	v.conversationToolbar(rows.Get, c.expandAll, nil)
-	ui.Divider()
+	ui.Divider().Style(wide, s.Background(mailLine))
 	ui.Row().Label("邮件标题栏").Style(wide, s.Align(s.Center), s.Gap(6)).Children(func() {
 		subject := func() string {
 			if text := c.displayedSubject.Get(); text != "" {
@@ -48,7 +53,24 @@ func (v *View) conversationHeader(rows *ui.Memo[[]Row], c *conversation) {
 			}
 			return "\u3000" // Reserve the title line under the empty-state cover.
 		}
-		ui.Text(subject).Label("邮件主题").Style(v.heading(), grow, s.LineHeight(1.5), s.MaxLines(1)).Tooltip(subject).Selectable()
+		ui.Text(subject).Label("邮件主题").Style(v.heading(), v.font(22), grow, s.LineHeight(1.5), s.MaxLines(1)).Tooltip(subject).Selectable()
+		ui.Show(func() bool { return len(rows.Get()) > 1 }, func() {
+			target := ui.NewMemo(func() mail.Summary {
+				k := v.state.Chosen.Get()
+				for _, row := range rows.Get() {
+					if row.Key == k {
+						return row.Summary
+					}
+				}
+				return mail.Summary{}
+			})
+			ui.ButtonBase().Label("返回当前邮件").Tooltip(func() string { return "定位到当前邮件 · " + target.Get().From }).
+				Style(flat, s.Background(mailGroup), s.Radius(15), s.Padding(5, 9), s.Gap(6), s.Hover(s.Background(mailHover))).
+				OnClick(c.locateCurrent).Children(func() {
+				ui.Text(func() string { return strconv.Itoa(len(rows.Get())) + " 封邮件" }).Style(v.muted(), v.font(12))
+				ui.Text(func() string { return sender(target.Get().From) }).Style(v.font(12), s.MaxWidth(82), s.MaxLines(1))
+			})
+		})
 	})
 }
 
@@ -115,7 +137,7 @@ func (v *View) conversationToolbar(rows func() []Row, expand func(bool), cached 
 	}
 	ui.Toolbar(func() {
 		respond := func(icon *ui.SVG, action string) ui.Element {
-			return iconAction(icon, action).Disabled(disabled).OnClick(func() {
+			return iconAction(icon, action).Tooltip(action).Disabled(disabled).OnClick(func() {
 				t := current.Peek()
 				if t.message != nil {
 					v.actions.Respond(t.key, t.message, action)
@@ -157,8 +179,12 @@ func (v *View) conversationToolbar(rows func() []Row, expand func(bool), cached 
 
 		if expand != nil {
 			ui.Show(func() bool { return current.Get().thread }, func() {
-				iconAction(expandAllIcon, "全部展开").Style(s.MarginLeft(8)).OnClick(func() { expand(true) })
-				iconAction(collapseAllIcon, "全部收起").OnClick(func() { expand(false) })
+				iconAction(expandAllIcon, "全部展开").Disabled(func() bool {
+					return !slices.ContainsFunc(v.state.OpenCards.Get(), func(card CardState) bool { return !card.Open })
+				}).Style(s.MarginLeft(8)).OnClick(func() { expand(true) })
+				iconAction(collapseAllIcon, "全部收起").Disabled(func() bool {
+					return !slices.ContainsFunc(v.state.OpenCards.Get(), func(card CardState) bool { return card.Open })
+				}).OnClick(func() { expand(false) })
 			})
 		}
 		ui.Show(func() bool { return current.Get().list }, func() {
@@ -461,6 +487,10 @@ func (c *conversation) command(text string) {
 		return
 	}
 	id, e := strconv.Atoi(fields[1])
+	if e == nil && (fields[2] == "save-selected" || fields[2] == "zip-selected") {
+		c.saveSelected(id, fields[3], fields[2] == "zip-selected")
+		return
+	}
 	n, err := strconv.Atoi(fields[3])
 	if err != nil || e != nil || n < 0 {
 		return
@@ -485,17 +515,38 @@ func (c *conversation) dispatch(id int, action string, n int) {
 			}
 			return
 		}
-		if action == "toggle" || action == "select" {
-			if action == "toggle" && len(c.cards) > 1 {
+		switch action {
+		case "copy-from", "copy-to", "copy-cc":
+			value := card.row.From
+			if action == "copy-to" {
+				value = card.row.To
+			} else if action == "copy-cc" {
+				value = card.row.Cc
+			}
+			if list := codec.AddressList(value); n < len(list) && list[n].Address != "" {
+				ui.Current().Clipboard().SetText(list[n].Address)
+			}
+			return
+		case "toggle":
+			// Disclosure changes visibility only. A header click below also
+			// makes the mail the target of the native toolbar.
+			if len(c.cards) > 1 {
 				card.open = !card.open
+				c.publish()
+			}
+			return
+		case "header", "select":
+			if action == "header" {
+				if len(c.cards) > 1 && k == c.selected {
+					card.open = !card.open
+					c.publish()
+					return
+				}
+				card.open = true
 			}
 			if card.open && k != c.selected {
 				c.local = k
 				v.state.Chosen.Set(k)
-				return
-			}
-			if action == "toggle" {
-				c.publish()
 			}
 			return
 		}
@@ -575,6 +626,44 @@ func (c *conversation) dispatch(id int, action string, n int) {
 			if links := c.links[id]; n < len(links) && links[n] != "" {
 				c.openURL(links[n])
 			}
+		}
+		return
+	}
+}
+
+// Resolve only visible MIME parts in the current card, never paths supplied by
+// the page. Reject the whole selection if a stale or duplicate index arrives.
+func (c *conversation) saveSelected(id int, raw string, asZIP bool) {
+	v := c.view
+	if v.state.Locked.Peek() || v.state.Chosen.Peek() != c.selected {
+		return
+	}
+	for _, card := range c.cards {
+		if card.id != id || !card.open || card.message == nil {
+			continue
+		}
+		m := card.message
+		var files []mail.Attachment
+		last := -1
+		for value := range strings.SplitSeq(raw, ",") {
+			i, err := strconv.Atoi(value)
+			if err != nil || i <= last || i >= len(m.Attachments) || embeddedFile(m, m.Attachments[i], c.embedded[id]) {
+				return
+			}
+			files = append(files, m.Attachments[i])
+			last = i
+		}
+		if asZIP {
+			if len(files) > 1 && v.actions.SaveAttachmentZIP != nil {
+				v.actions.SaveAttachmentZIP(files)
+			}
+			return
+		}
+		if len(files) == 1 && v.actions.SaveAttachment != nil {
+			v.actions.SaveAttachment(files[0])
+		}
+		if len(files) > 1 && v.actions.SaveAttachments != nil {
+			v.actions.SaveAttachments(files)
 		}
 		return
 	}

@@ -114,15 +114,17 @@ func (v *View) Root() {
 		ui.Shortcut(ui.Ctrl, ui.KeyR, refresh)
 	}
 	ui.Column().Style(full, s.Background(s.Palette.Background)).Children(func() {
-		if CustomTitleBar {
-			v.windowBar()
-		}
+		ui.Show(func() bool { return len(v.state.Config.Get().Accounts) > 0 }, v.mailBar, func() {
+			if CustomTitleBar {
+				v.windowBar()
+			}
+		})
 		v.loginWarning()
 		ui.Show(func() bool { return len(v.state.Config.Get().Accounts) > 0 }, v.inbox, v.welcome)
 	})
 }
 
-func (v *View) syncNotices() {
+func (v *View) operationToasts() {
 	ctx := ui.Current()
 	ui.Watch(v.state.Status.Get, func(message, previous string) {
 		if message == previous || message == "" || message == "就绪" ||
@@ -134,6 +136,9 @@ func (v *View) syncNotices() {
 		}
 		ctx.AddToast(ui.Toast{ID: "mail-operation", Title: message})
 	})
+}
+
+func (v *View) syncNotices() {
 	if v.actions.CacheAvailable != nil && !v.actions.CacheAvailable() {
 		ui.Text("本地缓存异常").Style(v.muted()).Tooltip("部分离线邮件或待归档副本可能无法读取")
 	}
@@ -193,11 +198,10 @@ func (v *View) syncNotices() {
 }
 
 func (v *View) inbox() {
+	v.operationToasts()
 	groups := v.threadGroups()
 	jump := ui.NewSignal[*Key](nil)
-	ui.Split(v.state.SideWidth, v.sidebar, func() {
-		ui.Split(v.state.ListWidth, func() { v.messageList(groups, jump) }, func() { v.reader(groups, jump) }).Limits(ui.SplitLimits{FirstMin: 280, FirstMax: 580, SecondMin: 440}).Reset(DefaultList).Label("邮件列表宽度").Style(full)
-	}).Limits(ui.SplitLimits{FirstMin: 174, FirstMax: 360, SecondMin: 724}).Reset(DefaultSide).Label("邮箱导航宽度").Style(wide, grow)
+	v.mailPanes(func() { v.messageList(groups, jump) }, func() { v.reader(groups, jump) })
 	// Do not start a read (and mark it seen) while the page cannot display it.
 	type selection struct {
 		k     Key

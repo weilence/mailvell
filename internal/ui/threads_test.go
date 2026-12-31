@@ -47,7 +47,7 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 			}
 			background := func(label string) color.RGBA {
 				r := rect(label)
-				return tt.Image().RGBAAt(int(r.X)+2, int(r.Y+r.H/2))
+				return tt.Image().RGBAAt(int(r.X)+7, int(r.Y+r.H/2))
 			}
 			countHasColor := func(want func(color.RGBA) bool) bool {
 				r := rect("2")
@@ -75,12 +75,13 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 				t.Fatal("collapsed thread should show the blue count on the regular list background")
 			}
 			click("展开线程")
-			if rect(head).H != rect(child).H || rect(head).H != rect(other).H {
+			tt.MoveTo(ui.Point{})
+			if rect(head).H != threadHeadingHeight || rect(child).H != rect(other).H {
 				t.Fatal("thread children should use normal message row height", rect(head), rect(child), rect(other))
 			}
 			tint := background(head)
 			if tint == plain || background(child) != tint || background(other) != plain {
-				t.Fatal("expanded header and children should share one tint")
+				t.Fatal("expanded header and children should share one tint", tint, background(child), plain, background(other))
 			}
 			divider := func(label string) color.RGBA {
 				t.Helper()
@@ -100,8 +101,8 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 			}
 			click(head)
 			selected := background(head)
-			if selected == tint || !countHasColor(func(c color.RGBA) bool { return c.R >= 225 && c.G >= 225 && c.B >= 225 }) {
-				t.Fatal("selected thread should show a light count over the selection")
+			if selected == tint || !countHasColor(func(c color.RGBA) bool { return int(c.B)-int(c.R) > 65 }) {
+				t.Fatal("selected thread should keep its blue disclosure on the light selection")
 			}
 			click(child)
 			divider(child)
@@ -114,6 +115,7 @@ func TestThreadListUsesContinuousTintAndConsistentSelection(t *testing.T) {
 				t.Fatal("selecting a standalone mail should use the same selection color")
 			}
 			click("收起线程")
+			tt.MoveTo(ui.Point{})
 			if _, visible := tt.Find(child); visible || background(head) != plain {
 				t.Fatal("closing an unselected thread should remove the tint and its child rows")
 			}
@@ -221,5 +223,56 @@ func TestThreadDisplayOrdersByDateThenUID(t *testing.T) {
 	}
 	if groups[0][0].Key.UID != 4 || !rows[4].LastChild {
 		t.Fatal("lost thread head or last row")
+	}
+}
+
+func TestThreadMultiSelection(t *testing.T) {
+	box := &Mailbox{Account: account.Account{ID: "one"}, Folder: "INBOX", Items: []mail.Summary{
+		{UID: 3, Validity: 1, Parent: "first", Subject: "Re: Planning"},
+		{UID: 2, Validity: 1, MessageID: "first", Subject: "Planning"},
+		{UID: 1, Validity: 1, Subject: "Other"},
+	}}
+	st := NewState(&mc.Config{}, box)
+	var got []Key
+	v := NewView(st, Actions{MarkMany: func(ks []Key, seen bool, done func()) {
+		if !seen {
+			t.Fatal("unexpected mark action")
+		}
+		got = ks
+		done()
+	}})
+	tt := ui.NewTester(func() { v.messageList(v.threadGroups(), nil) }, 360, 600)
+	defer tt.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("选择")
+	click("选择会话 Re: Planning")
+	click("展开线程")
+	if !tt.HasText("已选 2 封") {
+		t.Fatal(tt.Texts())
+	}
+	click("选择邮件 Planning")
+	if !tt.HasText("已选 1 封") {
+		t.Fatal(tt.Texts())
+	}
+	click("收起线程")
+	click("选择邮件 Other")
+	click("批量标为已读")
+	if len(got) != 2 || !slices.Contains(got, box.Key(box.Items[0])) || !slices.Contains(got, box.Key(box.Items[2])) || st.Chosen.Peek() != (Key{}) || !tt.HasText("选择") {
+		t.Fatal(got, st.Chosen.Peek(), tt.Texts())
+	}
+	click("选择")
+	click("选择邮件 Other")
+	st.Search.Set(&SearchView{Query: "Other", Items: box.Items[2:]})
+	tt.Frame()
+	if tt.HasText("已选 1 封") || tt.HasText("选择邮件 Other") {
+		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
 	}
 }

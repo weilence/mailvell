@@ -16,6 +16,19 @@ import (
 // composer, the MIME builder and locally persisted drafts.
 const MaxDraftAttachmentBytes = 18 << 20
 
+// DraftSource links an inline draft to the specific mailbox row it came from.
+// Message-ID alone can be absent or shared by copies of a message.
+type DraftSource struct {
+	Scope, Folder, RemoteID, MessageID, Sent string
+	Validity, UID                            uint32
+}
+
+type replyContext struct {
+	InReplyTo, References, RemoteThread string
+	Source                              DraftSource
+	QuoteBytes                          int
+}
+
 // Draft is one unsent local message. Attachments are stored with the draft
 // row so they can never be collected by the message body cache. Account and
 // sender signatures let recovery detect deleted or changed identities
@@ -36,6 +49,8 @@ type Draft struct {
 	Subject          string
 	Body             string
 	Inline           bool
+	Source           DraftSource
+	QuoteBytes       int
 	Attachments      []mail.Attachment
 	Created          int64
 	Updated          int64
@@ -91,13 +106,13 @@ func (c *Cache) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
 	if d.Inline {
 		inline = 1
 	}
-	replyContext := d.InReplyTo
-	if d.References != "" || d.RemoteThread != "" {
-		encoded, err := json.Marshal(struct{ InReplyTo, References, RemoteThread string }{d.InReplyTo, d.References, d.RemoteThread})
+	encodedReply := d.InReplyTo
+	if d.References != "" || d.RemoteThread != "" || d.Source.UID != 0 {
+		encoded, err := json.Marshal(replyContext{d.InReplyTo, d.References, d.RemoteThread, d.Source, d.QuoteBytes})
 		if err != nil {
 			return Draft{}, err
 		}
-		replyContext = string(encoded)
+		encodedReply = string(encoded)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO drafts(
  id,position,account_id,sender_id,account_signature,sender_signature,mode,in_reply_to,
@@ -110,7 +125,7 @@ func (c *Cache) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
  cc=excluded.cc,bcc=excluded.bcc,subject=excluded.subject,body=excluded.body,
  inline_origin=excluded.inline_origin,attachments=excluded.attachments,updated=excluded.updated`,
 		d.ID, position, d.AccountID, d.SenderID, d.AccountSignature, d.SenderSignature,
-		d.Mode, replyContext, d.To, d.Cc, d.Bcc, d.Subject, d.Body, inline, attachments,
+		d.Mode, encodedReply, d.To, d.Cc, d.Bcc, d.Subject, d.Body, inline, attachments,
 		d.Created, d.Updated); err != nil {
 		return Draft{}, err
 	}
@@ -128,21 +143,22 @@ func scanDraft(scan draftScanner) (Draft, error) {
 	var d Draft
 	var inline bool
 	var attachments []byte
-	var replyContext string
+	var encodedReply string
 	if err := scan.Scan(&d.ID, &d.AccountID, &d.SenderID, &d.AccountSignature,
-		&d.SenderSignature, &d.Mode, &replyContext, &d.To, &d.Cc, &d.Bcc,
+		&d.SenderSignature, &d.Mode, &encodedReply, &d.To, &d.Cc, &d.Bcc,
 		&d.Subject, &d.Body, &inline, &attachments, &d.Created, &d.Updated); err != nil {
 		return Draft{}, err
 	}
 	// The existing in_reply_to column stores the complete reply context as
 	// JSON when a reference chain or provider thread ID is available.
-	d.InReplyTo = replyContext
-	if len(replyContext) > 0 && replyContext[0] == '{' {
-		var context struct{ InReplyTo, References, RemoteThread string }
-		if err := json.Unmarshal([]byte(replyContext), &context); err != nil {
+	d.InReplyTo = encodedReply
+	if len(encodedReply) > 0 && encodedReply[0] == '{' {
+		var context replyContext
+		if err := json.Unmarshal([]byte(encodedReply), &context); err != nil {
 			return Draft{}, err
 		}
 		d.InReplyTo, d.References, d.RemoteThread = context.InReplyTo, context.References, context.RemoteThread
+		d.Source, d.QuoteBytes = context.Source, context.QuoteBytes
 	}
 	d.Inline = inline
 	if err := json.Unmarshal(attachments, &d.Attachments); err != nil {

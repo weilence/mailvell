@@ -569,7 +569,7 @@ func run() {
 			waitFor(`(() => {
      const card=document.querySelector('article.selected'), frame=card.querySelector('iframe');
      const doc=frame.contentDocument, style=selector=>getComputedStyle(doc.querySelector(selector));
-     const toggle=card.querySelector('.details button');
+     const toggle=card.querySelector('.details .palette');
      if (!toggle || toggle.hidden || style('p').color!=='rgb(244, 244, 245)') return false;
      card.querySelector('.sub button').click();
      toggle.click();
@@ -600,8 +600,8 @@ func run() {
 			waitFor(`document.querySelector('iframe')?.contentDocument?.querySelector('#mark')!=null && document.querySelector('iframe').clientHeight>=1700`)
 			waitFor(`(() => {
  const body = document.querySelector("article.selected .body");
- return body.querySelectorAll(".file").length===1 && body.firstElementChild.matches(".attachments") && body.firstElementChild.textContent.includes("report.txt")
-  && !!body.lastElementChild.querySelector("iframe") && !body.querySelector(".actions");
+ return body.querySelectorAll(".file").length===1 && body.firstElementChild.matches(".file-jump") && body.lastElementChild.textContent.includes("report.txt")
+  && body.lastElementChild.matches(".attachments") && !!body.lastElementChild.previousElementSibling.querySelector("iframe") && !body.querySelector(".actions");
 })()`)
 			select {
 			case <-insideStarted:
@@ -650,19 +650,19 @@ func run() {
 				state.Chosen.Set(sample.Key(later))
 				state.Message.Set(&mail.Message{Summary: later, Body: "大家好，\n\n评审时间改到周五下午三点。请查看附件里的最新设计稿。\n\n> 上周讨论的两个问题已经解决。", Attachments: []mail.Attachment{{Name: "设计稿.pdf", Data: []byte("example")}, {Name: "说明.txt"}, {Name: "示例.png"}, {Name: "notes.md"}}})
 			})
-			waitFor(`document.querySelectorAll('article').length===2 && document.querySelector('iframe')===null && !!document.querySelector('.plain details')`)
-			waitFor(`(document.querySelector('.plain summary').click(),true)`)
+			waitFor(`document.querySelectorAll('article').length===2 && document.querySelector('iframe')===null && !!document.querySelector('.plain > details')`)
+			waitFor(`(document.querySelector('.plain > details > summary').click(),true)`)
 			waitFor(`document.querySelector(".files").hidden && document.querySelector(".filebar").innerText.includes("4 个附件 · 7 B")`)
 			waitFor(`(document.querySelector(".filebar button").click(),true)`)
 			waitFor(`document.querySelectorAll(".file").length===4 && !document.querySelector(".files").hidden`)
-			waitFor(`(document.querySelector(".filebar button:last-child").click(),true)`)
+			waitFor(`(document.querySelector(".filebar .save-all").click(),true)`)
 			select {
 			case files := <-saved:
 				check(len(files) == 4 && files[0].Name == "设计稿.pdf", "wrong files")
 			case <-time.After(2 * time.Second):
 				check(false, "missing save all")
 			}
-			waitFor(`document.querySelector('.plain details').open && document.querySelector('.file').innerText.includes("设计稿.pdf")`)
+			waitFor(`document.querySelector('.plain > details').open && document.querySelector('.file').innerText.includes("设计稿.pdf")`)
 			if dir := os.Getenv("MAILVELL_READER_PREVIEW"); dir != "" {
 				layout()
 				data, err := m.web.CapturePage()

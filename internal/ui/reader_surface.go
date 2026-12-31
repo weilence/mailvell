@@ -13,7 +13,8 @@ import (
 func (c *conversation) surface() {
 	v := c.view
 	if v.actions.NewReaderView == nil {
-		// Controller-only tests have no native window and no second renderer.
+		// Reserve the native surface in controller-only tests.
+		ui.Box().Style(wide, grow)
 		host := ui.Current()
 		ui.OnCleanup(func() { v.headless = nil })
 		c.send = func(s readerSnapshot) {

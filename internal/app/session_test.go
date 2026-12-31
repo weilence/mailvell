@@ -80,9 +80,12 @@ func TestReadingSessionRestart(t *testing.T) {
 			order := view.FolderOrder{Parent: view.FolderBranch{Scope: storage.Scope(ac)}, IDs: []string{folder, "INBOX"}}
 			if pass == 0 {
 				a.FolderOrders.Set([]view.FolderOrder{order})
+				a.Pinned.Set([]view.FolderBranch{branch})
 				tt.Frame()
 			} else if got := a.FolderOrders.Peek(); len(got) != 1 || got[0].Parent != order.Parent || !slices.Equal(got[0].IDs, order.IDs) {
 				t.Fatal("lost local folder order on restart", got)
+			} else if got := a.Pinned.Peek(); !slices.Equal(got, []view.FolderBranch{branch}) {
+				t.Fatal("lost pinned folder on restart", got)
 			}
 			if y := a.ListScroll.Y(); y <= 0 || pass == 1 && y <= before {
 				t.Fatal("list did not follow inserted row", y, before)

@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"maps"
+	stdmail "net/mail"
 	"runtime"
 	"slices"
 	"strconv"
@@ -60,11 +61,12 @@ type readerItem struct {
 	Message                            *mail.Message
 }
 type wireCard struct {
-	ID                                        int
-	Open, Retry, Unread                       bool
-	Name, Address, Initial, Date, Preview, To string
-	Details                                   [][2]string
-	Body                                      *wireBody `json:",omitempty"`
+	ID                                    int
+	Open, Retry, Unread                   bool
+	Name, Initial, Date, Preview, Subject string
+	From, To, Cc                          []stdmail.Address
+	Details                               [][2]string
+	Body                                  *wireBody `json:",omitempty"`
 }
 type wireBody struct {
 	HTML            string
@@ -128,7 +130,7 @@ func renderBody(item readerItem, dark bool) (*wireBody, []string) {
 		}
 		body.Files = append(body.Files, f)
 	}
-	if len(body.Files) > 1 {
+	if len(body.Files) > 0 {
 		body.Total = attachmentSize(total)
 	}
 	return body, links
@@ -253,24 +255,25 @@ func (s readerSnapshot) patch(prev *readerVersion) (readerPatch, *readerVersion,
 			continue
 		}
 		r := item.Row
-		name, address := codec.AddressParts(r.From)
+		name, _ := codec.AddressParts(r.From)
 		if name == "" {
 			name = "未知发件人"
 		}
 		w := wireCard{
 			ID: item.ID, Open: item.Open, Retry: item.Retry, Unread: !r.Seen,
-			Name: name, Address: address, Initial: avatarInitial(name),
-			Date: r.Date.Local().Format("2006-01-02 15:04"), Preview: r.Preview,
-			To: "收件人  " + codec.AddressDisplay(r.To, true),
+			Name: name, Initial: avatarInitial(name), Preview: r.Preview, Subject: title(r.Subject),
+			From: codec.AddressList(r.From), To: codec.AddressList(r.To), Cc: codec.AddressList(r.Cc),
 		}
-		if r.To == "" && r.Cc != "" {
-			w.To = "抄送  " + codec.AddressDisplay(r.Cc, true)
+		if !r.Date.IsZero() {
+			w.Date = r.Date.Local().Format("2006-01-02 15:04 MST")
 		}
 		if w.Preview == "" {
 			w.Preview = title(r.Subject)
 		}
 		for _, f := range headerFields(r) {
-			w.Details = append(w.Details, [2]string{f.label, f.value})
+			if f.label != "发件人" && f.label != "收件人" && f.label != "抄送" {
+				w.Details = append(w.Details, [2]string{f.label, f.value})
+			}
 		}
 		if item.Open && item.Message != nil && bodyChanged {
 			w.Body, links[item.ID] = renderBody(item, s.Dark)

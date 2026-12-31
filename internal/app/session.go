@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/weilence/mailvell/internal/account"
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/storage"
 	view "github.com/weilence/mailvell/internal/ui"
@@ -21,6 +22,7 @@ type sessionState struct {
 	Scope, Folder string
 	Sidebar       map[string]bool
 	Branches      []view.FolderBranch
+	Pinned        []view.FolderBranch
 	Orders        []view.FolderOrder
 	Reading       view.ReadingSession
 }
@@ -37,6 +39,22 @@ func (a *app) prepareSession() {
 	data, _ := a.store.Keys.ReadFile(path)
 	a.startSession(data)
 }
+
+func mailboxScopes(accounts []account.Account) map[string]bool {
+	scopes := make(map[string]bool, len(accounts))
+	for _, ac := range accounts {
+		scopes[storage.Scope(ac)] = true
+	}
+	return scopes
+}
+
+func (a *app) setPinnedFolders(pins []view.FolderBranch, scopes map[string]bool) {
+	kept := slices.DeleteFunc(slices.Clone(pins), func(f view.FolderBranch) bool { return !scopes[f.Scope] })
+	if !slices.Equal(kept, a.Pinned.Peek()) {
+		a.Pinned.Set(kept)
+	}
+}
+
 func (a *app) startSession(data []byte) {
 	path := filepath.Join(filepath.Dir(a.store.Path), "session.json")
 	a.sessions = &sessionStore{keys: a.store.Keys, path: path, updates: make(chan sessionState, 1), done: make(chan struct{})}
@@ -46,11 +64,9 @@ func (a *app) startSession(data []byte) {
 	if json.Unmarshal(data, &saved) != nil {
 		return
 	}
-	scopes := map[string]bool{}
-	for _, ac := range a.Config.Peek().Accounts {
-		scopes[storage.Scope(ac)] = true
-	}
+	scopes := mailboxScopes(a.Config.Peek().Accounts)
 	a.FolderOrders.Set(saved.Orders)
+	a.setPinnedFolders(saved.Pinned, scopes)
 	for _, branch := range saved.Branches {
 		if scopes[branch.Scope] {
 			a.ExpandedFolders.Add(branch)
@@ -128,7 +144,7 @@ func (a *app) restoreReading(host *ui.Context, finish func()) {
 
 func (a *app) sessionSnapshot() sessionState {
 	b := a.Box.Get()
-	saved := sessionState{Sidebar: map[string]bool{}, Branches: a.ExpandedFolders.Keys(), Orders: a.FolderOrders.Get()}
+	saved := sessionState{Sidebar: map[string]bool{}, Branches: a.ExpandedFolders.Keys(), Orders: a.FolderOrders.Get(), Pinned: a.Pinned.Get()}
 	for _, ac := range a.Config.Get().Accounts {
 		if open := a.Expanded[ac.ID]; open != nil {
 			saved.Sidebar[ac.ID] = open.Get()
@@ -171,6 +187,7 @@ func (a *app) watchSession() {
 		if a.Search.Get() != nil {
 			// Preserve the pre-search reading position while sidebar preferences change.
 			snapshot := last
+			snapshot.Pinned = a.Pinned.Get()
 			snapshot.Orders = a.FolderOrders.Get()
 			snapshot.Branches = a.ExpandedFolders.Keys()
 			return snapshot

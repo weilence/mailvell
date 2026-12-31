@@ -189,6 +189,11 @@ func TestSearchThroughViewOffline(t *testing.T) {
 		t.Fatalf("loaded page or scroll not restored: %d items, scroll %v want %v", len(a.Box.Peek().Items), a.ListScroll.Y(), scrolled)
 	}
 
+	// Opening the unread hit above wakes the seen queue. Wait for its
+	// loopback attempt to finish before measuring traffic from the query.
+	waitUI(t, tt, "seen replay finished offline", func() bool {
+		return dials.Load() > 0 && a.QueueWait.Peek() != ""
+	})
 	// Body search finds the older cached message without touching the network.
 	before := dials.Load()
 	if err := tt.Click("搜索已缓存邮件"); err != nil {
@@ -798,5 +803,48 @@ func TestSearchTruncationNotice(t *testing.T) {
 	waitUI(t, tt, "clearing restores the empty folder state", func() bool {
 		return a.Search.Peek() == nil && tt.HasText("当前文件夹为空")
 	})
+	checkClean(t, tt)
+}
+
+func TestSearchAppliedFilters(t *testing.T) {
+	ac := account.Account{ID: "work", Email: "work@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []account.Account{ac}})
+	a.Box.Set(&mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{
+		{UID: 1, Validity: 1, Subject: "清单", From: "Ada", HasAttachments: true},
+		{UID: 2, Validity: 1, Subject: "清单", From: "Ada", Seen: true},
+		{UID: 3, Validity: 1, Subject: "清单", From: "Bob"},
+	}})
+	tt := ui.NewTester(a.view, 1280, 820)
+	defer tt.Close()
+	click := func(s string) {
+		t.Helper()
+		if err := tt.Click(s); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Advance(time.Second)
+	if r, ok := tt.Find("搜索已缓存邮件"); !ok || r.W < 350 {
+		t.Fatal("search did not expand", r)
+	}
+	click("筛选邮件")
+	click("未读")
+	click("筛选发件人")
+	tt.Type("Ada")
+	if a.Search.Peek() != nil {
+		t.Fatal("unapplied filters ran")
+	}
+	click("应用筛选")
+	if sv := a.Search.Peek(); sv == nil || sv.Total != 1 || sv.Items[0].UID != 1 {
+		t.Fatal(sv, tt.Texts())
+	}
+	click("移除未读")
+	if sv := a.Search.Peek(); sv == nil || sv.Total != 2 {
+		t.Fatal(sv)
+	}
+	click("移除发件人 Ada")
+	if a.Search.Peek() != nil {
+		t.Fatal("clearing filters did not restore inbox")
+	}
 	checkClean(t, tt)
 }

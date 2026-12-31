@@ -84,34 +84,10 @@ func (c *Cache) Query(ctx context.Context, boxes []QueryMailbox, q LocalQuery) (
 		scopes = append(scopes, "("+term+")")
 	}
 	sql := "SELECT COALESCE(unixepoch(json_extract(summary,'$.Date')),0) AS stamp,scope,folder,validity,uid,summary,hash IS NOT NULL,has_attachments FROM messages WHERE (" + strings.Join(scopes, " OR ") + ")"
-	if text := NormalizeSearch(q.Text); text != "" {
-		sql += ` AND (summary_search LIKE ? ESCAPE '\' OR body_search LIKE ? ESCAPE '\')`
-		pattern := likePattern(text)
-		args = append(args, pattern, pattern)
-	}
+	sql, args = appendLocalFilters(sql, args, q)
 	if target := q.Target; target != nil {
 		sql += " AND (scope,folder,validity,uid)=(?,?,?,?)"
 		args = append(args, target.Scope, target.Folder, target.Validity, target.UID)
-	}
-	for _, f := range []struct{ name, value string }{{"From", q.From}, {"To", q.To}, {"Subject", q.Subject}} {
-		if f.value != "" {
-			sql += " AND json_extract(summary,'$." + f.name + "') LIKE ? ESCAPE '\\'"
-			args = append(args, likePattern(f.value))
-		}
-	}
-	if q.Unread {
-		sql += " AND json_extract(summary,'$.Seen')=0"
-	}
-	if q.HasAttachment {
-		sql += " AND has_attachments=1"
-	}
-	if q.After != nil {
-		sql += " AND stamp>=?"
-		args = append(args, *q.After)
-	}
-	if q.Before != nil {
-		sql += " AND stamp<?"
-		args = append(args, *q.Before)
 	}
 	if pos := q.Cursor; pos != nil {
 		sql += " AND (stamp,scope,folder,validity,uid)<(?,?,?,?,?)"
@@ -172,4 +148,34 @@ func (c *Cache) Peek(ctx context.Context, h Hit) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	return raw, nil
+}
+
+// Apply the same predicates to desktop result counts, pages and CLI queries.
+func appendLocalFilters(sql string, args []any, q LocalQuery) (string, []any) {
+	if text := NormalizeSearch(q.Text); text != "" {
+		sql += ` AND (summary_search LIKE ? ESCAPE '\' OR body_search LIKE ? ESCAPE '\')`
+		pattern := likePattern(text)
+		args = append(args, pattern, pattern)
+	}
+	for _, f := range []struct{ name, value string }{{"From", q.From}, {"To", q.To}, {"Subject", q.Subject}} {
+		if f.value != "" {
+			sql += " AND json_extract(summary,'$." + f.name + "') LIKE ? ESCAPE '\\'"
+			args = append(args, likePattern(f.value))
+		}
+	}
+	if q.Unread {
+		sql += " AND json_extract(summary,'$.Seen')=0"
+	}
+	if q.HasAttachment {
+		sql += " AND has_attachments=1"
+	}
+	if q.After != nil {
+		sql += " AND COALESCE(unixepoch(json_extract(summary,'$.Date')),0)>=?"
+		args = append(args, *q.After)
+	}
+	if q.Before != nil {
+		sql += " AND COALESCE(unixepoch(json_extract(summary,'$.Date')),0)<?"
+		args = append(args, *q.Before)
+	}
+	return sql, args
 }

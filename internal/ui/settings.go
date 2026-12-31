@@ -153,7 +153,10 @@ func (v *View) preferenceSettings() {
 			ui.Select(v.state.Startup, []string{ResumeReading, OpenInbox, ResumeFolder}).Label("启动时").Style(grow)
 		})
 		row("列表密度", func() {
-			ui.SelectNamed(v.state.Density, []string{DensityComfortable, DensityCompact}, func(val string) string {
+			ui.SelectNamed(v.state.Density, []string{DensityComfortable, DensityStandard, DensityCompact}, func(val string) string {
+				if val == DensityStandard {
+					return "标准（三行，含正文摘要）"
+				}
 				if val == DensityCompact {
 					return "紧凑（两行）"
 				}

@@ -88,6 +88,16 @@ func (a *app) openMainWindow() {
 		content: a.start,
 	})
 	a.mainWin = w
+	w.OnClose(func(e *mygo.CloseEvent) {
+		if d := a.InlineDraft.Peek(); d != nil {
+			if d.Form.Sending.Peek() {
+				e.PreventDefault()
+				d.Form.Failure.Set("正在发送邮件，请稍候")
+				return
+			}
+			d.Leave()
+		}
+	})
 	w.OnClosed(func() { a.mainClosed(w) })
 }
 

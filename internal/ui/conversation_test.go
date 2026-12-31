@@ -655,3 +655,60 @@ func TestConversationViewedRequiresCurrentLoadedOpenCard(t *testing.T) {
 		t.Fatal("expected one receipt with stable selection", got)
 	}
 }
+
+func TestConversationScopedCommands(t *testing.T) {
+	b := &Mailbox{Account: account.Account{ID: "work"}, Folder: "INBOX"}
+	s := mailmodel.Summary{UID: 1, Validity: 3, To: "One <one@example.org>, Two <two@example.org>"}
+	st := NewState(&mc.Config{}, b)
+	st.Chosen.Set(b.Key(s))
+	var saved, zipped []mailmodel.Attachment
+	v := NewView(st, Actions{SaveAttachmentZIP: func(files []mailmodel.Attachment) { zipped = files }, SaveAttachments: func(files []mailmodel.Attachment) { saved = files }, SaveAttachment: func(f mailmodel.Attachment) { saved = []mailmodel.Attachment{f} }})
+	c := newConversation(v)
+	c.selected = b.Key(s)
+	item := &cardState{id: 7, open: true, row: Row{Key: c.selected, Summary: s}, message: &mailmodel.Message{Summary: s, Attachments: []mailmodel.Attachment{{Name: "first"}, {Name: "second"}, {Name: "third"}}}}
+	c.cards = []*cardState{item}
+	var cmd string
+	tt := ui.NewTester(func() { ui.Button("调用").OnClick(func() { c.command(cmd) }) }, 360, 200)
+	defer tt.Close()
+	run := func(text string) {
+		t.Helper()
+		cmd = "mailvell:" + text
+		if err := tt.Click("调用"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("7:copy-to:1")
+	run("7:copy-to:4")
+	if tt.Clipboard() != "two@example.org" {
+		t.Fatal(tt.Clipboard())
+	}
+	run("7:save-selected:0,2")
+	if len(saved) != 2 || saved[0].Name != "first" || saved[1].Name != "third" {
+		t.Fatal(saved)
+	}
+	saved = nil
+	run("7:zip-selected:0,2")
+	if len(zipped) != 2 || zipped[0].Name != "first" || zipped[1].Name != "third" || saved != nil {
+		t.Fatal(zipped, saved)
+	}
+	zipped = nil
+	for _, text := range []string{"7:zip-selected:1", "7:zip-selected:1,1", "7:zip-selected:0,3", "8:zip-selected:0,2", "8:save-selected:0", "7:save-selected:2,0", "7:save-selected:1,1", "7:save-selected:0,3", "7:save-selected:-1", "7:save-selected:0,", "7:save-selected:0,path"} {
+		run(text)
+		if saved != nil {
+			t.Fatal(text, saved)
+		}
+	}
+	item.open = false
+	run("7:zip-selected:0,2")
+	run("7:save-selected:0")
+	item.open = true
+	st.Chosen.Set(Key{})
+	run("7:zip-selected:0,2")
+	run("7:save-selected:0")
+	if saved != nil || zipped != nil {
+		t.Fatal(saved)
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}

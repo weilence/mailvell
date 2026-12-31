@@ -23,9 +23,7 @@ import (
 	composerui "github.com/weilence/mailvell/internal/ui/composer"
 )
 
-// reply builds the initial draft of a reply, reply-all or forward. The
-// original message stays in the inbox view while the draft opens in its own
-// native compose window.
+// reply builds the same initial content for inline and standalone editors.
 func reply(s mailmodel.Summary, body, mode string, c mc.Config) mailmodel.Draft {
 	d := mailmodel.Draft{Subject: s.Subject, Body: "\n\n" + s.Date.Local().Format("2006-01-02 15:04") + "  " + codec.AddressDisplay(s.From, true) + " 写道：\n> " + strings.ReplaceAll(body, "\n", "\n> ")}
 	if mode == "转发" {
@@ -161,7 +159,8 @@ type composer struct {
 	references     string
 	initial        composerValues
 	initialFiles   []mailmodel.Attachment
-	originInline   bool
+	source         storage.DraftSource
+	parked         bool
 	origin         drafts.Origin
 	win            nativeWindow
 	closed         bool
@@ -205,7 +204,6 @@ func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccoun
 		inReplyTo:      d.InReplyTo,
 		references:     d.References,
 		initialFiles:   initial,
-		originInline:   inline,
 	}
 	c.initial = c.values()
 	c.Editor = drafts.NewEditor(drafts.EditorOptions{
@@ -235,7 +233,7 @@ func (a *app) newComposer(ac acct.Account, senders []acct.Identity, senderAccoun
 }
 
 func (c *composer) values() composerValues {
-	return composerValues{c.From.Peek(), c.To.Peek(), c.Cc.Peek(), c.Bcc.Peek(), c.Subject.Peek(), c.Body.Peek()}
+	return composerValues{c.From.Peek(), c.To.Peek(), c.Cc.Peek(), c.Bcc.Peek(), c.Subject.Peek(), c.MessageText()}
 }
 
 func (c *composer) changed() bool {
@@ -307,7 +305,7 @@ func (c *composer) send(win *myui.Context) {
 	}
 	draft := mailmodel.Draft{
 		To: c.To.Peek(), Cc: c.Cc.Peek(), Bcc: c.Bcc.Peek(),
-		Subject: c.Subject.Peek(), Body: c.Body.Peek(), RemoteThread: c.remoteThread, InReplyTo: c.inReplyTo, References: c.references,
+		Subject: c.Subject.Peek(), Body: c.MessageText(), RemoteThread: c.remoteThread, InReplyTo: c.inReplyTo, References: c.references,
 		Attachments: append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	deliver := c.app.deliverMail
@@ -387,7 +385,8 @@ func (c *composer) addFiles(win *myui.Context) {
 			fn()
 		})
 	}
-	prev := append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...)
+	original := c.Attachments.Peek()
+	prev := append([]mailmodel.Attachment(nil), *original...)
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Multiple: true})
 		if err != nil {
@@ -417,6 +416,10 @@ func (c *composer) addFiles(win *myui.Context) {
 		}
 		post(func() {
 			if c.Sending.Peek() {
+				return
+			}
+			if c.Attachments.Peek() != original {
+				c.Failure.Set("附件列表已更改，请重新添加")
 				return
 			}
 			c.Failure.Set("")
@@ -484,7 +487,11 @@ func (c *composer) windowClosed() {
 	}
 	c.Editor.MarkClosed()
 	c.closed = true
+	if d := c.app.InlineDraft.Peek(); d != nil && d.Form == c.Form {
+		c.app.InlineDraft.Set(nil)
+	}
 	c.app.removeComposer(c)
+	c.app.publishLocalDrafts()
 }
 
 func (a *app) deliverMessage(ctx context.Context, ac acct.Account, i acct.Identity, d mailmodel.Draft) (id string, raw []byte, archiveErr, err error) {
@@ -532,8 +539,20 @@ func (a *app) newMessage() {
 	a.openComposer(c)
 }
 
-// respondToMessage opens an independent composer for the displayed message.
+// The usual toolbar actions reuse an active inline editor. Reading another
+// message alone never changes the reply target.
 func (a *app) respondToMessage(k key, m *mailmodel.Message, mode string) {
+	a.respond(k, m, mode, a.InlineDraft.Peek() != nil && mode != "回复至邮件列表")
+}
+
+func (a *app) respondInline(k key, m *mailmodel.Message, mode string) {
+	if a.Chosen.Peek() != k {
+		return
+	}
+	a.respond(k, m, mode, true)
+}
+
+func (a *app) respond(k key, m *mailmodel.Message, mode string, inline bool) {
 	if a.Locked.Peek() {
 		return
 	}
@@ -541,6 +560,20 @@ func (a *app) respondToMessage(k key, m *mailmodel.Message, mode string) {
 	summary, ok := a.locate(k)
 	if !ok || m == nil || b.Key(m.Summary) != k || (mode == "回复至邮件列表" && summary.Headers.ListPostAddress() == "") {
 		return
+	}
+	if old := a.InlineDraft.Peek(); inline && old != nil {
+		if old.Form.Sending.Peek() || old.Form.Confirming.Peek() || old.Target == k && old.Form.Mode == mode {
+			return
+		}
+		old.Leave()
+	}
+	if a.InlineDraft.Peek() == nil {
+		for _, previous := range a.composers {
+			if previous.parked && previous.Mode == mode && previous.localDraft().Matches(b, m.Summary) {
+				previous.showInline()
+				return
+			}
+		}
 	}
 	cfg := *a.Config.Peek()
 	ac := b.Account
@@ -555,8 +588,16 @@ func (a *app) respondToMessage(k key, m *mailmodel.Message, mode string) {
 	}
 	senders, selected := senderChoices(cfg, ac, matchRecipient)
 	d := reply(summary, m.Body, mode, cfg)
-	c := a.buildComposer(ac, senders, selected, mode, d, attachments, false, key{})
-	a.openComposer(c)
+	if !inline {
+		a.openComposer(a.buildComposer(ac, senders, selected, mode, d, attachments, false, key{}))
+		return
+	}
+	c := a.buildComposer(ac, senders, selected, mode, d, attachments, true, k)
+	c.source = storage.DraftSource{Scope: storage.Scope(ac), Folder: k.Folder, Validity: k.Validity, UID: k.UID, MessageID: summary.MessageID, RemoteID: summary.RemoteID}
+	if !summary.Date.IsZero() {
+		c.source.Sent = summary.Date.Local().Format("2006-01-02 15:04:05")
+	}
+	c.showInline()
 }
 
 func (c *composer) confirmDiscard() {
@@ -576,11 +617,15 @@ func (a *app) handleDraftEvent(c *composer, ev drafts.Event) {
 		return
 	}
 	switch ev.Kind {
-	case drafts.EventSaved:
+	case drafts.EventSaved, drafts.EventDeleted:
 		c.SaveError.Set("")
+		a.publishLocalDrafts()
 	case drafts.EventSaveFailed:
 		if !c.Editor.Closed() {
 			c.SaveError.Set("草稿保存失败 · " + ev.Err.Error())
+			if c.parked {
+				c.popOut()
+			}
 		}
 	case drafts.EventDeleteFailed:
 		msg := "草稿删除失败 · " + ev.Err.Error()
@@ -608,9 +653,10 @@ func (a *app) draftRecordFor(c *composer) storage.Draft {
 		Cc:           c.Cc.Peek(),
 		Bcc:          c.Bcc.Peek(),
 		Subject:      c.Subject.Peek(),
-		Body:         c.Body.Peek(),
-		Inline:       c.originInline,
-		Attachments:  append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...),
+		Body:         c.MessageText(),
+		Inline:       c.Inline,
+		Source:       c.source, QuoteBytes: len(c.Quote.Peek()),
+		Attachments: append([]mailmodel.Attachment(nil), *c.Attachments.Peek()...),
 	}
 	if ac, identity, ok := c.senderSelection(); ok {
 		d.AccountID = ac.ID
@@ -633,12 +679,31 @@ func (c *composer) draftRecord() storage.Draft {
 // Discard delegates to the local-draft lifecycle owned by the editor.
 func (c *composer) Discard() { c.Editor.Discard() }
 
+// Transfer ownership of the very same form and editor. This keeps its ID,
+// sender, attachments and any pending save when leaving the conversation.
+func (c *composer) popOut() {
+	if c.closed || !c.Inline {
+		return
+	}
+	if c.parked {
+		c.parked = false
+		c.app.publishLocalDrafts()
+	} else {
+		c.app.InlineDraft.Set(nil)
+	}
+	c.Inline = false
+	c.Editor.Flush()
+	c.app.openComposer(c)
+}
+
+func (c *composer) formActions() composerui.Actions {
+	return composerui.Actions{Send: c.send, AddFiles: c.addFiles, Edited: c.Editor.Edited, Discard: c.confirmDiscard}
+}
+
 func (c *composer) windowView() {
 	c.Context = myui.Current()
 	myui.OnCleanup(c.windowClosed)
-	c.app.views.ComposerWindow(c.Form, composerui.Actions{
-		Send: c.send, AddFiles: c.addFiles, Edited: c.Editor.Edited, Discard: c.confirmDiscard,
-	}, func() {
+	c.app.views.ComposerWindow(c.Form, c.formActions(), func() {
 		if c.win != nil {
 			c.win.Minimize()
 		}

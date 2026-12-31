@@ -78,20 +78,7 @@ func sameFolderTree(a, b []mail.Folder) bool {
 }
 
 func (v *View) sidebarFolders(ac account.Account, current func() bool) {
-	fallback := []mail.Folder{{Name: "INBOX", Selectable: true}}
-	folders := ui.NewMemoFunc(func() []mail.Folder {
-		var fs []mail.Folder
-		if current() {
-			fs = v.state.Box.Get().Folders
-		} else if v.actions.Folders != nil {
-			_ = v.state.DirectoryRevision.Get()
-			fs = v.actions.Folders(ac.ID)
-		}
-		if len(fs) == 0 {
-			return fallback
-		}
-		return fs
-	}, slices.Equal[[]mail.Folder])
+	folders := ui.NewMemoFunc(func() []mail.Folder { return v.foldersFor(ac) }, slices.Equal[[]mail.Folder])
 	selected := ui.NewMemo(func() string {
 		if current() {
 			return v.state.Box.Get().Folder
@@ -112,6 +99,9 @@ func (v *View) sidebarFolders(ac account.Account, current func() bool) {
 			return 0
 		}
 		v.folderTree(ac, fs, selected.Get, unseen)
+		if draftFolder(fs) == "" && v.actions.OpenLocalDraft != nil {
+			v.accountDraftButton(ac.ID)
+		}
 	}, sameFolderTree)
 }
 
@@ -186,7 +176,7 @@ func (v *View) folderTree(ac account.Account, fs []mail.Folder, selected func() 
 					if len(rows) > 1 || len(orders[parent]) > 0 {
 						v.folderReorder(el, FolderBranch{Scope: scope, ID: parent}, rows, index, len(orders[parent]) > 0)
 					}
-					el.Style(s.When(func() bool { return selected() == f.Name }, selectedNav))
+					el.Style(s.When(func() bool { return selected() == f.Name }, s.Background(mailChosen), s.TextColor(mailInk), s.FontWeight(s.Medium)))
 					el.Children(func() {
 						if !f.Selectable {
 							ui.Icon(disclosure).Style(v.muted(), s.FontSize(14))
@@ -194,7 +184,7 @@ func (v *View) folderTree(ac account.Account, fs []mail.Folder, selected func() 
 						ui.Icon(icon).Style(s.FontSize(16))
 						ui.Text(name).Style(grow, s.MaxLines(1))
 						ui.Show(func() bool { return unseen(f.Name) > 0 }, func() {
-							ui.Text(func() string { return fmt.Sprint(unseen(f.Name)) }).Style(s.NoShrink(true), s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)).Tooltip(func() string { return fmt.Sprintf("%s · %d 封未读", name, unseen(f.Name)) })
+							ui.Text(func() string { return fmt.Sprint(unseen(f.Name)) }).Style(s.NoShrink(true), s.FontSize(12), s.Padding(1, 6), s.Radius(6), s.Background(mailInk.Alpha(.09)), s.FontWeight(s.Medium)).Tooltip(func() string { return fmt.Sprintf("%s · %d 封未读", name, unseen(f.Name)) })
 						})
 					})
 				})

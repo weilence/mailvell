@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -14,7 +15,10 @@ type Actions struct {
 }
 
 type Styles struct {
-	Wide, Grow, Flat, Muted, Small s.Attr
+	Wide, Grow, Flat, Muted, Small, Body s.Attr
+	Attachment, Remove                   *ui.SVG
+	Line, Fill, Accent                   s.Color
+	FileSize                             func(int64) string
 }
 
 type renderer struct {
@@ -25,8 +29,13 @@ type renderer struct {
 func (c *Form) Render(actions Actions, styles Styles) {
 	v := renderer{styles, actions}
 	v.watch(c)
-	ui.Column().Style(v.Wide, v.Grow, s.Padding(20, 24), s.Gap(10), s.MinHeight(0)).Children(func() {
+	padding := s.Padding(14, 24)
+	if c.Inline {
+		padding = s.Padding(0)
+	}
+	ui.Column().Style(v.Wide, v.Grow, padding, s.Gap(6)).Children(func() {
 		v.inputs(c)
+		v.attachmentCards(c)
 		v.notices(c)
 		v.failure(c)
 		v.buttons(c)
@@ -52,6 +61,7 @@ func (v renderer) watch(c *Form) {
 	ui.Watch(c.Cc.Get, func(_, _ string) { edited() })
 	ui.Watch(c.Bcc.Get, func(_, _ string) { edited() })
 	ui.Watch(c.Subject.Get, func(_, _ string) { edited() })
+	ui.Watch(c.Quote.Get, func(_, _ string) { edited() })
 	ui.Watch(c.Body.Get, func(_, _ string) { edited() })
 	ui.Watch(c.Attachments.Get, func(_, _ *[]mail.Attachment) { edited() })
 }
@@ -69,30 +79,42 @@ func (v renderer) notices(c *Form) {
 }
 
 func (v renderer) inputs(c *Form) {
-	col := ui.Column().Disabled(c.Sending).Style(v.Wide, s.Gap(10), v.Grow, s.MinHeight(0))
+	col := ui.Column().Disabled(c.Sending).Style(v.Wide, s.Gap(4), v.Grow, s.MinHeight(0))
 	col.Children(func() {
-		ui.Row().Style(v.Wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text("发件人").Style(v.Muted, s.Width(60))
-			ui.Select(c.From, c.Labels).Label("发件人").Style(v.Grow)
-		})
-		ui.Row().Style(v.Wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text("收件人").Style(v.Muted, s.Width(60))
-			ui.TextInput(c.To).Placeholder("多个地址用逗号分隔").Label("收件人").Style(v.Grow)
-			ui.Button(func() string {
-				if c.CcOpen.Get() {
-					return "收起抄送/密送"
-				}
-				return "抄送/密送"
-			}).Style(v.Flat).OnClick(func() { c.CcOpen.Set(!c.CcOpen.Peek()) })
-		})
-		ui.Show(c.CcOpen.Get, func() {
-			v.textRow("抄送", c.Cc)
-			v.textRow("密送", c.Bcc)
-		})
-		v.textRow("主题", c.Subject)
+		fields := func() {
+			ui.Row().Style(v.Wide, s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text("发件人").Style(v.Muted, s.Width(52))
+				ui.Select(c.From, c.Labels).Label("发件人").Style(v.Grow, v.field())
+			})
+			ui.Row().Style(v.Wide, s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Text("收件人").Style(v.Muted, s.Width(52))
+				ui.TextInput(c.To).Placeholder("多个地址用逗号分隔").Label("收件人").Style(v.Grow, v.field())
+				ui.Button(func() string {
+					if c.CcOpen.Get() {
+						return "收起抄送/密送"
+					}
+					return "抄送/密送"
+				}).Style(v.Flat).OnClick(func() { c.CcOpen.Set(!c.CcOpen.Peek()) })
+			})
+			ui.Show(c.CcOpen.Get, func() {
+				v.textRow("抄送", c.Cc)
+				v.textRow("密送", c.Bcc)
+			})
+			v.textRow("主题", c.Subject)
+		}
+		if c.Inline {
+			// Leave room for the editor and send controls when CC/BCC opens.
+			ui.ScrollView().Style(v.Wide, s.MaxHeight(108), s.MinHeight(38)).Children(fields)
+		} else {
+			fields()
+		}
+		ui.Divider().Style(v.Wide, s.Background(v.Line))
 		body := ui.TextArea(c.Body).Placeholder("正文")
 		body.Label("正文")
-		body.Style(v.Wide, v.Grow, s.MinHeight(160))
+		body.Style(v.Wide, v.Grow, v.Body, s.LineHeight(1.6), s.Padding(8), s.BorderWidth(0), s.Background(s.Transparent), s.Focused(s.Background(v.Fill)))
+		if c.Inline {
+			body.AutoFocus()
+		}
 		body.OnSubmit(func() {
 			if v.actions.Send != nil {
 				v.actions.Send(ui.Current())
@@ -103,8 +125,8 @@ func (v renderer) inputs(c *Form) {
 
 func (v renderer) textRow(label string, sig *ui.Signal[string]) {
 	ui.Row().Style(v.Wide, s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(v.Muted, s.Width(60))
-		ui.TextInput(sig).Label(label).Style(v.Grow)
+		ui.Text(label).Style(v.Muted, s.Width(52))
+		ui.TextInput(sig).Label(label).Style(v.Grow, v.field())
 	})
 }
 
@@ -114,27 +136,72 @@ func (v renderer) failure(c *Form) {
 	})
 }
 
+func (v renderer) field() s.Attr {
+	return s.Of(s.BorderWidth(0), s.Background(s.Transparent), s.PaddingX(6), s.Height(32), s.Focused(s.Background(v.Fill)))
+}
+
+func (v renderer) attachmentCards(c *Form) {
+	ui.Show(func() bool { return len(*c.Attachments.Get()) > 0 }, func() {
+		ui.ScrollView().Label("附件列表").Style(v.Wide, s.MaxHeight(62), s.MinHeight(38)).Disabled(c.Sending).Children(func() {
+			ui.Row().Style(v.Wide, s.Wrap(true), s.Gap(7), s.PaddingRight(14)).Children(func() {
+				ui.DynamicOn(c.Attachments.Get, func(files *[]mail.Attachment) {
+					for i, f := range *files {
+						ui.Row().Style(s.Width(178), s.Height(56), s.Gap(5), s.Align(s.Center), s.Background(v.Fill), s.Radius(11), s.Padding(8)).Children(func() {
+							ui.Icon(v.Attachment).Style(s.FontSize(18), s.TextColor(v.Accent))
+							ui.Column().Style(v.Grow).Children(func() {
+								ui.Text(f.Name).Style(v.Small, s.MaxLines(1), v.Wide).Tooltip(f.Name)
+								ui.Text(v.FileSize(int64(len(f.Data)))).Style(v.Muted, s.FontSize(11))
+							})
+							ui.Button("").Label("移除 "+f.Name).Tooltip("移除 "+f.Name).Style(v.Flat, s.Width(24), s.Height(26), s.Padding(0)).
+								OnClick(func() {
+									if c.Attachments.Peek() != files || c.Sending.Peek() {
+										return
+									}
+									next := slices.Delete(slices.Clone(*files), i, i+1)
+									c.Attachments.Set(&next)
+								}).Children(func() { ui.Icon(v.Remove).Style(s.FontSize(14)) })
+						})
+					}
+				})
+			})
+		})
+	})
+}
+
 func (v renderer) buttons(c *Form) {
-	ui.Row().Style(v.Wide, s.Align(s.Center), s.Gap(10)).Children(func() {
-		ui.Button("添加附件").Disabled(c.Sending).OnClick(func() {
+	ui.Row().Style(v.Wide, s.Align(s.Center), s.Gap(6)).Disabled(c.Sending).Children(func() {
+		ui.Button("").Label("添加附件").Tooltip("添加附件").Style(v.Flat, s.Gap(5)).OnClick(func() {
 			if v.actions.AddFiles != nil {
 				v.actions.AddFiles(ui.Current())
 			}
-		})
-		ui.Text(func() string {
-			var names []string
-			for _, f := range *c.Attachments.Get() {
-				names = append(names, f.Name)
+		}).Children(func() {
+			ui.Icon(v.Attachment).Style(s.FontSize(17))
+			if !c.Inline {
+				ui.Text("添加附件").Style(v.Small)
 			}
-			return strings.Join(names, "，")
-		}).Style(v.Muted, v.Grow, s.MaxLines(2))
+		})
 		ui.Show(func() bool { return len(*c.Attachments.Get()) > 0 }, func() {
-			ui.Button("清空附件").Disabled(c.Sending).OnClick(func() {
-				empty := []mail.Attachment{}
-				c.Attachments.Set(&empty)
+			ui.Button("清空附件").Style(v.Flat, v.Small).OnClick(func() { c.Attachments.Set(&[]mail.Attachment{}) })
+		})
+		ui.Show(func() bool { return c.Quote.Get() != "" }, func() {
+			open := ui.NewSignal(false)
+			b := ui.Button("引用原文").Style(v.Flat, v.Small).OnClick(func() { open.Set(!open.Peek()) })
+			ui.Popover(b, open, func(panel ui.Element) {
+				panel.Style(s.Width(360), s.Padding(12), s.Gap(8))
+				ui.ScrollView().Style(v.Wide, s.MaxHeight(200)).Children(func() {
+					ui.Text(strings.TrimSpace(c.Quote.Peek())).Style(v.Wide, v.Muted, s.PaddingRight(14)).Selectable()
+				})
+				ui.Button("移除引用").Disabled(c.Sending).OnClick(func() { open.Set(false); c.Quote.Set("") })
 			})
 		})
-		ui.PrimaryButton("发送").Disabled(c.Sending).Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter) + " 在正文中发送").OnClick(func() {
+		ui.Box().Style(v.Grow)
+		ui.PrimaryButton(func() string {
+			if c.Sending.Get() {
+				return "发送中…"
+			}
+			return "发送"
+		}).Label("发送").Style(s.Height(36), s.PaddingX(18), s.Radius(9)).
+			Tooltip(ui.ShortcutText(ui.Cmd, ui.KeyEnter) + " 在正文中发送").OnClick(func() {
 			if v.actions.Send != nil {
 				v.actions.Send(ui.Current())
 			}

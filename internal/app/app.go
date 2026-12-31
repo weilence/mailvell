@@ -138,16 +138,18 @@ func newApplication(st mc.Store, c mc.Config, reader view.ReaderFactory) *app {
 
 func (a *app) actions() view.Actions {
 	return view.Actions{
-		NewMessage:       a.newMessage,
-		Sync:             a.sync,
-		RetryQueue:       a.retryQueue,
-		AbandonQueue:     a.abandonQueue,
-		RetryArchive:     a.retryArchive,
-		SaveAttachment:   a.saveFile,
-		SaveAttachments:  a.saveFiles,
-		CopyMIME:         a.copyMIME,
-		SetImageSender:   a.setImageSender,
-		SetTrackerSource: a.setTrackerSource,
+		NewMessage:        a.newMessage,
+		Sync:              a.sync,
+		RetryQueue:        a.retryQueue,
+		AbandonQueue:      a.abandonQueue,
+		RetryArchive:      a.retryArchive,
+		SaveAttachment:    a.saveFile,
+		SaveAttachments:   a.saveFiles,
+		SaveAttachmentZIP: a.saveAttachmentZIP,
+		OpenLocalDraft:    a.openLocalDraft,
+		CopyMIME:          a.copyMIME,
+		SetImageSender:    a.setImageSender,
+		SetTrackerSource:  a.setTrackerSource,
 		ImageStore: func() mailhtml.ImageStore {
 			if a.disk == nil {
 				return nil
@@ -172,12 +174,14 @@ func (a *app) actions() view.Actions {
 		LoadThread:        a.loadThread,
 		ThreadSeen:        a.threadSeen,
 		LoadCachedThread:  a.loadCachedThread,
+		MarkMany:          a.markMany,
 		SetSeen: func(k key, seen bool) {
 			a.setSeen(k, seen)
 		},
-		SetLabel: a.setLabel,
-		Move:     a.move,
-		Respond:  a.respondToMessage,
+		SetLabel:      a.setLabel,
+		Move:          a.move,
+		Respond:       a.respondToMessage,
+		RespondInline: a.respondInline,
 		Folders: func(accountID string) []mail.Folder {
 			return a.directories[accountID]
 		},

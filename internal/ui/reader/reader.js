@@ -111,7 +111,7 @@
           !c.el.classList.contains("unread")) continue;
       const frame = c.body.querySelector("iframe.main");
       if (frame && frame.style.visibility !== "visible") continue;
-      const body = frame || c.body.lastElementChild;
+      const body = frame || c.body.querySelector(":scope > .plain");
       if (!body) continue;
       const r = body.getBoundingClientRect();
       const visible = Math.min(r.bottom,innerHeight) - Math.max(r.top,0);
@@ -316,8 +316,8 @@
       if (block.Depth) {
         if (!quote) {
           quote = node("details");
-          const summary = node("summary",null,"展开引用");
-          quote.ontoggle = e => { summary.textContent = e.target.open ? "收起引用" : "展开引用"; };
+          const summary = node("summary",null,"引用原文");
+          quote.ontoggle = e => { summary.textContent = e.target.open ? "收起引用" : "引用原文"; };
           quote.append(summary);
           plain.append(quote);
         }
@@ -392,41 +392,101 @@
     if (!files?.length) return;
     const section = node("section","attachments");
     section.setAttribute("aria-label","附件");
-    const list = node("div","files");
-    if (files.length > 1) {
-      const bar = node("div","filebar");
-      const summary = files.length+" 个附件 · "+data.Total;
-      const toggle = button("", () => {
-        card.filesOpen = list.hidden;
-        sync();
-      });
-      function sync() {
-        list.hidden = !(card.filesOpen ?? files.length < 4);
-        toggle.textContent = (list.hidden ? "▸ " : "▾ ")+summary;
-        toggle.setAttribute("aria-expanded",String(!list.hidden));
+    const list = node("div","files"), bar = node("div","filebar");
+    const summary = files.length+" 个附件 · "+data.Total;
+    const toggle = button("", () => show(list.hidden));
+    const jump = button(summary, () => {
+      show(true);
+      toggle.focus({preventScroll:true});
+      section.scrollIntoView({block:"nearest"});
+    },"file-jump");
+    function show(open) {
+      card.filesOpen = open;
+      list.hidden = !open;
+      toggle.textContent = (open ? "▾ " : "▸ ")+summary;
+      toggle.setAttribute("aria-expanded",String(open));
+      if (!open) select(false);
+    }
+    bar.append(toggle);
+    const picks = [], tools = node("div","row");
+    const start = button("选择",()=>select(true));
+    const all = button("全选",()=>{
+      for (const box of picks) box.checked = true;
+      count();
+    });
+    const save = button("",()=>{
+      const indices = picks.filter(box=>box.checked).map(box=>box.value);
+      if (indices.length) send(card.id,"save-selected",indices.join(","));
+    });
+    const more = node("details","file-more");
+    const zip = button("打包保存为 ZIP",()=>{
+      const items = tools.hidden ? picks : picks.filter(box=>box.checked);
+      more.open = false;
+      if (items.length > 1) send(card.id,"zip-selected",items.map(box=>box.value).join(","));
+    });
+    more.append(node("summary",null,"更多"),zip);
+    function count() {
+      const n = picks.filter(box=>box.checked).length;
+      save.textContent = "保存所选 ("+n+")";
+      save.hidden = n===0;
+      more.open = false;
+      more.hidden = !tools.hidden && n<2;
+      zip.title = tools.hidden ? "打包全部附件" : "打包所选 "+n+" 个附件";
+    }
+    function select(on) {
+      if (on) show(true);
+      for (const box of picks) {
+        box.hidden = !on;
+        box.checked = false;
       }
-      sync();
-      bar.append(toggle, button("全部另存为", () => send(card.id,"saveall")));
-      section.append(bar);
+      tools.hidden = !on;
+      start.hidden = !bulk || on;
+      if (bulk) bulk.hidden = on;
+      count();
+    }
+    const bulk = files.length>1 ? button("全部另存为",()=>send(card.id,"saveall")) : null;
+    if (bulk) {
+      tools.append(all,save,button("取消",()=>select(false)));
+      bulk.className = "save-all";
+      bar.append(start,tools,bulk,more);
     }
     for (const file of files) {
+      const wrap = node("div","file-wrap");
+      if (bulk) {
+        const box = node("input");
+        box.type = "checkbox";
+        box.value = file.Index;
+        box.setAttribute("aria-label","选择 "+file.Name);
+        box.onchange = count;
+        picks.push(box);
+        wrap.append(box);
+      }
+      list.append(wrap);
       if (file.Message) {
-        list.append(attachedMessage(card,file,files.length === 1 && !data.HTML && !data.Plain?.length));
+        wrap.classList.add("mail-file");
+        wrap.append(attachedMessage(card,file,files.length === 1 && !data.HTML && !data.Plain?.length));
         continue;
       }
-      const save = button("", () => send(card.id,"save",file.Index),"file");
-      save.title = "另存为 · "+file.Name;
-      save.setAttribute("aria-label",save.title+" · "+file.Size);
+      const downloadFile = button("", () => send(card.id,"save",file.Index),"file");
+      downloadFile.title = "另存为 · "+file.Name;
+      downloadFile.setAttribute("aria-label",downloadFile.title+" · "+file.Size);
       const icon = node("span","paper");
       const download = node("span","download","↓");
       icon.ariaHidden = download.ariaHidden = "true";
       const text = node("span","filename");
       text.append(node("bdi","cut",file.Name),node("span","size",file.Size));
-      save.append(icon,text,download);
-      list.append(save);
+      downloadFile.append(icon,text,download);
+      wrap.append(downloadFile);
     }
-    section.append(list);
-    card.body.append(section);
+    select(false);
+    show(card.filesOpen ?? files.length < 4);
+    section.append(bar,list);
+    card.body.prepend(jump);
+    const plain = card.body.querySelector(":scope > .plain");
+    // Keep interleaved replies intact. Only put attachments before a trailing quote.
+    const quote = plain?.querySelector(":scope > details:last-child");
+    if (quote) quote.before(section);
+    else card.body.append(section);
   }
 
   // Change only the blocked local references, including candidates not
@@ -609,9 +669,31 @@
     const previousHeight = view.querySelector("iframe.main")?.offsetHeight;
     dispose(card);
     view.replaceChildren();
-    attachments(card,data);
     if (data.Notice) view.append(imageNotice(card,data));
     view.append(data.HTML ? frameBody(card,data.HTML,previousHeight) : plainBody(card,data.Plain));
+    attachments(card,data);
+  }
+
+  let copiedTimer;
+  const copied = node("div","copied","已复制邮箱地址");
+  copied.setAttribute("role","status");
+  copied.hidden = true;
+  host.append(copied);
+  function address(card, field, entry, i) {
+    const email = entry.Address;
+    if (!email) return node("bdi","address",entry.Name);
+    const copy = button("",() => {
+      if (locked || !window.getSelection().isCollapsed) return;
+      send(card.id,"copy-"+field,i);
+      clearTimeout(copiedTimer);
+      copied.hidden = false;
+      copiedTimer = setTimeout(() => { copied.hidden = true; },1500);
+    },"address");
+    copy.title = "复制 "+email;
+    copy.setAttribute("aria-label",copy.title);
+    if (entry.Name && entry.Name !== email) copy.append(node("bdi",null,entry.Name));
+    copy.append(node("bdi","email",email),node("span","copy-icon"));
+    return copy;
   }
 
   function create(id) {
@@ -619,13 +701,16 @@
     el.dataset.card = id;
     const first = node("div","row"), sub = node("div","row sub"), content = node("div","content");
     const details = node("div","details"), body = node("div","body");
-    const avatar = node("span","avatar"), from = node("div","cut"), date = node("time"), preview = node("span","cut");
+    const avatar = node("span","avatar"), from = node("div","cut sender"), date = node("time");
+    const preview = node("span","cut"), subject = node("div","subject");
     const toggle = button("",() => send(id,"toggle"),"toggle");
-    const more = button("详情",() => {
-      details.hidden = !details.hidden;
-      more.textContent = details.hidden ? "详情" : "收起";
-      more.setAttribute("aria-expanded", String(!details.hidden));
+    const more = button("收发信息",() => {
+      const open = details.hidden;
+      details.hidden = !open;
+      more.setAttribute("aria-expanded",String(open));
+      header.classList.toggle("expanded",open);
     });
+    more.setAttribute("aria-expanded","false");
     const palette = button("查看原始配色", () => {
       if (!card.colors) return;
       const restore = anchor();
@@ -634,44 +719,85 @@
       palette.textContent = card.original ? "使用深色配色" : "查看原始配色";
       restore();
     });
-    palette.hidden = true;
-    details.hidden = true;
+    palette.className = "palette";
+    palette.hidden = details.hidden = true;
     first.append(from,date);
     sub.append(preview,more);
-    info.append(first,sub);
+    info.append(first,sub,subject,details);
     header.append(avatar,info,toggle);
     header.onclick = e => {
-      if (!toggle.hidden && !e.target.closest("button") && window.getSelection().isCollapsed) send(id,"toggle");
+      if (!e.target.closest("button,summary,.details") && window.getSelection().isCollapsed) send(id,"header");
     };
-    content.append(details,body);
+    content.append(body);
     content.addEventListener("pointerdown",e => {
-      if (!e.target.closest("button,a,summary")) send(id,"select");
+      if (!e.target.closest("button,a,summary,.attachments,dialog")) send(id,"select");
     });
     el.append(header,content);
-    const card = {children:new Map(),expanded:new Map(),id,el,avatar,from,date,preview,toggle,more,details,content,body,palette};
+    const card = {children:new Map(),expanded:new Map(),id,el,avatar,from,date,preview,subject,toggle,more,details,content,body,palette};
     return card;
+  }
+
+  function detail(label, content) {
+    const row = node("div","detail");
+    row.append(node("span",null,label),content);
+    return row;
+  }
+  function headers(c,r) {
+    c.avatar.textContent = r.Initial;
+    let seed = 0;
+    for (const ch of r.Name) seed = (seed * 31 + ch.codePointAt(0)) >>> 0;
+    c.avatar.style.background = ["#d7e6ff","#f8e0c6","#d5e7e2","#f7e1de","#e6defb"][seed%5];
+    c.from.replaceChildren();
+    for (const [i,entry] of (r.From||[]).entries()) c.from.append(address(c,"from",entry,i));
+    if (!c.from.childElementCount) c.from.textContent = r.Name;
+    c.date.textContent = r.Date.slice(5,16).replace("-","月").replace(" ","日 ");
+    c.date.title = r.Date;
+    c.subject.textContent = r.Subject;
+    c.subject.title = r.Subject;
+    const summary = [];
+    const full = node("details","full-headers");
+    full.append(node("summary",null,"查看完整邮件头"));
+    c.details.replaceChildren(c.palette);
+    for (const [label,group,field] of [["收件人",r.To,"to"],["抄送",r.Cc,"cc"]]) {
+      if (!group?.length) continue;
+      const names = group.slice(0,2).map(a=>a.Name||a.Address);
+      summary.push(label+"  "+names.join("、")+(group.length>2 ? " 等 "+group.length+" 人" : ""));
+      const entries = node("div","addresses");
+      const add = (start,end) => {
+        for (let i=start; i<end; i++) entries.append(address(c,field,group[i],i));
+      };
+      const visible = Math.min(4,group.length);
+      add(0,visible);
+      if (visible < group.length) {
+        const more = button("另 "+(group.length-visible)+" 人",() => {
+          more.remove();
+          add(visible,group.length);
+          entries.children[visible].focus({preventScroll:true});
+        });
+        entries.append(more);
+      }
+      c.details.insertBefore(detail(label,entries),c.palette);
+    }
+    c.preview.textContent = summary.join("　") || r.Preview;
+    c.preview.title = c.preview.textContent;
+    if (r.Date) c.details.insertBefore(detail("时间",node("span",null,r.Date)),c.palette);
+    c.details.insertBefore(detail("主题",node("span",null,r.Subject)),c.palette);
+    for (const [label,value] of r.Details || []) full.append(detail(label,node("span",null,value)));
+    if (r.Details?.length) c.details.append(full);
   }
 
   function update(c, r) {
     c.el.classList.toggle("unread",r.Unread);
-    c.avatar.textContent = r.Initial;
-    c.from.replaceChildren(node("strong",null,r.Name),node("small",null,r.Address ? " <"+r.Address+">" : ""));
-    c.from.title = c.from.textContent;
-    c.date.textContent = r.Date;
-    c.preview.textContent = r.Open ? r.To : r.Preview;
-    c.preview.title = c.preview.textContent;
-    c.toggle.textContent = r.Open ? "⌃" : "⌄";
+    c.el.classList.toggle("open",r.Open);
+    // Keep address controls and disclosure state while only the body changes.
+    const key = JSON.stringify([r.Name,r.Initial,r.Subject,r.Date,r.Preview,r.From,r.To,r.Cc,r.Details]);
+    if (c.headerKey !== key) {
+      headers(c,r);
+      c.headerKey = key;
+    }
     c.toggle.setAttribute("aria-label",(r.Open ? "收起邮件 " : "展开邮件 ")+r.Name);
     c.toggle.setAttribute("aria-expanded",String(r.Open));
-    c.more.hidden = !r.Open;
     c.content.hidden = !r.Open;
-    c.details.replaceChildren();
-    for (const [label,value] of r.Details || []) {
-      const row = node("div");
-      row.append(node("span",null,label),node("span",null,value));
-      c.details.append(row);
-    }
-    c.details.append(c.palette);
     if (!r.Open) {
       c.el.classList.remove("waiting");
       dispose(c);
@@ -761,6 +887,8 @@
       update(c,r);
       if (locked && !lockChanged) for (const b of c.el.querySelectorAll("button")) b.disabled = true;
     }
+    const title = cards.values().next().value?.subject.textContent;
+    for (const c of cards.values()) c.subject.hidden = c.subject.textContent === title;
     if (lockChanged) for (const b of root.querySelectorAll("button")) b.disabled = locked;
     if (focus !== state.Focus) {
       target?.classList.remove("waiting");

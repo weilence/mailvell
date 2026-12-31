@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -397,6 +398,57 @@ func TestSidebarOnlyCallsAttentionToFailures(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("授权失效") || tt.HasText("同步异常") || tt.HasText("IMAP IDLE") {
 		t.Fatal(tt.Texts())
+	}
+	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
+		t.Fatal(tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestPinnedFolderAndCollapsedMenu(t *testing.T) {
+	ac := acct.Account{ID: "one", Name: "工作", Email: "team@example.org"}
+	box := &Mailbox{Account: ac, Folder: "INBOX", Folders: []mail.Folder{{Name: "INBOX", Selectable: true}, {Name: "Review", Selectable: true}}}
+	st := NewState(&mc.Config{Accounts: []acct.Account{ac}}, box)
+	var opened string
+	v := NewView(st, Actions{OpenFolder: func(a acct.Account, name string) { opened = a.ID + "/" + name }})
+	tt := ui.NewTester(v.Root, 1220, 730)
+	defer tt.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	tt.SetSystemMenus(true)
+	click("固定到常用")
+	click("收件箱 · 工作")
+	if opened != "one/INBOX" || len(st.Pinned.Peek()) != 1 {
+		t.Fatal(opened, st.Pinned.Peek())
+	}
+	scope := st.Pinned.Peek()[0].Scope
+	click("折叠侧栏")
+	tt.Advance(time.Second)
+	if r, ok := tt.Find("邮箱导航宽度"); !ok || r.X > slimSide+8 || st.SideWidth.Peek() != DefaultSide {
+		t.Fatal("collapse overwrote preference", r, st.SideWidth.Peek())
+	}
+	click("工作 的目录")
+	if err := tt.ChooseMenuItem("Review"); err != nil || opened != "one/Review" {
+		t.Fatal(err, opened, tt.Menu())
+	}
+	click("展开侧栏")
+	tt.Advance(time.Second)
+	click("从常用移除")
+	if r, ok := tt.Find("邮箱导航宽度"); !ok || r.X < DefaultSide-10 || len(st.Pinned.Peek()) != 0 {
+		t.Fatal("restore", r, st.Pinned.Peek())
+	}
+	// Even a long list of pins leaves the account controls and directory usable.
+	pins := make([]FolderBranch, 24)
+	for i := range pins {
+		pins[i] = FolderBranch{Scope: scope, ID: "Folder " + strconv.Itoa(i)}
+	}
+	st.Pinned.Set(pins)
+	tt.Frame()
+	if r, ok := tt.Find("常用文件夹"); !ok || r.H > 154 || !tt.HasText("账号管理") || !tt.HasText("Review") {
+		t.Fatal(r, tt.Texts())
 	}
 	if len(tt.Untracked())+len(tt.StaticEffects()) != 0 {
 		t.Fatal(tt.Untracked(), tt.StaticEffects())

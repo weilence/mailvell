@@ -89,6 +89,7 @@ func (b *Mailbox) AdjustUnread(before, after mail.Summary, dest string) bool {
 // untouched, so clearing the query restores the loaded page, selection and
 // reader without reloading anything.
 type SearchView struct {
+	Snippets  map[mail.LocalID]string
 	Remote    bool
 	Query     string
 	Loading   bool
@@ -111,6 +112,9 @@ func (sv *SearchView) Clone() *SearchView {
 func SearchRows(b *Mailbox, sv *SearchView) []Row {
 	out := make([]Row, 0, len(sv.Items))
 	for _, s := range sv.Items {
+		if snippet := sv.Snippets[s.UID]; snippet != "" {
+			s.Preview = snippet
+		}
 		out = append(out, Row{Summary: s, Key: b.Key(s)})
 	}
 	return out

@@ -118,3 +118,20 @@ func AddressParts(value string) (name, address string) {
 	}
 	return a.Name, a.Address
 }
+
+// AddressList keeps quoted names together. An invalid field is display-only:
+// never guess a mailbox from an unparseable header.
+func AddressList(value string) []mail.Address {
+	if value == "" {
+		return nil
+	}
+	addresses, err := addressParser.ParseList(value)
+	if err != nil {
+		return []mail.Address{{Name: value}}
+	}
+	out := make([]mail.Address, 0, len(addresses))
+	for _, a := range addresses {
+		out = append(out, *a)
+	}
+	return out
+}

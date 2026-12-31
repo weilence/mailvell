@@ -21,6 +21,7 @@ const (
 	EventSaved EventKind = iota
 	EventSaveFailed
 	EventDeleteFailed
+	EventDeleted
 )
 
 // Event is delivered on the editor's UI thread through EditorOptions.Post.
@@ -220,6 +221,11 @@ func (e *Editor) DeleteSaved() {
 	}
 	e.service.delete(e.id, func(err error) {
 		if err == nil {
+			e.post(func() {
+				if !e.closed && !e.finished {
+					e.notify(Event{Kind: EventDeleted})
+				}
+			})
 			return
 		}
 		e.report(err)

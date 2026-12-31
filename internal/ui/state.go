@@ -18,9 +18,10 @@ import (
 
 const (
 	DefaultSide = 216
-	DefaultList = 348
+	DefaultList = 360
 
 	DensityComfortable = "舒适"
+	DensityStandard    = "标准"
 	DensityCompact     = "紧凑"
 	AppearanceSystem   = "跟随系统"
 	AppearanceLight    = "浅色"
@@ -29,13 +30,13 @@ const (
 	TextSizeLarge      = "较大"
 	TextSizeLargest    = "大"
 
-	DefaultDensity    = DensityComfortable
+	DefaultDensity    = DensityStandard
 	DefaultAppearance = AppearanceSystem
 	DefaultTextSize   = TextSizeStandard
 )
 
 func ValidDensity(v string) bool {
-	return v == DensityComfortable || v == DensityCompact
+	return v == DensityComfortable || v == DensityStandard || v == DensityCompact
 }
 
 func ValidAppearance(v string) bool {
@@ -367,9 +368,13 @@ type State struct {
 	ExpandedThreads            *ui.Set[Key]
 	DirectoryRevision          *ui.Signal[uint64]
 	ExpandedFolders            *ui.Set[FolderBranch]
+	Pinned                     *ui.Signal[[]FolderBranch]
 	FolderOrders               *ui.Signal[[]FolderOrder]
 
 	SideWidth, ListWidth *ui.Signal[float32]
+	InlineDraft          *ui.Signal[*InlineDraft]
+	LocalDrafts          *ui.Signal[[]LocalDraft]
+	SideCollapsed        *ui.Signal[bool]
 	SettingsID           *ui.Signal[string]
 	Recovery             *ui.Signal[*Recovery]
 	SuggestRecovery      *ui.Signal[bool]
@@ -385,6 +390,7 @@ type State struct {
 	Message              *ui.Signal[*mail.Message]
 	Status               *ui.Signal[string]
 	StatusKind           *ui.Signal[StatusKind]
+	Filters              *ui.Signal[SearchFilters]
 	Query                *ui.Signal[string]
 	Search               *ui.Signal[*SearchView]
 	SearchScroll         *ui.ScrollState
@@ -428,8 +434,12 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		ExpandedThreads:   ui.NewSet[Key](),
 		DirectoryRevision: ui.NewSignal(uint64(0)),
 		ExpandedFolders:   ui.NewSet[FolderBranch](),
+		Pinned:            ui.NewSignalFunc([]FolderBranch(nil), slices.Equal[[]FolderBranch]),
 		FolderOrders:      ui.NewSignalFunc([]FolderOrder(nil), func(a, b []FolderOrder) bool { return false }),
 
+		InlineDraft:          ui.NewSignal[*InlineDraft](nil),
+		LocalDrafts:          ui.NewSignalFunc([]LocalDraft(nil), slices.Equal[[]LocalDraft]),
+		SideCollapsed:        ui.NewSignal(false),
 		SideWidth:            ui.NewSignal(float32(DefaultSide)),
 		ListWidth:            ui.NewSignal(float32(DefaultList)),
 		SettingsID:           ui.NewSignal(""),
@@ -444,6 +454,7 @@ func NewState(c *mc.Config, box *Mailbox) *State {
 		Message:              ui.NewSignal[*mail.Message](nil),
 		Status:               ui.NewSignal("就绪"),
 		StatusKind:           ui.NewSignal(StatusPlain),
+		Filters:              ui.NewSignal(SearchFilters{}),
 		Query:                ui.NewSignal(""),
 		Search:               ui.NewSignal[*SearchView](nil),
 		Picked:               ui.NewSignal[*mail.Summary](nil),

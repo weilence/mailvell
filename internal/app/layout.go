@@ -28,10 +28,10 @@ func (a *app) applyLayout(data []byte) {
 	if json.Unmarshal(data, &state) != nil {
 		return
 	}
-	if state.Sidebar >= 174 && state.Sidebar <= 360 {
+	if state.Sidebar >= view.MinSide && state.Sidebar <= view.MaxSide {
 		a.SideWidth.Set(state.Sidebar)
 	}
-	if state.List >= 280 && state.List <= 580 {
+	if state.List >= view.MinList && state.List <= view.MaxList {
 		a.ListWidth.Set(state.List)
 	}
 	if view.ValidDensity(state.Density) {

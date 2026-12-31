@@ -54,12 +54,14 @@ type IdentitySubmission struct {
 type Actions struct {
 	// Main window and navigation.
 	NewMessage        func()
+	OpenLocalDraft    func(string)
 	Sync              func(more bool)
 	RetryQueue        func()
 	AbandonQueue      func()
 	RetryArchive      func()
 	SaveAttachment    func(mail.Attachment)
 	SaveAttachments   func([]mail.Attachment)
+	SaveAttachmentZIP func([]mail.Attachment)
 	CopyMIME          func(Key)
 	NewReaderView     ReaderFactory
 	ImageStore        func() mailhtml.ImageStore
@@ -83,10 +85,12 @@ type Actions struct {
 	LoadThread        ThreadLoader
 	LoadCachedThread  ThreadLoader
 	SetSeen           func(Key, bool)
+	MarkMany          func([]Key, bool, func())
 	ThreadSeen        func(Key)
 	SetLabel          func(Key, string, bool)
 	Move              func(k Key, dest, role string)
 	Respond           func(Key, *mail.Message, string)
+	RespondInline     func(Key, *mail.Message, string)
 	Folders           func(accountID string) []mail.Folder
 
 	// Inline account and sender-identity editors.

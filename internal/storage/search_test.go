@@ -2,6 +2,7 @@ package storage
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/weilence/mailvell/internal/account"
@@ -133,5 +134,34 @@ func TestSearchRetentionAndScopeIsolation(t *testing.T) {
 	must(t, c.StorePage(ctx, a, "INBOX", Page{}, true))
 	if got, err := c.Search(ctx, a, "INBOX", "新版本正文", SearchLimit); err != nil || len(got.Items) != 0 || got.Cached != 0 || got.Total != 0 {
 		t.Fatalf("cleared folder still searchable: %+v %v", got, err)
+	}
+}
+
+func TestSearchFolderConditionsPrecedeLimit(t *testing.T) {
+	c := openTest(t, t.TempDir())
+	ac := account.Account{ID: "work"}
+	items := []mail.Summary{
+		{Validity: 1, UID: 3, Subject: "周会", From: "Ada", Seen: true},
+		{Validity: 1, UID: 2, Subject: "周会", From: "Ada"},
+		{Validity: 1, UID: 1, Subject: "周会", From: "Ada"},
+	}
+	must(t, c.StorePage(t.Context(), ac, "INBOX", Page{Items: items}, true))
+	got, err := c.SearchFolder(t.Context(), ac, "INBOX", LocalQuery{Unread: true, From: "ada", Subject: "周", Limit: 1})
+	must(t, err)
+	if got.Total != 2 || got.Cached != 3 || len(got.Items) != 1 || got.Items[0].UID != 2 || !got.Truncated {
+		t.Fatal(got)
+	}
+}
+
+func TestSearchBodySnippetIsLocalToResult(t *testing.T) {
+	c := openTest(t, t.TempDir())
+	a := account.Account{ID: "a"}
+	s := mail.Summary{UID: 1, Validity: 1, Subject: "项目"}
+	ctx := t.Context()
+	must(t, c.StorePage(ctx, a, "INBOX", Page{Items: []mail.Summary{s}}, true))
+	must(t, c.PutBody(ctx, a, "INBOX", s, rawMail(t, strings.Repeat("前言", 200)+"预算变更"+strings.Repeat("后记", 200))))
+	r := expectSearch(t, c, a, "INBOX", "预算", []mail.LocalID{1})
+	if snippet := r.Snippets[1]; !strings.Contains(snippet, "预算变更") || len([]rune(snippet)) > 100 || strings.Contains(r.Items[0].Preview, "预算") {
+		t.Fatal(snippet, r.Items[0].Preview)
 	}
 }

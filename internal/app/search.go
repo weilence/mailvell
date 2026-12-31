@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/weilence/mailvell/internal/mail"
 	"github.com/weilence/mailvell/internal/protocol"
@@ -19,10 +20,16 @@ func matchesSummaryText(s mail.Summary, query string) bool {
 	return false
 }
 
-func filterLoaded(items []mail.Summary, query string) []mail.Summary {
+func filterLoaded(items []mail.Summary, query storage.LocalQuery) []mail.Summary {
 	out := []mail.Summary{}
 	for _, s := range items {
-		if matchesSummaryText(s, query) {
+		if query.Unread && s.Seen || query.HasAttachment && !s.HasAttachments ||
+			query.After != nil && s.Date.Unix() < *query.After || query.Before != nil && s.Date.Unix() >= *query.Before {
+			continue
+		}
+		if matchesSummaryText(s, query.Text) && strings.Contains(storage.NormalizeSearch(s.From), storage.NormalizeSearch(query.From)) &&
+			strings.Contains(storage.NormalizeSearch(s.To), storage.NormalizeSearch(query.To)) &&
+			strings.Contains(storage.NormalizeSearch(s.Subject), storage.NormalizeSearch(query.Subject)) {
 			out = append(out, s)
 		}
 	}
@@ -40,6 +47,7 @@ func (a *app) stopSearch() {
 
 // clearSearch returns the list to the loaded page.
 func (a *app) clearSearch() {
+	a.Filters.Set(view.SearchFilters{})
 	a.stopSearch()
 	if a.Search.Peek() != nil {
 		a.Search.Set(nil)
@@ -53,7 +61,15 @@ func (a *app) searchChanged(raw string) {
 	id := a.searchSerial
 	query := storage.NormalizeSearch(raw)
 	b := *a.Box.Peek()
-	if query == "" {
+	filters := a.Filters.Peek()
+	options := storage.LocalQuery{Text: query, From: filters.From, To: filters.To, Subject: filters.Subject, Unread: filters.Unread, HasAttachment: filters.Attachments, Limit: storage.SearchLimit}
+	if filters.Today {
+		now := time.Now()
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		before, after := start.AddDate(0, 0, 1).Unix(), start.Unix()
+		options.After, options.Before = &after, &before
+	}
+	if query == "" && filters == (view.SearchFilters{}) {
 		if a.Search.Peek() != nil {
 			a.Search.Set(nil)
 		}
@@ -63,7 +79,7 @@ func (a *app) searchChanged(raw string) {
 		a.SearchScroll.ScrollTo(0, 0)
 	}
 	fallback := func(problem string) {
-		items := filterLoaded(b.Items, query)
+		items := filterLoaded(b.Items, options)
 		a.Search.Set(&searchView{Query: query, Items: items, Total: len(items), Cached: len(b.Items),
 			Fallback: true, Loaded: len(b.Items), Problem: problem})
 	}
@@ -88,7 +104,13 @@ func (a *app) searchChanged(raw string) {
 	a.searchCancel = cancel
 	a.Search.Set(&searchView{Query: query, Loading: true})
 	go func() {
-		result, err := run(ctx, ac, folder, raw, storage.SearchLimit)
+		var result storage.SearchResult
+		var err error
+		if filters == (view.SearchFilters{}) {
+			result, err = run(ctx, ac, folder, raw, storage.SearchLimit)
+		} else {
+			result, err = disk.SearchFolder(ctx, ac, folder, options)
+		}
 		win.Post(func() {
 			if a.searchSerial != id {
 				return
@@ -101,7 +123,7 @@ func (a *app) searchChanged(raw string) {
 				return
 			}
 			if err != nil {
-				items := filterLoaded(loaded, query)
+				items := filterLoaded(loaded, options)
 				a.Search.Set(&searchView{Query: query, Items: items, Total: len(items), Cached: len(loaded),
 					Fallback: true, Loaded: len(loaded), Problem: err.Error()})
 				return
@@ -110,7 +132,7 @@ func (a *app) searchChanged(raw string) {
 			if items == nil {
 				items = []mail.Summary{}
 			}
-			a.Search.Set(&searchView{Query: query, Items: items, Total: result.Total, Cached: result.Cached, Truncated: result.Truncated})
+			a.Search.Set(&searchView{Query: query, Items: items, Snippets: result.Snippets, Total: result.Total, Cached: result.Cached, Truncated: result.Truncated})
 		})
 	}()
 }
@@ -119,7 +141,7 @@ func (a *app) searchChanged(raw string) {
 func (a *app) searchRemote(raw string) {
 	b := *a.Box.Peek()
 	provider, ok := a.client.Backend(b.Account).(protocol.RemoteSearcher)
-	if !ok || a.Win == nil || strings.TrimSpace(raw) == "" {
+	if !ok || a.Win == nil || strings.TrimSpace(raw) == "" || a.Filters.Peek() != (view.SearchFilters{}) {
 		return
 	}
 	a.stopSearch()
@@ -215,7 +237,13 @@ func (a *app) searchSetSeen(k key, seen bool) {
 		return
 	}
 	cp := sv.Clone()
-	cp.Items[i].Seen = seen
+	if seen && a.Filters.Peek().Unread && !sv.Remote {
+		cp.Items = append(cp.Items[:i], cp.Items[i+1:]...)
+		cp.Total--
+		cp.Truncated = cp.Total > len(cp.Items)
+	} else {
+		cp.Items[i].Seen = seen
+	}
 	a.Search.Set(cp)
 }
 

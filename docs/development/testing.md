@@ -14,6 +14,12 @@ go tool mygo vet .
 git diff --check
 ```
 
+### 主窗口改版回归
+
+- 用 `TestPinnedFolderAndCollapsedMenu`、`TestListDensityAndPreview` 和 `TestThreadMultiSelection` 检查固定目录、折叠菜单、三种密度、多选计数与阅读目标。
+- 用 `TestSearchAppliedFilters` 和 `TestSearchFolderConditionsPrecedeLimit` 确认组合条件先于结果上限生效。`TestSearchBodySnippetIsLocalToResult` 保证命中片段单独返回，不覆盖缓存摘要。用 `TestEnqueueSeenAtomic` 和 `TestBatchMarkReadOffline` 检查本地批量回滚、未读数与离线队列。
+- 用 `TestConversationScopedCommands` 和 `TestInlineReplyTargetAndHandoff` 检查地址复制、附件索引、普通回复操作和草稿交接。`TestInlineDraftPerMessageRestart` 验证同一发件人同一会话的多份草稿在重启后独立恢复。`TestAttachmentZIP` 检查 ZIP 文件内容、重名、路径清理和取消时保留已有文件。无头测试不创建系统 WebView。平台复核时还需检查真实正文滚动、输入焦点、分隔线拖动和文件保存对话框。 `TestAccountDraftsWithServerFolder`、`TestDraftsWithoutServerFolder` 和 `TestStandaloneDraftInAccountFolder` 检查账户隔离、服务器草稿共存、折叠目录、独立窗口复用和回退到空白后的清理。
+
 ### 测试分层
 
 - `go test -count=1 ./internal/...` 运行单元测试和包内白盒测试。纯逻辑就近测试。需要注入私有协议回调、直接修改数据库行、控制窗口生命周期或指定异步事件顺序的测试也留在原包，其中包含组件和集成测试。

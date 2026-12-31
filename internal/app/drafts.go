@@ -137,7 +137,11 @@ func (a *app) buildRecovered(rec storage.Draft) *composer {
 	c.Recovered = true
 	c.Editor.MarkRecovered()
 	c.Editor.SetID(rec.ID)
-	c.originInline = rec.Inline
+	c.source = rec.Source
+	if n := rec.QuoteBytes; n > 0 && n <= len(rec.Body) {
+		c.Body.Set(rec.Body[:len(rec.Body)-n])
+		c.Quote.Set(rec.Body[len(rec.Body)-n:])
+	}
 	c.origin = drafts.Origin{
 		AccountID: rec.AccountID, SenderID: rec.SenderID,
 		AccountSignature: rec.AccountSignature, SenderSig: rec.SenderSignature,
@@ -146,7 +150,11 @@ func (a *app) buildRecovered(rec storage.Draft) *composer {
 	if !acOK {
 		a.refreshDraftSender(c)
 	}
-	if rec.Inline {
+	if rec.Inline && acOK && selected >= 0 && rec.Source.UID != 0 && rec.Source.Scope == storage.Scope(ac) {
+		c.Inline = true
+		c.Target = key{Box: ac.ID, Folder: rec.Source.Folder, Validity: rec.Source.Validity, UID: rec.Source.UID}
+		c.parked = true
+	} else if rec.Inline {
 		c.RecoveryInfo.Set("已从本机恢复未发送的内嵌回复，已作为独立写信窗口打开。")
 	} else {
 		c.RecoveryInfo.Set("已从本机恢复未发送的草稿，继续编辑后会自动保存。")
@@ -155,7 +163,7 @@ func (a *app) buildRecovered(rec storage.Draft) *composer {
 }
 
 // restoreDrafts is called after the main window is built. It reads the cache
-// off the UI thread and opens every saved draft as a standalone composer.
+// off the UI thread. Inline drafts stay in the local list until requested.
 func (a *app) restoreDrafts(c *myui.Context) {
 	if a.draftsLoaded || a.disk == nil || a.draftService == nil {
 		return
@@ -170,8 +178,14 @@ func (a *app) restoreDrafts(c *myui.Context) {
 				return
 			}
 			for _, rec := range saved {
-				a.openComposer(a.buildRecovered(rec))
+				draft := a.buildRecovered(rec)
+				if draft.parked {
+					draft.Context = c
+				} else {
+					a.openComposer(draft)
+				}
 			}
+			a.publishLocalDrafts()
 			if err != nil {
 				a.setStatus(statusPlain, "恢复草稿失败 · "+err.Error())
 				return

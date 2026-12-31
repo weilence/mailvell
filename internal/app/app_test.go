@@ -267,11 +267,17 @@ func TestListDensityAndPreview(t *testing.T) {
 	a.Chosen.Set(b.Key(b.Items[0]))
 	a.Message.Set(&mail.Message{Summary: b.Items[0], Body: "正文内容"})
 	tt := ui.NewTester(a.view, 1200, 750)
-	if a.Density.Peek() != densityComfortable {
+	if a.Density.Peek() != view.DensityStandard {
 		t.Fatal("default density", a.Density.Peek())
 	}
 	if !tt.HasText("预览 000") || !slices.Contains(tt.Texts(), "含附件") || !slices.Contains(tt.Texts(), "可离线阅读") {
-		t.Fatal("comfortable rows should show the cached preview and markers", tt.Texts())
+		t.Fatal("standard rows should show the cached preview and markers", tt.Texts())
+	}
+	capture(t, tt, "inbox-standard")
+	a.Density.Set(densityComfortable)
+	tt.Frame()
+	if !tt.HasText("预览 000") || a.Chosen.Peek() != b.Key(b.Items[0]) {
+		t.Fatal(tt.Texts())
 	}
 	capture(t, tt, "inbox-comfortable")
 	inList := func(subject string) bool {
@@ -434,7 +440,7 @@ func TestPreferencesSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := newApp(st, cfg)
-	if reopened.Density.Peek() != densityComfortable || reopened.Appearance.Peek() != appearanceSystem || reopened.TextSize.Peek() != textSizeStandard {
+	if reopened.Density.Peek() != view.DensityStandard || reopened.Appearance.Peek() != appearanceSystem || reopened.TextSize.Peek() != textSizeStandard {
 		t.Fatal("preference defaults changed")
 	}
 	reopened.loadLayout()
@@ -450,7 +456,7 @@ func TestPreferencesSettings(t *testing.T) {
 	}
 	broken := newApp(st, cfg)
 	broken.loadLayout()
-	if broken.SideWidth.Peek() != 200 || broken.ListWidth.Peek() != 320 || broken.Density.Peek() != densityComfortable || broken.Appearance.Peek() != appearanceSystem || broken.TextSize.Peek() != textSizeStandard {
+	if broken.SideWidth.Peek() != 200 || broken.ListWidth.Peek() != 320 || broken.Density.Peek() != view.DensityStandard || broken.Appearance.Peek() != appearanceSystem || broken.TextSize.Peek() != textSizeStandard {
 		t.Fatal("invalid preferences were accepted")
 	}
 	if !accountsTester.HasText("保存更改") || !accountsTester.HasText("main@example.org") {

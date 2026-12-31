@@ -18,7 +18,9 @@ const SearchLimit = 200
 // Cached is the number of cached messages in that folder, not the number of
 // cached bodies.
 type SearchResult struct {
-	Items     []mail.Summary
+	Items []mail.Summary
+	// Snippets belong to this query only. Never replace the cached preview.
+	Snippets  map[mail.LocalID]string
 	Total     int
 	Cached    int
 	Truncated bool
@@ -47,7 +49,12 @@ func likePattern(query string) string {
 // recipients, copies and the text decoded when a body was cached. A query
 // never touches the network or changes message flags.
 func (c *Cache) Search(ctx context.Context, a account.Account, folder, query string, limit int) (SearchResult, error) {
-	if limit <= 0 {
+	return c.SearchFolder(ctx, a, folder, LocalQuery{Text: query, Limit: limit})
+}
+
+// SearchFolder filters the complete cached folder before counting or limiting.
+func (c *Cache) SearchFolder(ctx context.Context, a account.Account, folder string, query LocalQuery) (SearchResult, error) {
+	if query.Limit <= 0 || query.Target != nil || query.Cursor != nil {
 		return SearchResult{}, errors.New("invalid search limit")
 	}
 	key := Scope(a)
@@ -66,19 +73,25 @@ func (c *Cache) Search(ctx context.Context, a account.Account, folder, query str
 	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE "+folderFilter(shared), key, folder).Scan(&res.Cached); err != nil {
 		return res, err
 	}
-	q := NormalizeSearch(query)
-	if q == "" {
+	scope := folderFilter(shared)
+	where, args := appendLocalFilters(scope, []any{key, folder}, query)
+	if where == scope {
 		return res, nil
 	}
-	pattern := likePattern(q)
-	where := folderFilter(shared) + ` AND (summary_search LIKE ? ESCAPE '\' OR body_search LIKE ? ESCAPE '\')`
-	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE "+where, key, folder, pattern, pattern).Scan(&res.Total); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE "+where, args...).Scan(&res.Total); err != nil {
 		return res, err
 	}
 	if res.Total == 0 {
 		return res, nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments FROM messages WHERE "+where+" ORDER BY "+mailboxOrder(shared)+" LIMIT ?", key, folder, pattern, pattern, limit)
+	// Limit the returned context in SQLite, even for a large cached body.
+	snippet := "''"
+	term := NormalizeSearch(query.Text)
+	if term != "" {
+		snippet = "CASE WHEN instr(body_search,?1)>0 THEN substr(body_search,max(1,instr(body_search,?1)-7),100) ELSE '' END"
+		args = append([]any{term}, args...)
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT summary,hash IS NOT NULL,preview,has_attachments,"+snippet+" FROM messages WHERE "+where+" ORDER BY "+mailboxOrder(shared)+" LIMIT ?", append(args, query.Limit)...)
 	if err != nil {
 		return res, err
 	}
@@ -87,7 +100,8 @@ func (c *Cache) Search(ctx context.Context, a account.Account, folder, query str
 		var data []byte
 		var cached, hasAttachments bool
 		var s mail.Summary
-		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments); err != nil {
+		var contextText string
+		if err = rows.Scan(&data, &cached, &s.Preview, &hasAttachments, &contextText); err != nil {
 			return res, err
 		}
 		if err = json.Unmarshal(data, &s); err != nil {
@@ -95,6 +109,12 @@ func (c *Cache) Search(ctx context.Context, a account.Account, folder, query str
 		}
 		s.Cached = cached
 		s.HasAttachments = hasAttachments
+		if contextText != "" && !strings.Contains(NormalizeSearch(s.Preview), term) {
+			if res.Snippets == nil {
+				res.Snippets = make(map[mail.LocalID]string)
+			}
+			res.Snippets[s.UID] = contextText
+		}
 		res.Items = append(res.Items, s)
 	}
 	if err = rows.Err(); err != nil {

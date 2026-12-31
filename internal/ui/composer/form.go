@@ -13,6 +13,7 @@ const ChooseSenderLabel = "请选择发件身份"
 // Form holds the reactive fields of one compose editor.
 type Form struct {
 	From, To, Cc, Bcc, Subject, Body *ui.Signal[string]
+	Quote                            *ui.Signal[string]
 	CcOpen                           *ui.Signal[bool]
 	Attachments                      *ui.Signal[*[]mail.Attachment]
 	Sending                          *ui.Signal[bool]
@@ -29,6 +30,10 @@ type Form struct {
 }
 
 func New(mode string, labels []string, d mail.Draft, files []mail.Attachment, inline bool) *Form {
+	var quote string
+	if inline {
+		quote, d.Body = d.Body, ""
+	}
 	current := append([]mail.Attachment(nil), files...)
 	from := ""
 	if len(labels) > 0 {
@@ -41,6 +46,7 @@ func New(mode string, labels []string, d mail.Draft, files []mail.Attachment, in
 		Bcc:          ui.NewSignal(d.Bcc),
 		Subject:      ui.NewSignal(d.Subject),
 		Body:         ui.NewSignal(d.Body),
+		Quote:        ui.NewSignal(quote),
 		CcOpen:       ui.NewSignal(strings.TrimSpace(d.Cc) != "" || strings.TrimSpace(d.Bcc) != ""),
 		Attachments:  ui.NewSignal(&current),
 		Sending:      ui.NewSignal(false),
@@ -87,3 +93,7 @@ func (c *Form) IdentityIssueValue(from string) string {
 func (c *Form) IdentityIssue() string {
 	return c.IdentityIssueValue(c.From.Get())
 }
+
+// The draft and the outgoing message contain exactly the same text, whether
+// the quoted section is currently visible in the editor or not.
+func (c *Form) MessageText() string { return c.Body.Peek() + c.Quote.Peek() }

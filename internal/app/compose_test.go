@@ -630,3 +630,74 @@ func TestComposeWindowIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineReplyTargetAndHandoff(t *testing.T) {
+	ac := acct.Account{ID: "work", Name: "工作", Email: "team@example.org"}
+	a := newApp(mc.Store{}, mc.Config{Accounts: []acct.Account{ac}})
+	h := installTestWindows(t, a)
+	first := mail.Summary{UID: 1, Validity: 3, MessageID: "first", From: "林林 <lin@example.org>", To: ac.Email, Subject: "项目进展", Seen: true}
+	second := mail.Summary{UID: 2, Validity: 3, Parent: "first", From: "June <june@example.org>", To: ac.Email, Subject: "Re: 项目进展", Seen: true}
+	b := &mailbox{Account: ac, Folder: "INBOX", Items: []mail.Summary{second, first}}
+	a.Box.Set(b)
+	a.Chosen.Set(b.Key(first))
+	a.Message.Set(&mail.Message{Summary: first, Body: "这是第一封邮件。", Attachments: []mail.Attachment{{Name: "原始附件.txt"}}})
+	tt := ui.NewTester(a.view, 1280, 820)
+	defer tt.Close()
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+	}
+	click("内联回复")
+	d := a.InlineDraft.Peek()
+	if d == nil || d.Target != b.Key(first) || d.Form.To.Peek() != first.From || len(*d.Form.Attachments.Peek()) != 0 || !tt.HasText("引用原文") {
+		t.Fatal(tt.Texts())
+	}
+	d.Form.Body.Set("请查收最新进展")
+	tt.Frame()
+	capture(t, tt, "inline")
+	a.resumeKey = b.Key(second)
+	a.Chosen.Set(b.Key(second))
+	a.Message.Set(&mail.Message{Summary: second, Body: "第二封邮件"})
+	tt.Frame()
+	if d != a.InlineDraft.Peek() || d.Form.To.Peek() != first.From || !strings.Contains(d.Form.MessageText(), "第一封") {
+		t.Fatal("viewing a sibling must not retarget a draft")
+	}
+	click("回复")
+	next := a.InlineDraft.Peek()
+	if next == nil || next.Target != b.Key(second) || next.Form.To.Peek() != second.From || next.Form.Body.Peek() != "" || h.count() != 1 {
+		t.Fatal("wrong draft target", tt.Texts())
+	}
+	original := h.lastTester()
+	if !original.HasText("请查收最新进展") || !strings.Contains(a.composers[0].draftRecord().Body, "第一封") {
+		t.Fatal("lost previous draft", original.Texts())
+	}
+	click("引用原文")
+	click("移除引用")
+	if next.Form.MessageText() != "" {
+		t.Fatal("quote still included")
+	}
+	next.Form.Attachments.Set(&[]mail.Attachment{{Name: "a.txt"}, {Name: "b.txt"}})
+	tt.Frame()
+	click("移除 a.txt")
+	if files := *next.Form.Attachments.Peek(); len(files) != 1 || files[0].Name != "b.txt" {
+		t.Fatal(files)
+	}
+	click("关闭草稿")
+	click("放弃并关闭")
+	if a.InlineDraft.Peek() != nil || h.last().IsDestroyed() {
+		t.Fatal("discard closed an unrelated draft")
+	}
+	click("内联回复")
+	last := a.InlineDraft.Peek()
+	last.Form.Body.Set("保留这份草稿")
+	click("固定到常用")
+	a.updateConfig(mc.Config{})
+	a.refreshDraftSenders()
+	tt.Frame()
+	if a.InlineDraft.Peek() != nil || len(a.Pinned.Peek()) != 0 || h.count() != 2 || last.Form.From.Peek() != chooseSenderLabel || last.Form.Body.Peek() != "保留这份草稿" {
+		t.Fatal("removed account left a hidden draft or pinned folder")
+	}
+	checkClean(t, tt, original, h.lastTester())
+}

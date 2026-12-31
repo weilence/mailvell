@@ -8,16 +8,16 @@
 <style>
 :root {
   color-scheme:light;
-  --paper:#fff; --ink:#202126; --muted:#636b79; --edge:#e2e5ea; --wash:#f3f5f9;
-  --accent:#225fbd; --tint:#e9f1ff; --warn:#765100; --notice:#fff4d9;
-  font:14px/1.5 system-ui,sans-serif;
+  --paper:#fff; --ink:#202329; --muted:#606671; --edge:#ebebe9; --wash:#f3f5f9;
+  --accent:#2962db; --tint:#f0f4fc; --warn:#765100; --notice:#fff4d9;
+  font:14px/1.5 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
   background:var(--paper); color:var(--ink); scrollbar-gutter:stable;
   overflow-anchor:none;
 }
 :root.dark {
   color-scheme:dark;
-  --paper:#18181b; --ink:#f4f4f5; --muted:#afb5c0; --edge:#3a3a40; --wash:#25252b;
-  --accent:#9cc3ff; --tint:#223454; --warn:#ffdb88; --notice:#40341e;
+  --paper:#222428; --ink:#eeeef0; --muted:#afb5c0; --edge:#333539; --wash:#323740;
+  --accent:#90b6ff; --tint:#2a2e37; --warn:#ffdb88; --notice:#40341e;
 }
 * { box-sizing:border-box }
 /* Overlay scrollbars take no layout space even with scrollbar-gutter.
@@ -29,38 +29,62 @@ body { margin:0 }
   padding-right:max(4px, calc(18px + 100% - 100vw));
   overflow-wrap:anywhere;
 }
-article { border:1px solid var(--edge); border-radius:12px; margin:0 0 10px; background:var(--paper) }
-article:only-child { border:0; margin:0 }
-article.selected:not(:only-child) { border-color:color-mix(in srgb,var(--accent) 48%,var(--edge)) }
-button,summary { font:inherit; color:var(--muted); cursor:pointer }
+article { position:relative; margin:0 0 6px }
+article:not(:last-child)::before,article.selected.open::after {
+  content:""; position:absolute; z-index:1; top:50px; bottom:-24px; left:29.5px;
+  width:1px; background:var(--edge); pointer-events:none
+}
+article.selected.open::after { bottom:4px; left:28.5px; width:3px; background:var(--accent); border-radius:2px }
+button,summary { font:inherit; color:var(--muted); cursor:pointer; transition:background .12s,color .12s }
 button { border:0; padding:5px 10px; border-radius:6px; background:transparent }
 button:hover,summary:hover { background:var(--wash); color:var(--ink) }
 button:focus-visible,summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
 button:disabled { opacity:.55; cursor:default }
-header { display:flex; gap:10px; align-items:center; padding:12px }
-article:only-child header { padding-inline:1px }
-.avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; flex:none; font-weight:600; background:var(--tint); color:var(--accent) }
+[hidden] { display:none!important }
+header { display:flex; gap:12px; align-items:flex-start; padding:10px 12px; min-height:66px; border-radius:11px; cursor:pointer; transition:background .12s }
+header:where(:hover:not(:has(button:hover,summary:hover,.details:hover))) { background:var(--wash) }
+.selected header { background:var(--tint) }
+header:active:not(:has(button:active)) { background:color-mix(in srgb,var(--accent) 12%,var(--paper)) }
+.avatar { display:grid; place-items:center; width:36px; height:36px; margin-top:5px; border-radius:50%; flex:none; font-weight:600; color:#303945 }
 .info { flex:1; min-width:0 }
 .row { display:flex; align-items:center; gap:6px }
 .cut { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 }
-strong { font-size:1.08rem }
-small,time,.sub,.details { color:var(--muted); font-size:.91rem }
-time { white-space:nowrap }
-.sub { min-height:26px }
-.sub button { padding:2px 5px }
-.toggle { padding:4px 8px; font-size:1.2rem }
-.unread strong::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; background:var(--accent); vertical-align:middle }
-.content { padding:0 14px 12px }
-article:only-child .content { padding:0 1px 8px }
-.details { background:var(--wash); padding:10px; border-radius:8px; margin-bottom:12px; user-select:text }
-.details div { display:grid; grid-template-columns:minmax(70px,22%) 1fr; gap:6px; margin:4px 0 }
-.details button { color:var(--accent); margin-top:4px }
-.details span + span { color:var(--ink) }
-.body { border-top:1px solid var(--edge); padding-top:14px }
+.sender { font-size:1.07rem; font-weight:600 }
+.sender .address { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle }
+time,.sub,.details,.email { color:var(--muted); font-size:.9rem }
+time { white-space:nowrap; font-size:.86rem }
+.sub { min-height:24px; align-items:flex-start }
+.sub .cut { line-height:24px }
+.sub button,.details button:not(.address) { font-size:.86rem; color:var(--accent); background:var(--wash); padding:2px 6px; border-radius:5px; min-height:24px; white-space:nowrap }
+.sub button:hover,.details button:not(.address):hover { background:color-mix(in srgb,var(--accent) 14%,var(--paper)) }
+.toggle { width:20px; height:30px; padding:0; margin:8px 0 0 -6px }
+.toggle::before { content:""; display:inline-block; width:6px; height:6px; border:solid var(--accent); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); transition:transform .18s }
+.open .toggle::before { transform:rotate(45deg) }
+.unread .sender::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:5px; background:var(--accent); vertical-align:middle }
+.subject { margin-top:5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.expanded .subject,.expanded .sub .cut { display:none }
+.expanded .sub { float:right; margin-left:6px }
+.details { cursor:auto; user-select:text; line-height:22px; padding-top:2px }
+.detail { display:grid; grid-template-columns:3.1em minmax(0,1fr); gap:12px; margin-bottom:8px; align-items:baseline }
+.detail > :first-child { text-align:right }
+.detail > :last-child { color:var(--ink) }
+.addresses { display:flex; gap:0 9px; flex-wrap:wrap; min-width:0 }
+.address { color:inherit; text-align:start; padding:0 2px; line-height:22px; overflow-wrap:anywhere; user-select:text }
+button.address:hover { background:color-mix(in srgb,var(--accent) 10%,transparent) }
+.email { font-weight:400; margin-left:5px; font-size:.86rem }
+.email:first-child { margin:0; font:inherit; color:inherit }
+.copy-icon { display:inline-block; position:relative; width:9px; height:10px; margin-left:6px; border:1px solid currentColor; border-radius:2px; opacity:.4 }
+.copy-icon::before { content:""; position:absolute; left:-4px; top:-4px; width:6px; height:7px; border:solid currentColor; border-width:1px 0 0 1px; border-radius:2px }
+.address:hover .copy-icon { opacity:1; color:var(--accent) }
+.full-headers summary { cursor:pointer; color:var(--accent); width:fit-content; padding-inline:4px; margin-bottom:4px }
+.full-headers .detail { grid-template-columns:minmax(5em,25%) minmax(0,1fr) }
+.copied { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); border-radius:9px; background:var(--ink); color:var(--paper); padding:6px 14px; pointer-events:none; z-index:3; animation:fade 1.5s both }
+@keyframes fade { 0%,100% { opacity:0 } 10%,90% { opacity:1 } }
+.content { padding:10px 12px 16px 60px }
 iframe { display:block; width:100%; border:none; height:1px; visibility:hidden }
-.plain { white-space:pre-wrap; font-size:1.1rem; line-height:1.6 }
-.plain div + div,.plain details { margin-top:8px }
-.plain summary { font-size:.92rem }
+.plain { white-space:pre-wrap; font-size:1.07rem; line-height:1.86 }
+.plain > div + div,.plain > details { margin-top:8px }
+.plain > details > summary { font-size:.9rem; color:var(--accent) }
 .quote { border-left:2px solid #7893bb; padding-left:10px; color:var(--muted) }
 a { color:var(--accent) }
 .notice { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:12px; padding:8px 10px; color:var(--warn); background:var(--notice); border-radius:8px }
@@ -91,21 +115,29 @@ a { color:var(--accent) }
 .tracker-dialog footer button:last-child { color:var(--ink); background:var(--wash) }
 .notice span { flex:1 1 auto }
 .notice button { color:inherit; font-weight:600 }
-.attachments { margin-bottom:12px; font-size:.93rem }
+.file-jump { color:var(--accent); margin-bottom:10px; background:var(--wash); font-size:.93rem }
+.attachments { margin:16px 0 12px; font-size:.93rem; white-space:normal; line-height:1.5; container-type:inline-size }
 .filebar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; margin:-5px -6px 4px }
-.filebar button { padding:4px 6px }
+.filebar button,.file-more summary { padding:4px 6px }
+.filebar .row { flex-wrap:wrap }
+.file-more summary { display:inline-block; border-radius:6px }
+.file-more[open] { display:flex; align-items:center; flex-wrap:wrap; background:var(--wash); border-radius:6px }
+.file-more[open] summary { color:var(--ink) }
 .filebar button:last-child,.download { color:var(--accent) }
-.files:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px }
-.attached { flex:1 0 100%; min-width:0; border:1px solid var(--edge); border-left:3px solid var(--accent); border-radius:8px; background:var(--wash) }
+.files:not([hidden]) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px }
+.file-wrap { display:flex; align-items:center; min-width:0 }
+.mail-file { grid-column:1/-1 }
+@container (max-width:445px) { .files:not([hidden]) { grid-template-columns:minmax(0,1fr) } }
+.attached { flex:1; min-width:0; border:1px solid var(--edge); border-left:3px solid var(--accent); border-radius:8px; background:var(--wash) }
 .attached .row { padding:4px }
 .attached .row button { color:var(--accent) }
 .attached .row .cut { text-align:left; font-weight:600; color:var(--ink) }
 .metadata { padding:0 14px 10px; color:var(--muted) }
 .letter { padding:12px; border-top:1px solid var(--edge); background:var(--paper); border-radius:0 0 8px 8px }
-.file { display:flex; align-items:center; gap:9px; flex:1 1 12rem; max-width:min(100%,22rem); min-width:0; text-align:left; background:var(--wash); border:1px solid var(--edge); padding:6px 10px; color:var(--ink); border-radius:8px }
+.file { display:flex; align-items:center; gap:9px; flex:1; height:57px; min-width:0; text-align:left; background:var(--wash); border:1px solid var(--edge); padding:6px 10px; color:var(--ink); border-radius:11px }
 .file:hover { border-color:var(--accent); background:var(--tint) }
-.paper { width:15px; height:19px; border:1.5px solid currentColor; color:var(--accent); border-radius:3px; flex:none }
-.paper::after { content:""; display:block; margin:7px 3px 0; height:3px; border-block:1px solid }
+.paper { width:30px; height:37px; flex:none; border:1.5px solid currentColor; color:var(--accent); border-radius:3px }
+.paper::after { content:""; display:block; margin:12px 5px 0; height:3px; border-block:1px solid }
 .filename { display:grid; flex:1; min-width:0 }
 .size { font-size:.85em; color:var(--muted) }
 .download { font-size:1.2rem; line-height:1; border-bottom:1px solid; padding-bottom:2px }
@@ -114,7 +146,17 @@ a { color:var(--accent) }
 article.selected.waiting ~ article { visibility:hidden; opacity:0; pointer-events:none }
 .loading { color:var(--muted); min-height:5rem; animation:appear .1s .25s both }
 @keyframes appear { from {opacity:0} to {opacity:1} }
-@media(max-width:420px){.avatar,small{display:none}header{gap:3px;padding:9px}.content{padding-inline:9px}}
+@media(max-width:490px) {
+  header { gap:8px }
+  .detail { gap:6px }
+  .sender .email:not(:first-child) { display:none }
+  .content { padding-inline:42px 4px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .details:not([hidden]),.files:not([hidden]),.plain > details[open] .quote { animation:unfold .24s cubic-bezier(.22,.78,.22,1) }
+  @keyframes unfold { from { opacity:0; transform:translateY(-4px) } }
+}
+@media(prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important } }
 </style>
 </head>
 <body><main id="conversation" aria-label="邮件会话"></main></body>

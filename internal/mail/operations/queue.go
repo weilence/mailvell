@@ -353,6 +353,15 @@ func (s *Service) Enqueue(ctx context.Context, ac account.Account, folder string
 	return err
 }
 
+// EnqueueSeen commits a folder selection in one local transaction.
+func (s *Service) EnqueueSeen(ctx context.Context, ac account.Account, folder string, summaries []mail.Summary, seen bool) error {
+	cache := s.cacheNow()
+	if cache == nil {
+		return errors.New("本地缓存不可用")
+	}
+	return cache.EnqueueSeen(ctx, ac, folder, summaries, seen)
+}
+
 // Snapshot reads the queue counts without modifying queue state.
 func (s *Service) Snapshot(ctx context.Context) (Snapshot, bool) {
 	cache := s.cacheNow()

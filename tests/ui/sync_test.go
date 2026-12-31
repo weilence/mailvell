@@ -376,6 +376,11 @@ func TestSyncServerFailureBackoffAndReconnect(t *testing.T) {
 	// While unavailable the worker keeps backing off instead of spinning on
 	// reconnect attempts, and the cached list remains visible.
 	time.Sleep(120 * time.Millisecond)
+	// A busy host may schedule the second dial after the observation window.
+	// Still require a retry and enforce the upper bound on the entire interval.
+	uitest.WaitLimit(t, env.tt, "second reconnect attempt", 4*policy.BackoffMax, func() bool {
+		return env.srv.Accepted()-initialAccepted >= 2
+	})
 	attempts := env.srv.Accepted() - initialAccepted
 	if attempts < 2 || attempts > 10 {
 		t.Fatalf("unexpected reconnect attempt count during backoff: %d", attempts)

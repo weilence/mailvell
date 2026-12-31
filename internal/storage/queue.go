@@ -41,6 +41,38 @@ type Operation struct {
 // EnqueueOperation stores the intent and applies it to the cache in one
 // transaction. Seen targets "true" or "false"; move targets a folder name.
 func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder string, s mail.Summary, action, target string) (Operation, error) {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Operation{}, err
+	}
+	defer tx.Rollback()
+	op, err := enqueueOperationTx(ctx, tx, a, folder, s, action, target)
+	if err != nil {
+		return Operation{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Operation{}, err
+	}
+	return op, nil
+}
+
+// EnqueueSeen stores the entire local selection atomically. Replay and remote
+// failures still use individual operations, just like a single-message edit.
+func (c *Cache) EnqueueSeen(ctx context.Context, a account.Account, folder string, items []mail.Summary, seen bool) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range items {
+		if _, err = enqueueOperationTx(ctx, tx, a, folder, item, ActionSeen, strconv.FormatBool(seen)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func enqueueOperationTx(ctx context.Context, tx *sql.Tx, a account.Account, folder string, s mail.Summary, action, target string) (Operation, error) {
 	op := Operation{Scope: Scope(a), AccountID: a.ID, Folder: folder, Validity: s.Validity, UID: s.UID, Action: action, Target: target}
 	if folder == "" || s.Validity == 0 || s.UID == 0 {
 		return Operation{}, errors.New("操作缺少邮件所在的文件夹、UIDVALIDITY 或 UID")
@@ -63,11 +95,6 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder 
 	default:
 		return Operation{}, fmt.Errorf("未知的待同步操作 %q", action)
 	}
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Operation{}, err
-	}
-	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `INSERT INTO operations(scope,account_id,folder,validity,uid,action,target,created)
  VALUES(?,?,?,?,?,?,?,?)`, op.Scope, op.AccountID, op.Folder, op.Validity, uint32(op.UID), op.Action, op.Target, time.Now().UnixNano())
 	if err != nil {
@@ -86,9 +113,6 @@ func (c *Cache) EnqueueOperation(ctx context.Context, a account.Account, folder 
 		}
 	}
 	if err = applyOperationTx(ctx, tx, op); err != nil {
-		return Operation{}, err
-	}
-	if err = tx.Commit(); err != nil {
 		return Operation{}, err
 	}
 	return op, nil

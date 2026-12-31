@@ -90,7 +90,9 @@ func testDesktop(t *testing.T, migrate bool) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	env := append(os.Environ(), "MAILVELL_STORAGE_MODE=", "HOME="+dir, "USERPROFILE="+dir, "APPDATA="+dir, "LOCALAPPDATA="+dir, "XDG_CONFIG_HOME="+dir, "XDG_CACHE_HOME="+dir, "MYGO_AUTOMATION="+socket, "MYGO_AUTOMATION_SESSION=mailvell-test")
+	// Keep the two XDG roots distinct on case-sensitive filesystems. The
+	// application directory names differ only in case (mailvell and Mailvell).
+	env := append(os.Environ(), "MAILVELL_STORAGE_MODE=", "HOME="+dir, "USERPROFILE="+dir, "APPDATA="+dir, "LOCALAPPDATA="+dir, "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "XDG_CACHE_HOME="+filepath.Join(dir, "cache"), "MYGO_AUTOMATION="+socket, "MYGO_AUTOMATION_SESSION=mailvell-test")
 	if migrate {
 		env = append(env, "MAILVELL_TEST_NO_KEYRING=1")
 	}
